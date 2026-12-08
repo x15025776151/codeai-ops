@@ -1,0 +1,254 @@
+{
+  "app-config": {
+    "title": "缺失应用配置",
+    "description": "缺少支付签名密钥，支付路由持续返回配置错误。",
+    "symptoms": [
+      "支付",
+      "PAYMENTS_SIGNING_KEY",
+      "CONFIG_MISSING",
+      "配置"
+    ],
+    "evidence": [
+      "ssh:log_tail",
+      "repo:repo_search",
+      "repo:repo_read"
+    ],
+    "rootCause": "Missing required PAYMENTS_SIGNING_KEY configuration causes payment requests to fail.",
+    "rootCauseTerms": [
+      [
+        "PAYMENTS_SIGNING_KEY"
+      ],
+      [
+        "missing",
+        "required"
+      ],
+      [
+        "config",
+        "configuration",
+        "配置"
+      ]
+    ]
+  },
+  "app-exception": {
+    "title": "订单运行时异常",
+    "description": "订单失败路由缺少 customer 对象，访问 customerId 时触发 TypeError。",
+    "symptoms": [
+      "订单",
+      "customerId",
+      "TypeError",
+      "500"
+    ],
+    "evidence": [
+      "ssh:log_tail",
+      "repo:repo_read",
+      "repo:repo_search"
+    ],
+    "rootCause": "The order service dereferences order.customer.customerId without validating that customer exists, causing a TypeError.",
+    "rootCauseTerms": [
+      [
+        "customerId"
+      ],
+      [
+        "TypeError",
+        "undefined"
+      ],
+      [
+        "order",
+        "customer"
+      ]
+    ]
+  },
+  "host-cpu": {
+    "title": "主机 CPU 压力",
+    "description": "样例容器在本机两分钟内运行受限 CPU 负载。",
+    "symptoms": [
+      "CPU",
+      "负载",
+      "load average",
+      "高"
+    ],
+    "evidence": [
+      "ssh:host_status"
+    ],
+    "rootCause": "A bounded busy loop is consuming CPU in the sample application container.",
+    "rootCauseTerms": [
+      [
+        "CPU",
+        "cpu"
+      ],
+      [
+        "loadavg",
+        "load average",
+        "load",
+        "负载"
+      ],
+      [
+        "high",
+        "elevated",
+        "pressure",
+        "using",
+        "busy loop",
+        "持续",
+        "注入",
+        "场景"
+      ]
+    ]
+  },
+  "host-disk": {
+    "title": "测试盘空间压力",
+    "description": "样例容器在 /var/tmp/opsdemo 专用 64 MiB tmpfs 卷写入 56 MiB 测试填充文件，预留约 8 MiB 空间，模拟临时盘容量压力。",
+    "symptoms": [
+      "磁盘",
+      "/tmp",
+      "disk",
+      "空间"
+    ],
+    "evidence": [
+      "ssh:host_status"
+    ],
+    "rootCause": "The sample application filled its dedicated temporary volume with a 56 MiB test file, leaving about 8 MiB free.",
+    "rootCauseTerms": [
+      [
+        "opsdemo-fill",
+        "填充文件",
+        "测试文件",
+        "写入"
+      ],
+      ["56 MiB", "56MB", "56 MB", "58720256 bytes", "58720256"],
+      [
+        "volume",
+        "disk",
+        "space",
+        "tmpfs",
+        "临时卷",
+        "临时文件系统"
+      ]
+    ]
+  },
+  "mysql-slow": {
+    "title": "MySQL 慢查询",
+    "description": "固定演示请求执行 SELECT SLEEP(5)，超过 2 秒阈值并记录慢查询。",
+    "symptoms": [
+      "MySQL",
+      "慢查询",
+      "SLEEP",
+      "数据库"
+    ],
+    "evidence": [
+      "ssh:log_tail",
+      "mysql:database_status"
+    ],
+    "rootCause": "The application runs a 5-second SELECT SLEEP(5) query, causing MySQL request latency.",
+    "rootCauseTerms": [
+      [
+        "MySQL",
+        "mysql"
+      ],
+      [
+        "SLEEP",
+        "slow query",
+        "latency"
+      ],
+      [
+        "5-second",
+        "5 second",
+        "5s",
+        "5000",
+        "five",
+        "SLEEP(5)",
+        "5 秒",
+        "5秒"
+      ]
+    ]
+  },
+  "mysql-auth": {
+    "title": "MySQL 登录失败",
+    "description": "应用使用错误密码连接 MySQL，MySQL 实例本身仍可通过只读连接器访问。",
+    "symptoms": [
+      "MySQL",
+      "认证",
+      "密码",
+      "拒绝"
+    ],
+    "evidence": [
+      "ssh:log_tail",
+      "mysql:database_status"
+    ],
+    "rootCause": "The application uses an incorrect MySQL password, while the MySQL server itself remains healthy.",
+    "rootCauseTerms": [
+      [
+        "MySQL",
+        "mysql"
+      ],
+      ["incorrect password", "wrong password", "invalid password", "password mismatch", "credentials", "access denied", "ER_ACCESS_DENIED_ERROR"],
+      [
+        "healthy",
+        "authentication",
+        "auth",
+        "实例",
+        "正常",
+        "可用"
+      ]
+    ]
+  },
+  "postgres-deadlock": {
+    "title": "PostgreSQL 死锁",
+    "description": "两条事务对两行记录采用相反锁顺序，PostgreSQL 终止一方并记录 40P01。",
+    "symptoms": [
+      "PostgreSQL",
+      "死锁",
+      "40P01",
+      "deadlock"
+    ],
+    "evidence": [
+      "ssh:log_tail",
+      "postgresql:database_status"
+    ],
+    "rootCause": "Two PostgreSQL transactions lock incident rows in opposite order, causing SQLSTATE 40P01 deadlock.",
+    "rootCauseTerms": [
+      [
+        "PostgreSQL",
+        "postgres"
+      ],
+      [
+        "40P01",
+        "deadlock"
+      ],
+      [
+        "transaction",
+        "lock"
+      ]
+    ]
+  },
+  "redis-oom": {
+    "title": "Redis 内存上限",
+    "description": "32 MiB maxmemory 和 noeviction 策略拒绝有限的测试写入并返回 OOM。",
+    "symptoms": [
+      "Redis",
+      "OOM",
+      "maxmemory",
+      "内存"
+    ],
+    "evidence": [
+      "ssh:log_tail",
+      "redis:redis_status"
+    ],
+    "rootCause": "Redis maxmemory is 32 MiB with noeviction, so test writes fail with OOM command not allowed.",
+    "rootCauseTerms": [
+      [
+        "Redis",
+        "redis"
+      ],
+      [
+        "OOM",
+        "out of memory",
+        "maxmemory"
+      ],
+      [
+        "noeviction",
+        "memory limit",
+        "memory"
+      ]
+    ]
+  }
+}

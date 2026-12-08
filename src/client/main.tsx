@@ -1,0 +1,217 @@
+import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { runInput, type DiagnosticEvent, type Project, type Report, type Run } from '../shared/contracts.js';
+import type { PublicModelConfig } from '../shared/modelConfig.js';
+import './style.css';
+
+const token = sessionStorage.getItem('ops-token') || window.prompt('本机 Ops Desk API Token') || '';
+if (token) sessionStorage.setItem('ops-token', token);
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers } });
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `Request failed (${response.status})`);
+  return response.status === 204 ? undefined as T : (await response.json()).data as T;
+}
+function App() {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selected, setSelected] = useState('');
+  const [path, setPath] = useState('');
+  const [name, setName] = useState('');
+  const [symptom, setSymptom] = useState('');
+  const [modelConsent, setModelConsent] = useState(false);
+  const [events, setEvents] = useState<DiagnosticEvent[]>([]);
+  const [report, setReport] = useState<Report>();
+  const [run, setRun] = useState<Run>();
+  const [scan, setScan] = useState<{ commit: string; stacks: string[]; candidates: string[]; services: string[]; suggestions: Array<{ kind: 'mysql' | 'postgresql' | 'redis'; name: string; host: string; port: number }> }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [resourceKind, setResourceKind] = useState<'ssh' | 'mysql' | 'postgresql' | 'redis'>('ssh');
+  const [resourceName, setResourceName] = useState('');
+  const [resourceHost, setResourceHost] = useState('');
+  const [resourcePort, setResourcePort] = useState(22);
+  const [resourceUser, setResourceUser] = useState('');
+  const [resourceSecret, setResourceSecret] = useState('');
+  const [fingerprint, setFingerprint] = useState('');
+  const [logs, setLogs] = useState('');
+  const [units, setUnits] = useState('');
+  const [via, setVia] = useState('');
+  const [database, setDatabase] = useState('');
+  const [views, setViews] = useState('');
+  const [resourceValidation, setResourceValidation] = useState('');
+  const [environmentFormProject, setEnvironmentFormProject] = useState('');
+  const [showModelSettings, setShowModelSettings] = useState(false);
+  const [section, setSection] = useState<'diagnosis' | 'repositories' | 'environments'>('diagnosis');
+  const [modelConfig, setModelConfig] = useState<PublicModelConfig>({ provider: '', baseUrl: 'https://api.anthropic.com', model: '', keyConfigured: false, source: 'missing' });
+  const [modelApiKey, setModelApiKey] = useState('');
+  const [modelBusy, setModelBusy] = useState(false);
+  const [modelMessage, setModelMessage] = useState('');
+  const project = projects.find(item => item.id === selected);
+  async function refresh() { setProjects(await request<Project[]>('/api/v1/projects')); }
+  useEffect(() => { void refresh().catch(reason => setError(reason.message)); }, []);
+  useEffect(() => { void request<PublicModelConfig>('/api/v1/model-config').then(setModelConfig).catch(reason => setError(reason.message)); }, []);
+  useEffect(() => {
+    if (!run || run.status !== 'running') return;
+    const controller = new AbortController();
+    let lastEvent = events.at(-1)?.seq ?? 0;
+    const consume = async () => {
+      while (!controller.signal.aborted) {
+        try {
+          const response = await fetch(`/api/v1/runs/${run.id}/events?after=${lastEvent}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' }, signal: controller.signal });
+          if (!response.ok || !response.body) throw new Error('诊断事件连接失败');
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let finished = false;
+          while (!finished && !controller.signal.aborted) {
+            const result = await reader.read();
+            if (result.done) break;
+            buffer += decoder.decode(result.value, { stream: true });
+            const frames = buffer.split('\n\n');
+            buffer = frames.pop() || '';
+            for (const frame of frames) {
+              const payload = frame.split('\n').find(line => line.startsWith('data: '))?.slice(6);
+              if (!payload) continue;
+              const event = JSON.parse(payload) as DiagnosticEvent;
+              lastEvent = event.seq;
+              setEvents(previous => previous.some(entry => entry.seq === event.seq) ? previous : [...previous, event]);
+              if (event.type === 'report') setReport(event.report);
+              if (event.type === 'state') {
+                setRun(previous => previous ? { ...previous, status: event.status } : previous);
+                if (event.status !== 'running') {
+                  setBusy(false);
+                }
+                finished = event.status !== 'running';
+              }
+            }
+          }
+          if (finished) return;
+        } catch (reason) {
+          if (controller.signal.aborted) return;
+          setError(String(reason));
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    };
+    void consume();
+    return () => controller.abort();
+  }, [run?.id, run?.status]);
+  async function addProject(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setError('');
+    try { const created = await request<Project>('/api/v1/projects', { method: 'POST', body: JSON.stringify({ name, path }) }); await refresh(); setSelected(created.id); setName(''); setPath(''); }
+    catch (reason) { setError(String(reason)); } finally { setBusy(false); }
+  }
+  async function pickRepositoryDirectory() {
+    try {
+      const selected = await request<{ path: string } | undefined>('/api/v1/projects/pick-directory', { method: 'POST' });
+      if (selected?.path) { setPath(selected.path); if (!name) setName(selected.path.split('/').filter(Boolean).at(-1) || '项目'); }
+    } catch (reason) { setError(String(reason)); }
+  }
+  async function startDiagnosis(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setError(''); setEvents([]); setReport(undefined);
+    try {
+      const input = runInput.parse({ projectId: selected, symptom, modelConsent });
+      const created = await request<Run>('/api/v1/runs', { method: 'POST', body: JSON.stringify(input) });
+      setRun(created); setSymptom(''); setModelConsent(false);
+    } catch (reason) { setError(String(reason)); setBusy(false); }
+  }
+  function openRepositoryManagement() {
+    setShowModelSettings(false);
+    setSection('repositories');
+  }
+  async function inspectRepo() {
+    await inspectProject(selected);
+  }
+  async function inspectProject(projectId: string) {
+    try {
+      const result = await request<typeof scan>(`/api/v1/projects/${projectId}/scan`, { method: 'POST' });
+      if (!result) throw new Error('仓库扫描没有返回结果');
+      setSelected(projectId);
+      setScan(result);
+      if (result?.suggestions.length) {
+        const suggestion = result.suggestions.find(item => item.kind === resourceKind) ?? result.suggestions[0];
+        setResourceKind(suggestion.kind);
+        setResourceName(suggestion.name);
+        setResourceHost(suggestion.host);
+        setResourcePort(suggestion.port);
+        setResourceValidation('已从仓库部署配置识别服务名和默认端口。请补充连接凭据并验证后保存。');
+      }
+    }
+    catch (reason) { setError(String(reason)); }
+  }
+  async function addResource(event: React.FormEvent) {
+    event.preventDefault();
+    if (!project) return;
+    setBusy(true); setError('');
+    try {
+      const base = { kind: resourceKind, name: resourceName, host: resourceHost, port: resourcePort, username: resourceUser };
+      const config = resourceKind === 'ssh'
+        ? { ...base, fingerprint, logs: logs.split('\n').map(item => item.trim()).filter(Boolean), units: units.split(',').map(item => item.trim()).filter(Boolean) }
+        : resourceKind === 'redis' ? { ...base, via }
+        : { ...base, via, database, views: views.split(',').map(item => item.trim()).filter(Boolean) };
+      setResourceValidation('正在验证连接…');
+      const validation = await request<{ status: string; detail: string }>(`/api/v1/projects/${project.id}/resources/validate`, { method: 'POST', body: JSON.stringify({ config, secret: resourceSecret }) });
+      setResourceValidation(validation.detail);
+      await request(`/api/v1/projects/${project.id}/resources`, { method: 'POST', body: JSON.stringify({ config, secret: resourceSecret }) });
+      await refresh(); setResourceName(''); setResourceSecret(''); setFingerprint(''); setLogs(''); setUnits(''); setDatabase(''); setViews('');
+    } catch (reason) { setError(String(reason)); setResourceValidation('连接验证失败，资源未保存'); } finally { setBusy(false); }
+  }
+  async function removeResource(resourceId: string) {
+    if (!project) return;
+    try { await request(`/api/v1/projects/${project.id}/resources/${resourceId}`, { method: 'DELETE' }); await refresh(); }
+    catch (reason) { setError(String(reason)); }
+  }
+  async function removeProject(projectId: string) {
+    try {
+      await request(`/api/v1/projects/${projectId}`, { method: 'DELETE' });
+      if (selected === projectId) { setSelected(''); setScan(undefined); setRun(undefined); setEvents([]); setReport(undefined); }
+      await refresh();
+    } catch (reason) { setError(String(reason)); }
+  }
+  function applySuggestion(projectId: string, suggestion: NonNullable<typeof scan>['suggestions'][number]) {
+    setSelected(projectId);
+    setResourceKind(suggestion.kind); setResourceName(suggestion.name); setResourceHost(suggestion.host); setResourcePort(suggestion.port);
+    setResourceValidation('已填入仓库扫描识别到的服务名和默认端口。请补充环境地址与凭据后验证。');
+    setEnvironmentFormProject(projectId);
+    setSection('environments');
+  }
+  async function cancel() { if (run) await request(`/api/v1/runs/${run.id}/cancel`, { method: 'POST' }); }
+  async function saveModelConfig(event: React.FormEvent) {
+    event.preventDefault(); setModelBusy(true); setModelMessage('正在保存…');
+    try {
+      const saved = await request<PublicModelConfig>('/api/v1/model-config', { method: 'PUT', body: JSON.stringify({ provider: modelConfig.provider, baseUrl: modelConfig.baseUrl, model: modelConfig.model, ...(modelApiKey ? { apiKey: modelApiKey } : {}) }) });
+      setModelConfig(saved); setModelApiKey(''); setModelMessage('模型配置已安全保存');
+    } catch (reason) { setModelMessage(String(reason)); }
+    finally { setModelBusy(false); }
+  }
+  async function testModelConfig() {
+    setModelBusy(true); setModelMessage('正在发送最小测试请求…');
+    try {
+      const result = await request<{ connected: boolean; detail: string }>('/api/v1/model-config/test', { method: 'POST', body: JSON.stringify({ provider: modelConfig.provider, baseUrl: modelConfig.baseUrl, model: modelConfig.model, ...(modelApiKey ? { apiKey: modelApiKey } : {}) }) });
+      setModelMessage(result.detail);
+    } catch (reason) { setModelMessage(String(reason)); }
+    finally { setModelBusy(false); }
+  }
+  return <main className="shell">
+    <aside className="rail"><div className="brand"><span className="brand-mark">OD</span><span>OPS<br/>DESK</span></div><button className={`rail-item${!showModelSettings && section === 'diagnosis' ? ' active' : ''}`} onClick={() => { setShowModelSettings(false); setSection('diagnosis'); }}><i>⌁</i><span>故障诊断</span></button><button className={`rail-item${!showModelSettings && section === 'repositories' ? ' active' : ''}`} onClick={() => { setShowModelSettings(false); setSection('repositories'); }}><i>⌘</i><span>仓库管理</span></button><button className={`rail-item${!showModelSettings && section === 'environments' ? ' active' : ''}`} onClick={() => { setShowModelSettings(false); setSection('environments'); }}><i>◉</i><span>环境管理</span></button><button className={`rail-item${showModelSettings ? ' active' : ''}`} onClick={() => setShowModelSettings(true)}><i>⚙</i><span>模型设置</span></button><div className="rail-foot">LOCAL<br/>AGENT</div></aside>
+    <section className="workspace">
+      <header className="topbar"><div><span className="eyebrow">INCIDENT RESPONSE / LOCAL</span><h1>{showModelSettings ? '模型设置' : section === 'repositories' ? '仓库管理' : section === 'environments' ? '环境管理' : '运维诊断台'}</h1></div><div className="engine"><span className="pulse"/>{modelConfig.provider || '模型未配置'} <span className="tag">{modelConfig.model || '设置模型'}</span></div></header>
+      {showModelSettings ? <section className="model-settings"><div className="section-title"><div><span className="eyebrow">MODEL PROVIDER</span><h2>诊断模型配置</h2></div><span className={`model-source ${modelConfig.keyConfigured ? 'configured' : ''}`}>{modelConfig.source === 'prototype' ? '独立配置' : modelConfig.source === 'claude-settings' ? 'Claude 配置' : '未配置'}</span></div><p className="settings-intro">配置独立诊断模型。兼容 Anthropic Messages API 的服务商均可使用。API Key 保存在本机系统密钥库，测试连接只发送一条最小请求。</p><form className="model-form" onSubmit={saveModelConfig}><label>服务商名称<input value={modelConfig.provider} onChange={event => setModelConfig({ ...modelConfig, provider: event.target.value })} placeholder="例如 Anthropic、DeepSeek、模型网关" required/></label><label>Base URL<input type="url" value={modelConfig.baseUrl} onChange={event => setModelConfig({ ...modelConfig, baseUrl: event.target.value })} placeholder="https://api.anthropic.com" required/><small>填写服务商 API 根地址，系统会请求 /v1/messages</small></label><label>模型名称<input value={modelConfig.model} onChange={event => setModelConfig({ ...modelConfig, model: event.target.value })} placeholder="例如 claude-sonnet-4-5" required/></label><label>API Key<input type="password" value={modelApiKey} onChange={event => setModelApiKey(event.target.value)} placeholder={modelConfig.keyConfigured ? '已保存。留空则保留当前密钥' : '粘贴 API Key'} autoComplete="new-password" required={!modelConfig.keyConfigured}/></label><div className="model-actions"><button type="button" className="secondary-action" disabled={modelBusy} onClick={() => void testModelConfig()}>测试连接</button><button disabled={modelBusy}>{modelBusy ? '处理中…' : '保存模型配置'}</button></div>{modelMessage && <div className="model-message">{modelMessage}</div>}</form><div className="settings-note"><b>兼容性</b><p>当前诊断引擎使用 Claude Agent SDK 和 Anthropic Messages API。OpenAI Chat Completions 专用地址暂不兼容。更换模型后，新诊断立即使用新配置。</p></div></section> : section === 'repositories' ? <section className="management-page"><div className="section-title"><div><span className="eyebrow">REPOSITORY MANAGEMENT</span><h2>仓库管理</h2></div></div><p className="settings-intro">添加需要诊断的 Git 仓库。添加后请显式触发扫描，查看代码结构和部署线索。</p><form className="add-project repository-create" onSubmit={addProject}><label>仓库名称<input placeholder="项目名称" value={name} onChange={event => setName(event.target.value)} required/></label><label>仓库目录<div className="path-picker"><input placeholder="选择 Git 仓库目录" value={path} onChange={event => setPath(event.target.value)} required/><button type="button" className="secondary-action" onClick={() => void pickRepositoryDirectory()}>浏览…</button></div></label><button disabled={busy}>{busy ? '正在添加…' : '添加仓库'}</button></form>{projects.map(item => <article className={`managed-project${item.id === selected ? ' selected' : ''}`} key={item.id}><div><b>{item.name}</b><p>{item.path}</p></div><div className="management-actions"><button onClick={() => { setSelected(item.id); setScan(undefined); }}>选择</button><button disabled={busy} onClick={() => void inspectProject(item.id)}>扫描仓库</button><button className="danger-action" onClick={() => void removeProject(item.id)}>移除</button></div>{item.id === selected && scan && <div className="managed-scan"><b>HEAD {scan.commit.slice(0, 8)}</b><span>{scan.stacks.join(' · ') || '未识别技术栈'}</span><span>部署线索 {scan.candidates.length} 项</span><span>服务候选 {scan.services.join(' · ') || '未发现'}</span>{scan.suggestions.map(suggestion => <button key={suggestion.kind} onClick={() => applySuggestion(item.id, suggestion)}>{suggestion.kind} · {suggestion.host}:{suggestion.port}</button>)}</div>}</article>)}</section> : section === 'environments' ? <section className="management-page"><div className="section-title"><div><span className="eyebrow">ENVIRONMENT MANAGEMENT</span><h2>环境管理</h2></div></div><p className="settings-intro">只有连接验证通过的主机、数据库和缓存会进入诊断上下文。服务地址和凭据不会从仓库内容中推测。</p><div className="environment-projects">{projects.map(item => <article className="environment-project" key={item.id}><h3>{item.name}</h3><p>{item.path}</p>{item.resources.map(resource => <div className="resource-row" key={resource.id}><span className={`resource-icon ${resource.kind}`}>{resource.kind.toUpperCase()}</span><span><b>{resource.name}</b><small>{resource.host}:{resource.port} · 已连通验证</small></span><button className="remove-resource" title="删除资源" onClick={() => { setSelected(item.id); void removeResource(resource.id); }}>×</button></div>)}{!item.resources.length && <div className="resource-empty">尚无已验证环境。扫描仓库后可预填服务类型、名称和端口，再补充账号信息完成验证。</div>}<button className="environment-add-toggle" type="button" aria-expanded={environmentFormProject === item.id} onClick={() => setEnvironmentFormProject(environmentFormProject === item.id ? '' : item.id)}><span>{environmentFormProject === item.id ? '收起资源表单' : '添加资源'}</span><span aria-hidden="true">{environmentFormProject === item.id ? '−' : '+'}</span></button>{environmentFormProject === item.id && <div className="inline-resource-form"><span className="eyebrow">NEW VERIFIED CONNECTION</span><form className="add-project resource-form" onSubmit={addResource}><span className="eyebrow">ADD AND VERIFY ENVIRONMENT</span><select value={resourceKind} onChange={event => { const next = event.target.value as typeof resourceKind; setResourceKind(next); setResourcePort(next === 'mysql' ? 3306 : next === 'postgresql' ? 5432 : next === 'redis' ? 6379 : 22); setResourceValidation(''); }}><option value="ssh">Linux 主机 · SSH</option><option value="mysql">MySQL</option><option value="postgresql">PostgreSQL</option><option value="redis">Redis</option></select><input placeholder="资源名称" value={resourceName} onChange={event => setResourceName(event.target.value)} required/><input placeholder="主机名 / IP" value={resourceHost} onChange={event => setResourceHost(event.target.value)} required/><div className="split-fields"><input type="number" min="1" max="65535" value={resourcePort} onChange={event => setResourcePort(Number(event.target.value))} required/><input placeholder="用户名" value={resourceUser} onChange={event => setResourceUser(event.target.value)} required/></div><input type="password" placeholder="密码 / Redis ACL 密钥" value={resourceSecret} onChange={event => setResourceSecret(event.target.value)} required/>{resourceKind === 'ssh' ? <><input placeholder="SSH 主机密钥 SHA256 指纹" value={fingerprint} onChange={event => setFingerprint(event.target.value)} required/><textarea placeholder="允许读取的日志绝对路径，每行一个" value={logs} onChange={event => setLogs(event.target.value)}/><input placeholder="systemd unit，逗号分隔" value={units} onChange={event => setUnits(event.target.value)}/></> : <><select value={via} onChange={event => setVia(event.target.value)} required><option value="">选择 SSH 跳板机</option>{item.resources.filter(resource => resource.kind === 'ssh').map(resource => <option key={resource.id} value={resource.id}>{resource.name}</option>)}</select>{resourceKind !== 'redis' && <><input placeholder="数据库名" value={database} onChange={event => setDatabase(event.target.value)} required/><input placeholder="允许查询的诊断视图，逗号分隔" value={views} onChange={event => setViews(event.target.value)}/></>}</>}<button disabled={busy}>验证并添加</button>{resourceValidation && <div className="resource-validation">{resourceValidation}</div>}</form></div>}</article>)}</div></section> : <div className="columns">
+        <section className="main-column">
+          <div className="intro"><div className="intro-copy"><span className="eyebrow">EVIDENCE-FIRST DIAGNOSIS</span><h2>从线上现象，追到可验证的原因。</h2><p>连接仓库和只读运维资源。诊断结论会附上来源证据、置信度与下一步建议。</p></div><div className="orbit"><span>CODE</span><b>+</b><span>LIVE</span><i/></div></div>
+          <form className="incident-form" onSubmit={startDiagnosis}><label htmlFor="symptom">描述你观察到的问题</label><textarea id="symptom" required minLength={5} maxLength={4000} placeholder="例如：今天 14:20 开始，订单接口 P95 从 300ms 升到 4s，错误率暂时正常……" value={symptom} onChange={event => setSymptom(event.target.value)} /><div className="form-bottom"><label className="model-consent"><input type="checkbox" checked={modelConsent} onChange={event => setModelConsent(event.target.checked)}/><span><span className="shield">◈</span> 我同意将现象描述及脱敏后的只读证据发送给已配置的诊断引擎</span></label><button disabled={!project || !modelConsent || busy || !!run && run.status === 'running'}>开始诊断 <span>↗</span></button></div></form>
+          {!projects.length && <div className="first-project"><div><b>先添加一个代码仓库</b><p>添加和扫描仓库请在仓库管理中完成。</p></div><button type="button" onClick={openRepositoryManagement}>前往仓库管理 <span>↗</span></button></div>}
+          {run?.status === 'running' && <div className="run-banner"><span className="spinner"/> 正在收集证据并分析 <button onClick={() => void cancel()}>取消</button></div>}
+          {error && <div className="error">{error}</div>}
+          {report && <section className="report"><div className="section-title"><div><span className="eyebrow">DIAGNOSTIC REPORT</span><h2>诊断结果</h2></div><span className="complete">已完成</span></div>{report.findings.map((finding, index) => <article className="finding" key={`${finding.cause}-${index}`}><span className={`confidence ${finding.confidence}`}>{finding.confidence === 'high' ? '高' : finding.confidence === 'medium' ? '中' : '低'}置信度</span><p>{finding.cause}</p><small>依据 {finding.evidenceIds.length} 条证据</small></article>)}{report.gaps.length > 0 && <div className="report-block"><h3>仍需确认</h3>{report.gaps.map((item, index) => <p key={index}>{item}</p>)}</div>}<div className="report-block"><h3>建议下一步</h3>{report.nextSteps.map((item, index) => <p key={index}><b>{String(index + 1).padStart(2, '0')}</b>{item}</p>)}</div>{report.changeDrafts.length > 0 && <div className="report-block drafts"><h3>操作草案 · 需人工执行</h3>{report.changeDrafts.map((item, index) => <pre key={index}>{item}</pre>)}</div>}</section>}
+          <section className="evidence-list"><div className="section-title"><div><span className="eyebrow">COLLECTION TRACE</span><h2>采集过程</h2></div><span className="count">{events.filter(event => event.type === 'evidence').length} 项证据</span></div>{events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').map(event => <details className="evidence" key={event.evidence.id}><summary><span className="evidence-dot"/><strong>{event.evidence.operation}</strong><span>{event.evidence.resourceId ? project?.resources.find(resource => resource.id === event.evidence.resourceId)?.name : '仓库'}</span><time>{new Date(event.evidence.at).toLocaleTimeString()}</time><b>＋</b></summary><pre>{event.evidence.excerpt}</pre></details>)}{events.filter((event): event is Extract<DiagnosticEvent, { type: 'text' }> => event.type === 'text').map((event, index) => <div className="agent-progress" key={`${event.seq}-${index}`}><span className="evidence-dot"/><p>{event.text}</p></div>)}{events.length === 0 && <div className="empty-trace">诊断开始后，采集到的证据会显示在这里。</div>}</section>
+        </section>
+        <aside className="context-column"><div className="project-card"><div className="section-title"><div><span className="eyebrow">ACTIVE PROJECT</span><h2>当前诊断仓库</h2></div><span className="online"><i/>本机</span></div><label className="field-label" htmlFor="project">选择已管理仓库</label><select id="project" value={selected} onChange={event => { setSelected(event.target.value); setScan(undefined); setRun(undefined); setEvents([]); setReport(undefined); }}><option value="">选择本地项目</option>{projects.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select>{project ? <><div className="repo-path">{project.path}</div>{scan && <div className="scan-result"><b>HEAD {scan.commit.slice(0, 8)}</b><p>{scan.stacks.join(' · ') || '未识别技术栈'} · 部署线索 {scan.candidates.length} 项</p></div>}</> : <p className="resource-empty">选择一个仓库后即可提交现象开始诊断。</p>}<button type="button" className="scan-button" onClick={openRepositoryManagement}>管理仓库与扫描</button>
+        </div><div className="resources"><div className="section-title"><div><span className="eyebrow">CONNECTED SOURCES</span><h2>可用环境</h2></div></div>{project?.resources.length ? project.resources.map(resource => <div className="resource-row" key={resource.id}><span className={`resource-icon ${resource.kind}`}>{resource.kind === 'ssh' ? '⌘' : resource.kind === 'redis' ? '◉' : '▤'}</span><span><b>{resource.name}</b><small>{resource.kind.toUpperCase()} · {resource.host}:{resource.port} · 已验证</small></span><button className="remove-resource" title="删除资源" onClick={() => void removeResource(resource.id)}>×</button></div>) : <div className="resource-empty">扫描仓库可发现部署线索。凭据和外部主机信息需补充后验证，未验证的环境不会加入诊断。</div>}
+          {resourceValidation && <div className="resource-validation">{resourceValidation}</div>}
+          {project && <form className="add-project resource-form" onSubmit={addResource}><span className="eyebrow">ADD AND VERIFY ENVIRONMENT</span><select value={resourceKind} onChange={event => { const next = event.target.value as typeof resourceKind; setResourceKind(next); setResourcePort(next === 'mysql' ? 3306 : next === 'postgresql' ? 5432 : next === 'redis' ? 6379 : 22); setResourceValidation(''); }}><option value="ssh">Linux 主机 · SSH</option><option value="mysql">MySQL</option><option value="postgresql">PostgreSQL</option><option value="redis">Redis</option></select><input placeholder="资源名称" value={resourceName} onChange={event => setResourceName(event.target.value)} required/><input placeholder="主机名 / IP" value={resourceHost} onChange={event => setResourceHost(event.target.value)} required/><div className="split-fields"><input type="number" min="1" max="65535" value={resourcePort} onChange={event => setResourcePort(Number(event.target.value))} required/><input placeholder="用户名" value={resourceUser} onChange={event => setResourceUser(event.target.value)} required/></div><input type="password" placeholder="密码 / Redis ACL 密钥" value={resourceSecret} onChange={event => setResourceSecret(event.target.value)} required/>{resourceKind === 'ssh' ? <><input placeholder="SSH 主机密钥 SHA256 指纹" value={fingerprint} onChange={event => setFingerprint(event.target.value)} required/><textarea placeholder="允许读取的日志绝对路径，每行一个" value={logs} onChange={event => setLogs(event.target.value)}/><input placeholder="systemd unit，逗号分隔，如 api.service" value={units} onChange={event => setUnits(event.target.value)}/></> : <><select value={via} onChange={event => setVia(event.target.value)} required><option value="">选择 SSH 跳板机</option>{project.resources.filter(resource => resource.kind === 'ssh').map(resource => <option key={resource.id} value={resource.id}>{resource.name}</option>)}</select>{resourceKind !== 'redis' && <><input placeholder="数据库名" value={database} onChange={event => setDatabase(event.target.value)} required/><input placeholder="允许查询的诊断视图，逗号分隔" value={views} onChange={event => setViews(event.target.value)}/></>}</>}<button disabled={busy}>验证并添加</button></form>}
+        </div></aside>
+      </div>}<footer><span>OPS DESK <b>01</b></span><span>LOCAL-FIRST DIAGNOSTICS</span><span>AGENT ENGINE <b>{run?.engine.toUpperCase() || 'CLAUDE'}</b></span></footer>
+    </section>
+  </main>;
+}
+
+createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);

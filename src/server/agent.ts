@@ -1,0 +1,54 @@
+import { query, createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { TOOL_DESCRIPTION, TOOL_NAME, toolInput, type ToolInput } from '../shared/contracts.js';
+import type { ModelConfigService } from './modelConfig.js';
+
+export interface DiagnosticAgentPort {
+  readonly engine: string;
+  run(prompt: string, collect: (input: ToolInput) => Promise<string>, signal: AbortSignal, cwd?: string, onText?: (text: string) => void): Promise<string>;
+}
+const CLAUDE_ENV_KEYS = ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_REASONING_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'API_TIMEOUT_MS', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'] as const;
+async function configuredClaudeEnv(): Promise<Record<string, string>> {
+  let settingsEnv: Record<string, unknown> = {};
+  try {
+    const settingsPath = path.join(os.homedir(), '.claude', 'settings.json');
+    const settings = JSON.parse(await readFile(settingsPath, 'utf8')) as { env?: Record<string, unknown> };
+    settingsEnv = settings.env ?? {};
+  } catch { /* existing process environment can still provide credentials */ }
+  const result: Record<string, string> = {};
+  for (const key of CLAUDE_ENV_KEYS) {
+    const value = process.env[key] ?? settingsEnv[key];
+    if (typeof value === 'string' && value.length > 0) result[key] = value;
+  }
+  return result;
+}
+export function claudeAgent(cwd: string, modelConfig?: ModelConfigService): DiagnosticAgentPort {
+  return {
+    engine: 'claude',
+    async run(prompt, collect, signal, workingDirectory = cwd, onText) {
+      const abortController = new AbortController();
+      const abort = () => abortController.abort();
+      signal.throwIfAborted();
+      signal.addEventListener('abort', abort, { once: true });
+      try {
+        const server = createSdkMcpServer({ name: 'ops_diagnostic', tools: [tool('collect', TOOL_DESCRIPTION, toolInput.shape, async input => ({ content: [{ type: 'text', text: await collect(input) }] }))] });
+        for await (const event of query({ prompt, options: {
+          cwd: workingDirectory, abortController, tools: [], allowedTools: [TOOL_NAME], settingSources: [], strictMcpConfig: true,
+          persistSession: false, maxTurns: 14, maxBudgetUsd: 1,
+          mcpServers: { ops_diagnostic: server }, env: modelConfig ? await modelConfig.runtimeEnv() : await configuredClaudeEnv(),
+          canUseTool: async (name, input) => name === TOOL_NAME ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'Tool unavailable' },
+        } })) {
+          if (event.type === 'assistant') {
+            const text = event.message.content.filter(block => block.type === 'text').map(block => block.text).join('');
+            if (text) onText?.(text);
+          }
+          if (event.type === 'result' && event.subtype === 'success') return event.result;
+          if (event.type === 'result') break;
+        }
+        throw new Error('Agent did not return a result');
+      } finally { signal.removeEventListener('abort', abort); }
+    },
+  };
+}

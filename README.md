@@ -1,0 +1,48 @@
+# CodeAI Ops Prototype
+
+独立运行的 AI 运维诊断原型，后续可通过诊断 Agent 端口接入 CodeAI。需要 Node.js 20+ 和 pnpm。
+
+```sh
+pnpm install
+pnpm dev
+```
+
+访问 `http://127.0.0.1:38772`。首次打开时输入 API 服务启动日志中的 `CODEAI_OPS_TOKEN`。开发服务仅监听本机回环地址，项目和运行历史保存在 `~/.codeai-ops`。
+
+## 工作流程
+
+1. 在“仓库管理”中选择并添加本地 Git 仓库。
+2. 显式扫描仓库，查看技术栈、部署文件和数据服务线索。
+3. 在“环境管理”里补充主机、数据库和 Redis 连接信息。只有经过只读连接检查的资源才会保存并提供给 Agent。
+4. 在“模型设置”中配置兼容 Anthropic Messages API 的模型服务商、模型名和 API Key。
+5. 在“故障诊断”选择仓库，以自然语言描述现象并获取证据、诊断分析和建议。
+
+API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置里的连接测试会向选定模型发送一条最小请求。诊断输入、模型输出和采集证据会发送到配置的模型服务商。Agent 仅能使用原型提供的只读采集工具。
+
+仓库扫描只根据已跟踪的部署文件填写服务类型、服务名和默认端口，不会推测主机地址、用户名或凭据。SSH、MySQL、PostgreSQL 和 Redis 新资源需要先通过连接验证。数据库资源通过 SSH 隧道连接，并使用只读探测。
+
+## 模型兼容性
+
+默认 Agent 使用 Claude Agent SDK，模型请求采用 Anthropic Messages API。可使用 Anthropic 或兼容该协议的网关。OpenAI Chat Completions 专用端点当前不兼容。API Key 与 Base URL 从 CodeAI 主项目独立管理，不要求运行 CodeAI 服务。
+
+## 诊断安全边界
+
+- Agent 只获得列出的只读证据采集工具，不提供任意 Shell 或数据库写操作。
+- SQL 查询限制在用户配置的诊断视图，并应用只读事务、语句超时和输出长度限制。
+- SSH 主机密钥通过 SHA256 指纹验证。数据库和 Redis 通过配置的 SSH 主机转发。
+- 配置变更仅输出操作草案，不会自动执行。
+
+## CodeAI 集成
+
+`src/server/diagnosis.ts` 依赖 `DiagnosticAgentPort`，连接器只暴露 `src/shared/contracts.ts` 中定义的诊断工具契约。当前包含 Claude Agent SDK 和 vendored CodeAI Agent Runtime 两个适配器，便于后续改接 CodeAI 的 `IAgentService` / `AgentEventMap`。原型的项目管理、环境管理、模型密钥和诊断记录都独立于 CodeAI 服务运行。
+
+## 独立故障测试夹具
+
+`test-environment/` 包含隔离的 Docker Compose 样例环境，供原型开发和回归测试使用。该测试夹具不显示在产品诊断页面中。可通过 README 中的 `pnpm test` 与 `pnpm build` 验证代码，夹具服务由原型内部测试流程使用。
+
+## 验证
+
+```sh
+pnpm test
+pnpm build
+```

@@ -1,0 +1,12 @@
+packages: []
+allowBuilds:
+  '@anthropic-ai/claude-agent-sdk-darwin-arm64': true
+  '@anthropic-ai/claude-agent-sdk-darwin-x64': true
+  '@anthropic-ai/claude-agent-sdk-win32-arm64': true
+  '@anthropic-ai/claude-agent-sdk-win32-x64': true
+  better-sqlite3: true
+  esbuild: true
+  ssh2: true
+overrides:
+  '@codeai/agent-core': 'file:vendor/codeai-agent/codeai-agent-core-0.7.0.tgz'
+  '@codeai/agent-runtime>zod': '4.6.7'

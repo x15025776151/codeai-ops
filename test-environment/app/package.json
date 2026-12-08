@@ -1,0 +1,1 @@
+{"name":"ops-diagnostic-fixture","version":"1.0.0","private":true,"type":"module","dependencies":{"mysql2":"3.14.1","pg":"8.13.3","ioredis":"5.6.1"}}
