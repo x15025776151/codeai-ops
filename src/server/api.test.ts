@@ -11,7 +11,6 @@ let startServer: typeof import('./main.js').startServer;
 
 let appServer: Server;
 let url: string;
-let token: string;
 let root: string;
 let repo: string;
 let releaseAgent: (() => void) | undefined;
@@ -38,11 +37,9 @@ before(async () => {
   await git(repo, 'add', '.');
   await git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
   process.env.CODEAI_OPS_HOME = path.join(root, 'data');
-  process.env.CODEAI_OPS_TOKEN = 'local-test-token';
   process.env.NODE_ENV = 'test';
   ({ startServer } = await import('./main.js'));
   const runtime = await startServer({ restoreState: false, agent });
-  token = runtime.token;
   appServer = runtime.app.listen(0, '127.0.0.1');
   await new Promise<void>(resolve => appServer.once('listening', resolve));
   const address = appServer.address();
@@ -53,19 +50,11 @@ before(async () => {
 after(async () => {
   await new Promise<void>(resolve => appServer.close(() => resolve()));
   delete process.env.CODEAI_OPS_HOME;
-  delete process.env.CODEAI_OPS_TOKEN;
   delete process.env.NODE_ENV;
 });
 
-test('local API requires its installation bearer token', async () => {
-  const denied = await fetch(`${url}/api/v1/projects`);
-  assert.equal(denied.status, 401);
-  const allowed = await fetch(`${url}/api/v1/projects`, { headers: { Authorization: `Bearer ${token}` } });
-  assert.equal(allowed.status, 200);
-});
-
 test('project scan lists source files and excludes credential-like paths', async () => {
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const headers = { 'Content-Type': 'application/json' };
   const created = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'test', path: repo }) });
   assert.equal(created.status, 201);
   const project = (await created.json() as { data: { id: string } }).data;
@@ -77,7 +66,7 @@ test('project scan lists source files and excludes credential-like paths', async
 });
 
 test('API creates and resumes one conversation, replays turn events and rejects concurrent changes', async () => {
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const headers = { 'Content-Type': 'application/json' };
   const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
   const project = projects[0];
   const created = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '接口超时，请排查', modelConsent: true }) });
@@ -117,7 +106,7 @@ test('API creates and resumes one conversation, replays turn events and rejects 
 });
 
 test('restart restores an interrupted legacy conversation for a new follow-up', async () => {
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const headers = { 'Content-Type': 'application/json' };
   const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
   const interrupted: Run = { id: 'a82f8cb4-4f47-407f-8781-4f0ea76484ea', projectId: projects[0].id, symptom: '重启前的诊断', engine: 'claude', createdAt: new Date().toISOString(), status: 'running', events: [] };
   await writeFile(path.join(root, 'data/state.json'), JSON.stringify({ projects, runs: [interrupted] }));

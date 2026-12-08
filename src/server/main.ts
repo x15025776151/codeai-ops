@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
@@ -22,7 +22,6 @@ const dataDir = path.join(process.env.CODEAI_OPS_HOME || path.join(process.env.H
 const port = Number(process.env.CODEAI_OPS_PORT || 38771);
 const agentEngine = process.env.CODEAI_OPS_AGENT_ENGINE === 'codeai' ? 'codeai' : 'claude';
 const agentHome = path.join(dataDir, 'agent-runtime');
-const expectedToken = process.env.CODEAI_OPS_TOKEN || randomBytes(32).toString('base64url');
 const secrets = osSecrets(path.join(here, '../..'), dataDir);
 const projects = new Map<string, Project>();
 const runs = new Map<string, Run>();
@@ -38,14 +37,6 @@ const modelConfig = new ModelConfigService(dataDir, secrets);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '64kb' }));
 app.get('/api/v1/health', (_req, res) => res.json({ status: 'ok', version: '1.0.0' }));
-function auth(request: express.Request, response: express.Response, next: express.NextFunction) {
-  const supplied = request.header('authorization')?.replace(/^Bearer\s+/i, '') || '';
-  const left = Buffer.from(supplied);
-  const right = Buffer.from(expectedToken);
-  if (left.length !== right.length || !timingSafeEqual(left, right)) { response.status(401).json({ error: 'Unauthorized' }); return; }
-  next();
-}
-app.use('/api/v1', auth);
 app.post('/api/v1/projects/pick-directory', async (_req, res) => {
   try {
     let selectedPath = '';
@@ -373,11 +364,11 @@ async function restore() {
 export async function startServer(options: { listen?: boolean; restoreState?: boolean; agent?: DiagnosticAgentPort } = {}) {
   configuredAgent = options.agent;
   if (options.restoreState !== false) await restore();
-  if (!options.listen) return { app, port, token: expectedToken, projects, runs, secrets };
-  const server = app.listen(port, '127.0.0.1', () => console.log(`Ops Desk API on http://127.0.0.1:${port}\nCODEAI_OPS_TOKEN=${expectedToken}`));
+  if (!options.listen) return { app, port, projects, runs, secrets };
+  const server = app.listen(port, '127.0.0.1', () => console.log(`Ops Desk API on http://127.0.0.1:${port}`));
   server.requestTimeout = 30_000;
   server.keepAliveTimeout = 10_000;
-  return { app, port, token: expectedToken, server, projects, runs, secrets };
+  return { app, port, server, projects, runs, secrets };
 }
 if (process.env.NODE_ENV !== 'test') {
   const runtime = await startServer({ listen: true });

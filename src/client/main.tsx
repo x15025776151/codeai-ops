@@ -4,10 +4,8 @@ import { runInput, type DiagnosticEvent, type Project, type Report, type Resourc
 import type { PublicModelConfig } from '../shared/modelConfig.js';
 import './style.css';
 
-const token = sessionStorage.getItem('ops-token') || window.prompt('本机 Ops Desk API Token') || '';
-if (token) sessionStorage.setItem('ops-token', token);
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers } });
+  const response = await fetch(url, { ...init, headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers } });
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `Request failed (${response.status})`);
   return response.status === 204 ? undefined as T : (await response.json()).data as T;
 }
@@ -59,7 +57,7 @@ function App() {
     const consume = async () => {
       while (!controller.signal.aborted) {
         try {
-          const response = await fetch(`/api/v1/runs/${run.id}/events?after=${lastEvent}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' }, signal: controller.signal });
+          const response = await fetch(`/api/v1/runs/${run.id}/events?after=${lastEvent}`, { headers: { Accept: 'text/event-stream' }, signal: controller.signal });
           if (!response.ok || !response.body) throw new Error('诊断事件连接失败');
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
