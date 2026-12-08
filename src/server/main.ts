@@ -3,19 +3,19 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, open, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import express from 'express';
-import { projectInput, resourceRequest, resourceValidationRequest, runInput, type Project, type Resource, type Run, type RunStatus } from '../shared/contracts.js';
+import { projectInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type Project, type Resource, type Run, type RunStatus } from '../shared/contracts.js';
 import { modelConfigInput } from '../shared/modelConfig.js';
-import { claudeAgent } from './agent.js';
+import { claudeAgent, type DiagnosticAgentPort } from './agent.js';
 import { CodeAIDiagnosticAgent } from './codeaiAgent.js';
-import { diagnose, appendEvent, eventTime } from './diagnosis.js';
+import { diagnose, appendEvent, eventTime, restoreConversation } from './diagnosis.js';
 import { repoRoot } from './repository.js';
 import { osSecrets } from './secrets.js';
-import { validateResource, type SecretStore } from './connectors.js';
-import { excerpt } from './redaction.js';
+import { readSshHostFingerprint, validateResource } from './connectors.js';
 import { TestEnvironmentService } from './testEnvironment.js';
 import { ModelConfigService } from './modelConfig.js';
+import { saveResource } from './resourceService.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.join(process.env.CODEAI_OPS_HOME || path.join(process.env.HOME || process.env.USERPROFILE || '.', '.codeai-ops'));
@@ -28,6 +28,8 @@ const projects = new Map<string, Project>();
 const runs = new Map<string, Run>();
 const evaluations = new Map<string, Run>();
 const controllers = new Map<string, AbortController>();
+let configuredAgent: DiagnosticAgentPort | undefined;
+const resourceEdits = new Set<string>();
 const subscribers = new Map<string, Set<express.Response>>();
 const app = express();
 const execFileAsync = promisify(execFile);
@@ -86,6 +88,28 @@ function publish(run: Run, fields: Parameters<typeof appendEvent>[1]) {
 function publicProject(project: Project) {
   return { ...project, resources: project.resources.map(resource => { const { id, kind, name, host, port, username } = resource; return { id, kind, name, host, port, username, ...(resource.kind === 'ssh' ? { fingerprint: resource.fingerprint, logs: resource.logs, units: resource.units } : resource.kind === 'mysql' || resource.kind === 'postgresql' ? { via: resource.via, database: resource.database, views: resource.views } : { via: resource.via }) }; }) };
 }
+function launchDiagnosis(run: Run, project: Project, controller: AbortController, userMessage: string, followup: boolean) {
+  const agent = configuredAgent ?? (run.engine === 'codeai' ? new CodeAIDiagnosticAgent(agentHome) : claudeAgent(project.path, modelConfig));
+  void diagnose(run, project, agent, secrets, controller.signal, event => {
+    publish(run, event);
+    if (event.type === 'turn') void persist().catch(() => undefined);
+  }, userMessage, followup).then(async status => {
+    run.status = status;
+    if (status === 'completed' && run.scenarioId) run.evaluation = await environment.evaluate(run);
+    finish(run, status);
+    if (run.scenarioId) evaluations.set(run.id, run);
+  }).catch(() => {
+    publish(run, { type: 'error', message: '诊断处理失败，请重试本轮对话' });
+    finish(run, 'failed');
+  }).finally(() => {
+    controllers.delete(run.id);
+    persist().catch(() => undefined);
+  });
+}
+function hasResourceEdit(projectId: string) { return resourceEdits.has(projectId); }
+function projectIsBusy(projectId: string) {
+  return hasResourceEdit(projectId) || [...controllers.keys()].some(id => runs.get(id)?.projectId === projectId);
+}
 function validatePath(value: string) {
   if (!path.isAbsolute(value) || value.includes('\0')) throw new Error('Path must be absolute');
   return value;
@@ -105,10 +129,14 @@ app.post('/api/v1/projects', async (req, res) => {
 app.delete('/api/v1/projects/:id', async (req, res) => {
   const project = projects.get(req.params.id);
   if (!project || environment.isTestProject(project.id)) { res.status(404).json({ error: 'Project not found' }); return; }
-  for (const resource of project.resources) await secrets.delete(resource.id).catch(() => undefined);
-  projects.delete(project.id);
-  await persist();
-  res.status(204).end();
+  if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
+  resourceEdits.add(project.id);
+  try {
+    projects.delete(project.id);
+    try { await persist(); } catch (error) { projects.set(project.id, project); throw error; }
+    for (const resource of project.resources) await secrets.delete(resource.id).catch(() => undefined);
+    res.status(204).end();
+  } finally { resourceEdits.delete(project.id); }
 });
 app.post('/api/v1/projects/:id/scan', async (req, res) => {
   const project = projects.get(req.params.id);
@@ -123,27 +151,50 @@ app.post('/api/v1/projects/:id/resources/validate', async (req, res) => {
   if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
   try {
     const { config, secret } = resourceValidationRequest.parse(req.body);
-    if (config.kind !== 'ssh' && !project.resources.some(resource => resource.kind === 'ssh' && resource.id === config.via)) throw new Error('Add an SSH jump host first');
+    if (config.kind !== 'ssh' && config.via && !project.resources.some(resource => resource.kind === 'ssh' && resource.id === config.via)) throw new Error('The selected SSH jump host does not belong to this project');
     const candidate = { ...config, id: randomUUID() } as Resource;
     const result = await validateResource(project, candidate, secret, secrets, AbortSignal.timeout(12_000));
     res.json({ data: result });
   } catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : 'Resource connection validation failed' }); }
 });
+app.post('/api/v1/ssh/fingerprint', async (req, res) => {
+  const host = typeof req.body?.host === 'string' ? req.body.host.trim() : '';
+  const port = Number(req.body?.port || 22);
+  if (!/^[a-zA-Z0-9._:-]{1,253}$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) {
+    res.status(400).json({ error: '请输入有效的 SSH 主机名和端口' }); return;
+  }
+  try {
+    const fingerprint = await readSshHostFingerprint(host, port, AbortSignal.timeout(8_000));
+    res.json({ data: { fingerprint } });
+  } catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : '读取 SSH 主机指纹失败' }); }
+});
 app.post('/api/v1/projects/:id/resources', async (req, res) => {
   const project = projects.get(req.params.id);
   if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
+  if (environment.isTestProject(project.id)) { res.status(403).json({ error: '测试环境请通过验证工具管理' }); return; }
+  if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
+  resourceEdits.add(project.id);
   try {
     const { config, secret } = resourceRequest.parse(req.body);
-    if (project.id === environment.projectId) { res.status(403).json({ error: 'Use the isolated lab provisioning flow for test resources' }); return; }
-    if (config.kind !== 'ssh' && !project.resources.some(resource => resource.kind === 'ssh' && resource.id === config.via)) throw new Error('Add the SSH jump host first');
-    const resource: Resource = { ...config, id: randomUUID() };
-    if (resource.kind !== 'ssh' && project.resources.some(entry => entry.id === resource.via && entry.kind !== 'ssh')) throw new Error('Invalid SSH reference');
-    project.resources.push(resource);
-    try { await secrets.set(resource.id, secret); }
-    catch (error) { project.resources = project.resources.filter(item => item.id !== resource.id); throw error; }
-    await persist();
-    res.status(201).json({ data: publicProject(project).resources.at(-1) });
-  } catch { res.status(400).json({ error: 'Invalid resource configuration or credential storage failed' }); }
+    const resource = await saveResource(project, { ...config, id: randomUUID() }, secret, secrets, persist);
+    res.status(201).json({ data: resource });
+  } catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : '连接验证或保存失败' }); }
+  finally { resourceEdits.delete(project.id); }
+});
+app.put('/api/v1/projects/:id/resources/:resourceId', async (req, res) => {
+  const project = projects.get(req.params.id);
+  if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
+  const current = project.resources.find(resource => resource.id === req.params.resourceId);
+  if (!current) { res.status(404).json({ error: 'Resource not found' }); return; }
+  if (environment.isTestProject(project.id)) { res.status(403).json({ error: '测试环境请通过验证工具管理' }); return; }
+  if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
+  resourceEdits.add(project.id);
+  try {
+    const { config, secret } = resourceUpdateRequest.parse(req.body);
+    const resource = await saveResource(project, { ...config, id: current.id }, secret, secrets, persist);
+    res.json({ data: resource });
+  } catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : '修改后的连接验证或保存失败' }); }
+  finally { resourceEdits.delete(project.id); }
 });
 app.delete('/api/v1/projects/:id/resources/:resourceId', async (req, res) => {
   const project = projects.get(req.params.id);
@@ -151,10 +202,15 @@ app.delete('/api/v1/projects/:id/resources/:resourceId', async (req, res) => {
   const resource = project.resources.find(item => item.id === req.params.resourceId);
   if (!resource) { res.status(404).json({ error: 'Resource not found' }); return; }
   if (resource.kind === 'ssh' && project.resources.some(item => item.kind !== 'ssh' && item.via === resource.id)) { res.status(409).json({ error: 'Remove dependent resources first' }); return; }
-  project.resources = project.resources.filter(item => item.id !== resource.id);
-  await secrets.delete(resource.id).catch(() => undefined);
-  await persist();
-  res.status(204).end();
+  if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
+  resourceEdits.add(project.id);
+  const previous = project.resources;
+  try {
+    project.resources = previous.filter(item => item.id !== resource.id);
+    try { await persist(); } catch (error) { project.resources = previous; throw error; }
+    await secrets.delete(resource.id).catch(() => undefined);
+    res.status(204).end();
+  } finally { resourceEdits.delete(project.id); }
 });
 app.get('/api/v1/test-environment/status', async (_req, res) => res.json({ data: await environment.status() }));
 app.get('/api/v1/test-environment/scenarios', async (_req, res) => res.json({ data: await environment.listScenarios() }));
@@ -188,11 +244,19 @@ app.post('/api/v1/test-environment/reset', async (_req, res) => {
 });
 app.get('/api/v1/test-environment/evaluations', (_req, res) => res.json({ data: [...evaluations.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) }));
 app.get('/api/v1/runs', (_req, res) => res.json({ data: [...runs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100) }));
+app.get('/api/v1/runs/:id', (req, res) => {
+  const run = runs.get(req.params.id);
+  if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
+  restoreConversation(run);
+  res.json({ data: run });
+});
 app.post('/api/v1/runs', async (req, res) => {
   try {
     const input = runInput.parse(req.body);
     const project = projects.get(input.projectId);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
+    if (hasResourceEdit(project.id)) { res.status(409).json({ error: 'An environment is being updated. Retry after verification finishes.' }); return; }
+    if ([...controllers.keys()].some(id => runs.get(id)?.projectId === project.id)) { res.status(409).json({ error: 'A diagnostic is running for this project. Retry after it completes.' }); return; }
     if (input.scenarioId && input.projectId !== environment.projectId) { res.status(403).json({ error: 'Scenarios can only be attached to the isolated test project' }); return; }
     if (input.scenarioId) {
       if (!(await environment.status()).running) { res.status(409).json({ error: 'Start the isolated test environment first' }); return; }
@@ -200,22 +264,51 @@ app.post('/api/v1/runs', async (req, res) => {
       if (currentScenario.active !== input.scenarioId) { res.status(409).json({ error: 'Inject and trigger this scenario before starting its evaluation' }); return; }
     }
     const run: Run = { id: randomUUID(), projectId: project.id, symptom: input.symptom, engine: agentEngine, ...(input.scenarioId ? { scenarioId: input.scenarioId } : {}), createdAt: eventTime(), status: 'running', events: [] };
+    run.turns = [];
     const controller = new AbortController();
     runs.set(run.id, run);
     controllers.set(run.id, controller);
     publish(run, { type: 'state', status: 'running' });
     res.status(202).json({ data: run });
-    void diagnose(run, project, agentEngine === 'codeai' ? new CodeAIDiagnosticAgent(agentHome) : claudeAgent(project.path, modelConfig), secrets, controller.signal, event => publish(run, event)).then(async status => {
-      run.status = status;
-      if (status === 'completed' && run.scenarioId) run.evaluation = await environment.evaluate(run);
-      finish(run, status);
-      if (run.scenarioId) { evaluations.set(run.id, run); await persist(); }
-    }).finally(() => controllers.delete(run.id));
+    launchDiagnosis(run, project, controller, input.symptom, false);
   } catch { res.status(400).json({ error: 'Invalid symptom or model-consent acknowledgement' }); }
+});
+app.post('/api/v1/runs/:id/followups', async (req, res) => {
+  const run = runs.get(req.params.id);
+  if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
+  if (run.status === 'running' || controllers.has(run.id)) { res.status(409).json({ error: 'Wait for the current diagnostic turn to finish' }); return; }
+  const parsed = runFollowupInput.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: 'Enter a follow-up message' }); return; }
+  const project = projects.get(run.projectId);
+  if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
+  if (hasResourceEdit(project.id)) { res.status(409).json({ error: 'An environment is being updated. Retry after verification finishes.' }); return; }
+  if (projectIsBusy(project.id)) { res.status(409).json({ error: '此项目有正在进行的诊断或环境修改' }); return; }
+  restoreConversation(run);
+  const previousStatus = run.status;
+  const previousEventCount = run.events.length;
+  try {
+    const message = parsed.data.message;
+    run.status = 'running';
+    const controller = new AbortController();
+    controllers.set(run.id, controller);
+    appendEvent(run, { type: 'state', status: 'running' });
+    await persist();
+    const event = run.events.at(-1)!;
+    for (const client of subscribers.get(run.id) ?? []) client.write(`id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+    res.status(202).json({ data: run });
+    launchDiagnosis(run, project, controller, message, true);
+  } catch {
+    controllers.delete(run.id);
+    run.status = previousStatus;
+    run.events.splice(previousEventCount);
+    res.status(500).json({ error: 'Could not start the follow-up turn' });
+  }
 });
 function finish(run: Run, status: RunStatus) {
   run.status = status;
   publish(run, { type: 'state', status });
+  for (const client of subscribers.get(run.id) ?? []) client.end();
+  subscribers.delete(run.id);
   persist().catch(() => undefined);
 }
 app.post('/api/v1/runs/:id/cancel', (req, res) => {
@@ -264,12 +357,21 @@ async function restore() {
     for (const project of state.projects) {
       if (await repoRoot(project.path).then(root => root === project.path, () => false)) projects.set(project.id, project);
     }
-    for (const run of state.runs) if (projects.has(run.projectId) && run.status !== 'running') runs.set(run.id, run);
+    for (const run of state.runs) if (projects.has(run.projectId)) {
+      restoreConversation(run);
+      if (run.status === 'running') {
+        run.status = 'cancelled';
+        appendEvent(run, { type: 'error', message: '服务重启中断了上一轮诊断，可以继续追问' });
+        appendEvent(run, { type: 'state', status: 'cancelled' });
+      }
+      runs.set(run.id, run);
+    }
     for (const run of state.evaluations ?? []) evaluations.set(run.id, run);
   } catch { /* first run */ }
   await environment.restore();
 }
-export async function startServer(options: { listen?: boolean; restoreState?: boolean } = {}) {
+export async function startServer(options: { listen?: boolean; restoreState?: boolean; agent?: DiagnosticAgentPort } = {}) {
+  configuredAgent = options.agent;
   if (options.restoreState !== false) await restore();
   if (!options.listen) return { app, port, token: expectedToken, projects, runs, secrets };
   const server = app.listen(port, '127.0.0.1', () => console.log(`Ops Desk API on http://127.0.0.1:${port}\nCODEAI_OPS_TOKEN=${expectedToken}`));

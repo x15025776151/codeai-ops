@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Project, Report, Run } from '../shared/contracts.js';
+import { appendEvent, diagnose, restoreConversation } from './diagnosis.js';
+import type { DiagnosticAgentPort } from './agent.js';
+import type { SecretStore } from './connectors.js';
+
+const report: Report = { findings: [{ cause: '数据库连接池耗尽', confidence: 'high', evidenceIds: [] }], gaps: ['待确认影响范围'], nextSteps: ['检查连接泄漏'], changeDrafts: ['调整前记录当前配置'] };
+const secrets: SecretStore = { get: async () => '', set: async () => undefined, delete: async () => undefined };
+const project: Project = { id: 'p', path: '/repo', name: 'project', resources: [] };
+const createRun = (): Run => ({ id: 'r', projectId: 'p', engine: 'claude', symptom: '订单接口超时', createdAt: new Date().toISOString(), status: 'running', events: [], turns: [] });
+
+test('follow-up reconstructs prior conversation, full report and evidence for either engine', async () => {
+  const run = createRun();
+  const evidenceId = 'bcba9a46-7791-4b25-939b-9c464c0d702b';
+  appendEvent(run, { type: 'evidence', evidence: { id: evidenceId, at: run.createdAt, operation: 'database_status', excerpt: 'Threads_connected=100' } });
+  const prompts: string[] = [];
+  const agent: DiagnosticAgentPort = { engine: 'test', run: async prompt => { prompts.push(prompt); return JSON.stringify({ ...report, findings: [{ ...report.findings[0], evidenceIds: [evidenceId] }] }); } };
+  const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
+  assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit), 'completed');
+  assert.match(prompts[0], /Start with inventory/);
+  assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit, '如何确认影响范围？', true), 'completed');
+  assert.match(prompts[1], /如何确认影响范围/);
+  assert.match(prompts[1], /待确认影响范围/);
+  assert.match(prompts[1], /调整前记录当前配置/);
+  assert.match(prompts[1], /Threads_connected=100/);
+  assert.deepEqual(run.turns?.map(turn => turn.role), ['user', 'assistant', 'user', 'assistant']);
+  assert.equal(run.turns?.[3].report?.findings[0].confidence, 'high');
+  assert.equal(run.events.filter(event => event.type === 'report').length, 2);
+});
+
+test('legacy single-turn runs restore report and can continue without native agent session', () => {
+  const run = createRun();
+  Reflect.deleteProperty(run, 'turns');
+  appendEvent(run, { type: 'report', report });
+  restoreConversation(run);
+  const ids = run.turns?.map(turn => turn.id);
+  assert.equal(run.turns?.length, 2);
+  assert.deepEqual(run.turns?.[1].report, report);
+  restoreConversation(run);
+  assert.deepEqual(run.turns?.map(turn => turn.id), ids);
+});
+
+test('failed or cancelled turn keeps previous report and user follow-up', async () => {
+  const run = createRun();
+  appendEvent(run, { type: 'report', report });
+  restoreConversation(run);
+  const agent: DiagnosticAgentPort = { engine: 'test', run: async () => { throw new Error('model unavailable'); } };
+  const status = await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); }, '请进一步检查', true);
+  assert.equal(status, 'failed');
+  assert.equal(run.turns?.at(-1)?.content, '请进一步检查');
+  assert.equal(run.events.filter(event => event.type === 'report').length, 1);
+});

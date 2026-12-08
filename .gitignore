@@ -6,3 +6,6 @@ ops-keychain
 !.env.example
 .DS_Store
 *.log
+/.codeai/
+/ai-sessions/
+/.claude_snapshot/

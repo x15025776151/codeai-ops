@@ -84,6 +84,51 @@ async function localForward(ssh: Client, target: Resource, signal: AbortSignal):
   return { server, host: '127.0.0.1', port: address.port };
 }
 export const boundedSelect = (sql: string, views: string[], _dialect: 'mysql' | 'postgresql') => guardSelect(sql, views);
+export async function readSshHostFingerprint(host: string, port: number, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const ssh = new Client();
+  let fingerprint = '';
+  return await new Promise<string>((resolve, reject) => {
+    const finish = () => {
+      signal.removeEventListener('abort', abort);
+      clearTimeout(timer);
+      ssh.destroy();
+    };
+    const abort = () => { finish(); reject(new Error('读取 SSH 主机指纹已取消')); };
+    const timer = setTimeout(() => { finish(); reject(new Error('读取 SSH 主机指纹超时')); }, 7000);
+    signal.addEventListener('abort', abort, { once: true });
+    ssh.once('error', error => {
+      if (fingerprint) { finish(); resolve(fingerprint); }
+      else { finish(); reject(error); }
+    });
+    ssh.once('close', () => {
+      if (fingerprint) { finish(); resolve(fingerprint); }
+      else { finish(); reject(new Error('无法读取 SSH 主机密钥')); }
+    });
+    ssh.connect({ host, port, username: 'ops-fingerprint-probe', readyTimeout: 5000,
+      hostVerifier: (key: Buffer) => {
+        fingerprint = `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/, '')}`;
+        setTimeout(() => ssh.destroy(), 0);
+        return true;
+      },
+    });
+  });
+}
+async function openResourceConnection(project: Project, resource: Exclude<Resource, Host>, secrets: SecretStore, signal: AbortSignal) {
+  if (!resource.via) {
+    return { host: resource.host, port: resource.port, close: () => undefined };
+  }
+  const jump = project.resources.find((entry): entry is Host => entry.kind === 'ssh' && entry.id === resource.via);
+  if (!jump) throw new Error('所选 SSH 跳板机不存在，请重新选择');
+  const ssh = await openSsh(jump, await secrets.get(jump.id), signal);
+  try {
+    const tunnel = await localForward(ssh, resource, signal);
+    return { host: tunnel.host, port: tunnel.port, close: () => { tunnel.server.close(); ssh.destroy(); } };
+  } catch (error) {
+    ssh.destroy();
+    throw error;
+  }
+}
 export async function validateResource(project: Project, resource: Resource, secret: string, secrets: SecretStore, signal: AbortSignal) {
   if (resource.kind === 'ssh') {
     const ssh = new Client();
@@ -98,31 +143,26 @@ export async function validateResource(project: Project, resource: Resource, sec
       return { status: 'available', detail: 'SSH 认证和主机指纹验证通过' };
     } finally { signal.removeEventListener('abort', abort); ssh.destroy(); }
   }
-  const jump = project.resources.find((entry): entry is Host => entry.kind === 'ssh' && entry.id === resource.via);
-  if (!jump) throw new Error('需要先配置 SSH 跳板机');
-  const jumpPassword = await secrets.get(jump.id);
   const signalWithTimeout = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
-  const ssh = await openSsh(jump, jumpPassword, signalWithTimeout);
-  let tunnel: Awaited<ReturnType<typeof localForward>> | undefined;
+  const connection = await openResourceConnection(project, resource, secrets, signalWithTimeout);
   try {
-    tunnel = await localForward(ssh, resource, signalWithTimeout);
     if (resource.kind === 'mysql') {
-      const db = await createConnection({ host: tunnel.host, port: tunnel.port, user: resource.username, password: secret, database: resource.database, connectTimeout: 5000 });
+      const db = await createConnection({ host: connection.host, port: connection.port, user: resource.username, password: secret, database: resource.database, connectTimeout: 5000 });
       try { await db.query('SELECT 1'); }
       finally { db.destroy(); }
     } else if (resource.kind === 'postgresql') {
-      const db = new pg.Client({ host: tunnel.host, port: tunnel.port, user: resource.username, password: secret, database: resource.database, connectionTimeoutMillis: 5000, statement_timeout: 3000 });
+      const db = new pg.Client({ host: connection.host, port: connection.port, user: resource.username, password: secret, database: resource.database, connectionTimeoutMillis: 5000, statement_timeout: 3000 });
       db.on('error', () => undefined);
       try { await db.connect(); await db.query('SELECT 1'); }
       finally { await db.end().catch(() => undefined); }
     } else {
-      const redis = new Redis({ host: tunnel.host, port: tunnel.port, username: resource.username, password: secret, lazyConnect: true, enableReadyCheck: false, enableOfflineQueue: false, retryStrategy: () => null, commandTimeout: 3000, connectTimeout: 5000 });
+      const redis = new Redis({ host: connection.host, port: connection.port, username: resource.username, password: secret, lazyConnect: true, enableReadyCheck: false, enableOfflineQueue: false, retryStrategy: () => null, commandTimeout: 3000, connectTimeout: 5000 });
       redis.on('error', () => undefined);
       try { await redis.connect(); await redis.ping(); }
       finally { redis.disconnect(); }
     }
-    return { status: 'available', detail: '通过 SSH 隧道完成认证和只读连通性检查' };
-  } finally { tunnel?.server.close(); ssh.destroy(); }
+    return { status: 'available', detail: resource.via ? '已通过 SSH 隧道完成认证和只读连通性检查' : '直连认证和只读连通性检查通过' };
+  } finally { connection.close(); }
 }
 function hostCommand(host: Host, input: ToolInput) {
   switch (input.operation) {
@@ -150,17 +190,14 @@ export async function collectRemote(project: Project, input: ToolInput, secrets:
     try { return await readCommand(ssh, command, signal); }
     finally { ssh.destroy(); }
   }
-  const jump = project.resources.find((entry): entry is Host => entry.kind === 'ssh' && entry.id === resource.via);
-  if (!jump) throw new Error('Configure an SSH resource in this project');
+  if (resource.via && !project.resources.some((entry): entry is Host => entry.kind === 'ssh' && entry.id === resource.via)) throw new Error('Configure a valid SSH resource in this project');
   if (resource.kind === 'redis' ? input.operation !== 'redis_status' : !['database_status', 'sql_select'].includes(input.operation)) throw new Error('Resource does not support this operation');
   const query = resource.kind === 'mysql' || resource.kind === 'postgresql' ? input.operation === 'sql_select' ? boundedSelect(input.argument ?? '', resource.views, resource.kind) : undefined : undefined;
   const password = await secrets.get(resource.id);
-  const ssh = await openSsh(jump, await secrets.get(jump.id), signal);
-  let tunnel: Awaited<ReturnType<typeof localForward>> | undefined;
+  const connection = await openResourceConnection(project, resource, secrets, signal);
   try {
-    tunnel = await localForward(ssh, resource, signal);
     if (resource.kind === 'mysql') {
-      const db = await createConnection({ host: tunnel.host, port: tunnel.port, user: resource.username, password, database: resource.database, connectTimeout: 5000, multipleStatements: false });
+      const db = await createConnection({ host: connection.host, port: connection.port, user: resource.username, password, database: resource.database, connectTimeout: 5000, multipleStatements: false });
       try {
         await db.query('SET SESSION MAX_EXECUTION_TIME = 3000');
         await db.query('START TRANSACTION READ ONLY');
@@ -169,7 +206,7 @@ export async function collectRemote(project: Project, input: ToolInput, secrets:
       } finally { db.destroy(); }
     }
     if (resource.kind === 'postgresql') {
-      const db = new pg.Client({ host: tunnel.host, port: tunnel.port, user: resource.username, password, database: resource.database, connectionTimeoutMillis: 5000, statement_timeout: 3000, lock_timeout: 1000, query_timeout: 3500 });
+      const db = new pg.Client({ host: connection.host, port: connection.port, user: resource.username, password, database: resource.database, connectionTimeoutMillis: 5000, statement_timeout: 3000, lock_timeout: 1000, query_timeout: 3500 });
       db.on('error', () => undefined);
       try {
         await db.connect();
@@ -177,7 +214,7 @@ export async function collectRemote(project: Project, input: ToolInput, secrets:
         return (await db.query(query ?? 'SELECT numbackends, xact_commit, xact_rollback, blks_hit, blks_read, deadlocks FROM pg_stat_database WHERE datname = current_database()')).rows;
       } finally { await db.end().catch(() => undefined); }
     }
-    const redis = new Redis({ host: tunnel.host, port: tunnel.port, username: resource.username, password, lazyConnect: true, enableReadyCheck: false, enableOfflineQueue: false, retryStrategy: () => null, commandTimeout: 3000, connectTimeout: 5000 });
+    const redis = new Redis({ host: connection.host, port: connection.port, username: resource.username, password, lazyConnect: true, enableReadyCheck: false, enableOfflineQueue: false, retryStrategy: () => null, commandTimeout: 3000, connectTimeout: 5000 });
     redis.on('error', () => undefined);
     try {
       await redis.connect();
@@ -195,5 +232,5 @@ export async function collectRemote(project: Project, input: ToolInput, secrets:
         }
       }));
     } finally { redis.disconnect(); }
-  } finally { tunnel?.server.close(); ssh.destroy(); }
+  } finally { connection.close(); }
 }
