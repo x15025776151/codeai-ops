@@ -1,6 +1,6 @@
 import { AgentHost, createDefaultHostDeps, type AgentEventName, type AgentEventMap } from '@codeai/agent-runtime';
 import type { DiagnosticAgentPort } from './agent.js';
-import type { ToolInput } from '../shared/contracts.js';
+import { TOOL_DESCRIPTION, TOOL_OPERATIONS, type ToolInput } from '../shared/contracts.js';
 
 /** CodeAI 自研引擎适配器。宿主只装配显式只读的 ops_collect 工具。 */
 export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
@@ -14,20 +14,20 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
     const schema = {
       type: 'object', additionalProperties: false,
       properties: {
-        operation: { type: 'string', enum: ['inventory', 'repo_search', 'repo_read', 'host_status', 'log_tail', 'journal_tail', 'database_status', 'sql_select', 'redis_status'] },
+        operation: { type: 'string', enum: [...TOOL_OPERATIONS] },
         resourceId: { type: 'string' }, argument: { type: 'string', maxLength: 2048 },
       }, required: ['operation'],
     };
     this.host = new AgentHost({
       ...defaults,
       tools: [{ tools: async () => [{
-        name: 'ops_collect', description: 'Collect bounded read-only evidence using operation, optional resourceId and argument.', inputSchema: schema, readOnly: true,
+        name: 'ops_collect', description: TOOL_DESCRIPTION, inputSchema: schema, readOnly: true,
         execute: async (input: Record<string, unknown>, ctx: { signal: AbortSignal }) => {
           try {
             const normalized: ToolInput = { operation: input.operation as ToolInput['operation'], ...(typeof input.resourceId === 'string' ? { resourceId: input.resourceId } : {}), ...(typeof input.argument === 'string' ? { argument: input.argument } : {}) };
             if (!this.collector) return { content: 'Diagnostic collector unavailable', isError: true };
             return { content: await this.collector(normalized, ctx.signal) };
-          } catch { return { content: 'Collection failed. Check resource configuration and read permissions.', isError: true }; }
+          } catch (error) { return { content: `Collection failed: ${error instanceof Error ? error.message : 'unknown error'}`, isError: true }; }
         },
       }] }],
       prompt: [{ sections: async () => [] }],

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Project, Report, Run } from '../shared/contracts.js';
+import type { Project, Report, Run, Resource, ToolInput } from '../shared/contracts.js';
 import { appendEvent, diagnose, restoreConversation } from './diagnosis.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import type { SecretStore } from './connectors.js';
@@ -50,4 +50,32 @@ test('failed or cancelled turn keeps previous report and user follow-up', async 
   assert.equal(status, 'failed');
   assert.equal(run.turns?.at(-1)?.content, '请进一步检查');
   assert.equal(run.events.filter(event => event.type === 'report').length, 1);
+});
+
+test('failed collection returns the real reason and keeps the run completed', async () => {
+  const run = createRun();
+  const ssh: Resource = {
+    id: '11111111-1111-4111-8111-111111111111', kind: 'ssh', name: 'host', host: '127.0.0.1', port: 22, username: 'ops',
+    fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [],
+  };
+  const projectWithHost: Project = { ...project, resources: [ssh] };
+  let failed = '';
+  let invalid = '';
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run(_prompt, collect) {
+      failed = await collect({ operation: 'log_tail', resourceId: ssh.id, argument: '/etc/passwd' });
+      invalid = await collect({ operation: 'bogus' } as unknown as ToolInput);
+      return JSON.stringify(report);
+    },
+  };
+  const status = await diagnose(run, projectWithHost, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  assert.equal(status, 'completed');
+  assert.match(failed, /Collection failed for log_tail: Log path not allowed/);
+  assert.match(failed, /\/var\/log\/app\.log/);
+  assert.match(invalid, /Invalid tool input/);
+  const failures = run.events.filter(event => event.type === 'tool_error');
+  assert.equal(failures.length, 2);
+  assert.ok(failures.every(event => event.type === 'tool_error' && event.message.length > 0));
+  assert.equal(run.events.filter(event => event.type === 'evidence').length, 0);
 });

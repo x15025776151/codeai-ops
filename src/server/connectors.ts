@@ -4,7 +4,7 @@ import { createConnection } from 'mysql2/promise';
 import pg from 'pg';
 import { Redis } from 'ioredis';
 import { createServer, type Server } from 'node:net';
-import type { Project, Resource, ToolInput } from '../shared/contracts.js';
+import { HOST_READ_RECIPES, type Project, type Resource, type ToolInput } from '../shared/contracts.js';
 import { guardSelect } from './sqlGuard.js';
 
 export interface SecretStore {
@@ -13,6 +13,34 @@ export interface SecretStore {
   delete(id: string): Promise<void>;
 }
 type Host = Extract<Resource, { kind: 'ssh' }>;
+const GLOB = /[*?]/;
+const UNIT_NAME = /^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,199}$/;
+const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const CONCRETE_LOG_PATH = /^\/[A-Za-z0-9_./-]+$/;
+
+export function shellQuote(value: string) {
+  if (/[\x00-\x1f'\\]/.test(value)) throw new Error('Invalid argument characters');
+  return `'${value}'`;
+}
+export function globToRegExp(pattern: string) {
+  let source = '^';
+  for (const char of pattern) {
+    if (char === '*') source += '[^/]*';
+    else if (char === '?') source += '[^/]';
+    else source += char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`${source}$`);
+}
+export function logEntryMatches(entry: string, candidate: string) {
+  if (GLOB.test(entry)) return globToRegExp(entry).test(candidate);
+  return candidate === entry || candidate.startsWith(entry.endsWith('/') ? entry : `${entry}/`);
+}
+export function logStaticRoot(entry: string) {
+  if (!GLOB.test(entry)) return entry.replace(/\/+$/, '') || '/';
+  const index = entry.search(GLOB);
+  const slash = entry.lastIndexOf('/', index);
+  return entry.slice(0, slash) || '/';
+}
 
 function openSsh(host: Host, password: string, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -26,6 +54,9 @@ function openSsh(host: Host, password: string, signal: AbortSignal) {
       hostVerifier: (key: Buffer) => `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/, '')}` === host.fingerprint });
   });
 }
+export function formatRemoteFailure(code: number | null | undefined, stderr: string) {
+  return `Remote command exited ${code ?? 'unknown'}${stderr ? `: ${stderr}` : ''}`;
+}
 function readCommand(ssh: Client, command: string, signal: AbortSignal) {
   return new Promise<string>((resolve, reject) => {
     const abort = () => reject(new Error('SSH collection timed out or was cancelled'));
@@ -33,18 +64,27 @@ function readCommand(ssh: Client, command: string, signal: AbortSignal) {
     ssh.exec(command, (err, stream) => {
       if (err) { signal.removeEventListener('abort', abort); reject(err); return; }
       const chunks: Buffer[] = [];
+      const errors: Buffer[] = [];
       let size = 0;
+      let errSize = 0;
+      let truncated = false;
       stream.on('data', (data: Buffer) => {
         const length = Math.min(data.length, 8192 - size);
         if (length > 0) chunks.push(data.subarray(0, length));
         size += length;
-        if (size >= 8192) { resolve(`${Buffer.concat(chunks).toString('utf8')}\n[OUTPUT TRUNCATED]`); stream.close(); }
+        if (data.length > length) truncated = true;
       });
-      stream.stderr.resume();
+      stream.stderr.on('data', (data: Buffer) => {
+        const length = Math.min(data.length, 2048 - errSize);
+        if (length > 0) errors.push(data.subarray(0, length));
+        errSize += length;
+      });
       stream.on('error', reject).on('close', (code: number | null) => {
         signal.removeEventListener('abort', abort);
-        if (code === 0) resolve(Buffer.concat(chunks).toString('utf8'));
-        else reject(new Error('Remote read operation failed'));
+        const stderr = Buffer.concat(errors).toString('utf8').trim();
+        const stdout = `${Buffer.concat(chunks).toString('utf8')}${truncated ? '\n[OUTPUT TRUNCATED]' : ''}`;
+        if (code === 0) resolve(stderr ? `${stdout}\n[STDERR]\n${stderr}` : stdout);
+        else reject(new Error(formatRemoteFailure(code, stderr)));
       });
     });
   });
@@ -164,21 +204,100 @@ export async function validateResource(project: Project, resource: Resource, sec
     return { status: 'available', detail: resource.via ? '已通过 SSH 隧道完成认证和只读连通性检查' : '直连认证和只读连通性检查通过' };
   } finally { connection.close(); }
 }
-function hostCommand(host: Host, input: ToolInput) {
+function requireUnit(value: string) {
+  if (!UNIT_NAME.test(value)) throw new Error(`Invalid systemd unit: ${value}`);
+  return value;
+}
+function requireContainer(value: string) {
+  if (!CONTAINER_NAME.test(value)) throw new Error(`Invalid container name: ${value}`);
+  return value;
+}
+function requireLogEntry(host: Host, candidate: string) {
+  if (!candidate.startsWith('/') || !CONCRETE_LOG_PATH.test(candidate) || candidate.split('/').includes('..')) throw new Error(`Invalid log path: ${candidate}`);
+  const entry = host.logs.find(entry => logEntryMatches(entry, candidate));
+  if (!entry) throw new Error(`Log path not allowed. Configured log entries: ${host.logs.join(', ') || '(none)'}. Use host_read list_logs to discover files.`);
+  return entry;
+}
+function logFilePrelude(entry: string, candidate: string) {
+  const file = shellQuote(candidate);
+  if (!GLOB.test(entry) && entry === candidate) {
+    return `f=${file}; [ -f "$f" ] || { echo "not a regular file: $f" >&2; exit 3; }; r="$f"; `;
+  }
+  const root = logStaticRoot(entry);
+  const guard = root === '/'
+    ? 'case "$r" in /*) ;; *) echo "log path outside configured root /" >&2; exit 4;; esac'
+    : `case "$r" in ${shellQuote(root)}|${shellQuote(root)}/*) ;; *) echo "log path outside configured root ${root}" >&2; exit 4;; esac`;
+  return `f=${file}; r=$(readlink -f -- "$f" 2>/dev/null || printf '%s' "$f"); ${guard}; [ -f "$r" ] || { echo "not a regular file: $f" >&2; exit 3; }; `;
+}
+function tailCommand(entry: string, candidate: string) {
+  return `${logFilePrelude(entry, candidate)}tail -c 8192 -- "$r"`;
+}
+function grepCommand(entry: string, candidate: string, pattern: string) {
+  return `${logFilePrelude(entry, candidate)}LC_ALL=C grep -F -n -i -m 50 -- ${shellQuote(pattern)} "$r"; c=$?; [ "$c" -le 1 ] || exit "$c"`;
+}
+function listLogsCommand(host: Host) {
+  if (!host.logs.length) return "echo 'No log entries configured' >&2; exit 3";
+  const parts = host.logs.map(entry => {
+    if (GLOB.test(entry)) {
+      if (!/^\/[A-Za-z0-9_./*?-]+$/.test(entry)) throw new Error(`Invalid log glob: ${entry}`);
+      return `for f in ${entry}; do [ -f "$f" ] && printf '%s\\n' "$f"; done`;
+    }
+    const quoted = shellQuote(entry);
+    return `if [ -d ${quoted} ]; then find ${quoted} -maxdepth 1 -type f -print 2>/dev/null; elif [ -f ${quoted} ]; then printf '%s\\n' ${quoted}; fi`;
+  });
+  return `{ ${parts.join('; ')}; } 2>/dev/null | sort -u | head -n 80`;
+}
+function httpProbe(target: string) {
+  const match = /^(\d{1,5})(\/[A-Za-z0-9_./?=&%-]*)?$/.exec(target);
+  if (!match) throw new Error('http_probe expects <port>[/path]');
+  const port = Number(match[1]);
+  if (port < 1 || port > 65535) throw new Error(`Invalid port: ${match[1]}`);
+  const path = match[2] ?? '/';
+  if (path.split('/').includes('..')) throw new Error('http_probe path must not contain ..');
+  return `curl -sS -m 5 -i -- ${shellQuote(`http://127.0.0.1:${port}${path}`)}`;
+}
+function hostReadCommand(host: Host, argument: string) {
+  const tokens = argument.trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) throw new Error(`host_read requires a recipe. Recipes: ${HOST_READ_RECIPES.join(', ')}`);
+  const [recipe, ...rest] = tokens;
+  const target = rest.join(' ');
+  const noTarget = () => { if (target) throw new Error(`host_read ${recipe} takes no target`); };
+  switch (recipe) {
+    case 'processes': noTarget(); return 'LC_ALL=C; export LC_ALL; ps -eo pid,ppid,user,comm,args,pcpu,pmem --sort=-pcpu 2>/dev/null | head -n 40';
+    case 'sockets': noTarget(); return 'LC_ALL=C ss -lntup 2>/dev/null || LC_ALL=C netstat -lntup 2>/dev/null';
+    case 'disk': noTarget(); return 'df -hP; echo; df -iP';
+    case 'memory': noTarget(); return 'free -m; echo; head -n 30 /proc/meminfo';
+    case 'load': noTarget(); return 'uptime; cat /proc/loadavg';
+    case 'sysinfo': noTarget(); return 'uname -a; date -Is; hostname; nproc';
+    case 'systemd_status': return `systemctl status --no-pager -l ${shellQuote(requireUnit(target))}`;
+    case 'journal': return `journalctl --no-pager -n 80 --since '2 hours ago' -u ${shellQuote(requireUnit(target))}`;
+    case 'docker_ps': noTarget(); return 'docker ps --no-trunc';
+    case 'docker_stats': noTarget(); return 'docker stats --no-stream';
+    case 'docker_logs': return `docker logs --tail 80 --timestamps ${shellQuote(requireContainer(target))}`;
+    case 'http_probe': return httpProbe(target);
+    case 'list_logs': noTarget(); return listLogsCommand(host);
+    case 'tail_log': return tailCommand(requireLogEntry(host, target), target);
+    case 'grep_log': {
+      const [file, ...patternParts] = rest;
+      const pattern = patternParts.join(' ');
+      if (!file || !pattern) throw new Error('grep_log expects "<path> <pattern>"');
+      return grepCommand(requireLogEntry(host, file), file, pattern);
+    }
+    default: throw new Error(`Unknown host_read recipe "${recipe}". Recipes: ${HOST_READ_RECIPES.join(', ')}`);
+  }
+}
+export function hostCommand(host: Host, input: ToolInput) {
   switch (input.operation) {
     case 'host_status': return "LC_ALL=C; export LC_ALL; uptime; free -m; df -hP; df -hP /var/tmp/opsdemo 2>/dev/null || true; if [ -r /proc/loadavg ]; then awk '{print \"loadavg=\"$0}' /proc/loadavg; fi; ps -eo pid,ppid,comm,args,pcpu,pmem --sort=-pcpu 2>/dev/null | head -n 24 || true; for f in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max; do if [ -r \"$f\" ]; then printf '\\n--- %s ---\\n' \"$f\"; cat \"$f\"; fi; done; if [ -e /var/tmp/opsdemo/opsdemo-fill ]; then stat -c 'file=%n size=%s bytes' /var/tmp/opsdemo/opsdemo-fill 2>/dev/null || ls -l /var/tmp/opsdemo/opsdemo-fill; du -h /var/tmp/opsdemo/opsdemo-fill; fi";
-    case 'log_tail': {
-      const file = host.logs.find(entry => entry === input.argument);
-      if (file) return `test -f '${file}' && tail -c 8192 -- '${file}'`;
-      break;
-    }
+    case 'log_tail': return tailCommand(requireLogEntry(host, input.argument ?? ''), input.argument ?? '');
     case 'journal_tail': {
       const unit = host.units.find(entry => entry === input.argument);
-      if (unit) return `journalctl --no-pager -n 60 --since '2 hours ago' -u '${unit}'`;
-      break;
+      if (!unit) throw new Error(`Systemd unit not configured. Configured units: ${host.units.join(', ') || '(none)'}`);
+      return `journalctl --no-pager -n 60 --since '2 hours ago' -u ${shellQuote(unit)}`;
     }
+    case 'host_read': return hostReadCommand(host, input.argument ?? '');
+    default: throw new Error(`Operation ${input.operation} is not supported on SSH hosts`);
   }
-  throw new Error('Choose a configured host, log path, or systemd unit');
 }
 export async function collectRemote(project: Project, input: ToolInput, secrets: SecretStore, parent: AbortSignal) {
   const resource = project.resources.find(entry => entry.id === input.resourceId);
