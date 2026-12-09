@@ -29,7 +29,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   const evidenceIds = new Set(run.events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').map(event => event.evidence.id));
   const productionRevision = project.productionCommit ?? null;
   const inventory = project.resources.map(resource => ({ id: resource.id, kind: resource.kind, name: resource.name, host: resource.host, port: resource.port,
-    ...(resource.kind === 'ssh' ? { logs: resource.logs, units: resource.units } : resource.kind !== 'redis' ? { database: resource.database } : {}) }));
+    ...(resource.kind === 'ssh' ? { logs: resource.logs, units: resource.units } : resource.kind !== 'redis' ? { database: resource.database } : { db: resource.db ?? 0 }) }));
   let calls = 0;
   const previousTurns = run.turns ?? [];
   const history = JSON.stringify(previousTurns.slice(-12).map(({ role, content }) => ({ role, content })));

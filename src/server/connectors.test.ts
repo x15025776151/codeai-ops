@@ -82,6 +82,19 @@ test('log configuration accepts files, directories and globs only', () => {
   assert.throws(() => resourceInput.parse({ ...config, logs: ['/var/log/a;b'] }));
 });
 
+test('redis accepts optional username and an isolated db slot', () => {
+  assert.ok(resourceInput.parse({ kind: 'redis', name: 'cache', host: 'redis', port: 6379 }));
+  assert.ok(resourceInput.parse({ kind: 'redis', name: 'cache', host: 'redis', port: 6379, db: 3 }));
+  assert.ok(resourceInput.parse({ kind: 'redis', name: 'cache', host: 'redis', port: 6379, username: 'app', db: 9999 }));
+  assert.throws(() => resourceInput.parse({ kind: 'redis', name: 'cache', host: 'redis', port: 6379, db: -1 }));
+  assert.throws(() => resourceInput.parse({ kind: 'redis', name: 'cache', host: 'redis', port: 6379, db: 10000 }));
+  assert.throws(() => resourceInput.parse({ kind: 'redis', name: 'cache', host: 'redis', port: 6379, db: 1.5 }));
+});
+
+test('mysql still requires a username', () => {
+  assert.throws(() => resourceInput.parse({ kind: 'mysql', name: 'orders', host: 'mysql', port: 3306, database: 'orders' }));
+});
+
 test('grep_log uses a literal pattern and tail_log reuses log restrictions', () => {
   assert.match(command('host_read', 'grep_log /var/log/opsdemo/app.log ERROR'), /grep -F -n -i -m 50 -- 'ERROR'/);
   assert.match(command('host_read', 'tail_log /var/log/nginx/access.log'), /readlink -f/);

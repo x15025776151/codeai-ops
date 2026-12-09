@@ -196,7 +196,7 @@ export async function validateResource(project: Project, resource: Resource, sec
       try { await db.connect(); await db.query('SELECT 1'); }
       finally { await db.end().catch(() => undefined); }
     } else {
-      const redis = new Redis({ host: connection.host, port: connection.port, username: resource.username, password: secret, lazyConnect: true, enableReadyCheck: false, enableOfflineQueue: false, retryStrategy: () => null, commandTimeout: 3000, connectTimeout: 5000 });
+      const redis = new Redis({ host: connection.host, port: connection.port, username: resource.username, password: secret, db: resource.db ?? 0, lazyConnect: true, enableReadyCheck: false, enableOfflineQueue: false, retryStrategy: () => null, commandTimeout: 3000, connectTimeout: 5000 });
       redis.on('error', () => undefined);
       try { await redis.connect(); await redis.ping(); }
       finally { redis.disconnect(); }
@@ -351,7 +351,7 @@ export async function collectRemote(project: Project, input: ToolInput, secrets:
         return boundRows((await db.query(sql)).rows);
       } finally { await db.end().catch(() => undefined); }
     }
-    const redis = new Redis({ host: connection.host, port: connection.port, username: resource.username, password, lazyConnect: true, enableReadyCheck: false, enableOfflineQueue: false, retryStrategy: () => null, commandTimeout: 3000, connectTimeout: 5000 });
+    const redis = new Redis({ host: connection.host, port: connection.port, username: resource.username, password, db: resource.db ?? 0, lazyConnect: true, enableReadyCheck: false, enableOfflineQueue: false, retryStrategy: () => null, commandTimeout: 3000, connectTimeout: 5000 });
     redis.on('error', () => undefined);
     try {
       await redis.connect();

@@ -11,11 +11,12 @@ export const projectInput = z.object({ name, path: z.string().min(1).max(4096), 
 export const projectUpdateInput = z.object({ productionCommit: z.union([commitId, z.literal('')]) }).strict();
 const target = { name, host, port, username: name };
 const sqlTarget = { ...target, via: z.uuid().optional(), database: name };
+const redisTarget = { name, host, port, username: name.optional(), db: z.number().int().min(0).max(9999).optional(), via: z.uuid().optional() };
 export const resourceInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ssh'), ...target, fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/), logs: z.array(logEntry).max(20).default([]), units: z.array(z.string().regex(/^[a-zA-Z0-9_.@:-]+\.service$/)).max(20).default([]) }).strict(),
   z.object({ kind: z.literal('mysql'), ...sqlTarget }),
   z.object({ kind: z.literal('postgresql'), ...sqlTarget }),
-  z.object({ kind: z.literal('redis'), ...target, via: z.uuid().optional() }),
+  z.object({ kind: z.literal('redis'), ...redisTarget }),
 ]);
 export const resourceRequest = z.object({ config: resourceInput, secret: z.string().min(1).max(1800) }).strict();
 export const resourceValidationRequest = z.object({ config: resourceInput, secret: z.string().min(1).max(1800) }).strict();
