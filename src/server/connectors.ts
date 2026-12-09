@@ -5,7 +5,8 @@ import pg from 'pg';
 import { Redis } from 'ioredis';
 import { createServer, type Server } from 'node:net';
 import { HOST_READ_RECIPES, type Project, type Resource, type ToolInput } from '../shared/contracts.js';
-import { guardSelect } from './sqlGuard.js';
+import { databaseSectionSql, PG_SLOW_QUERIES_FALLBACK_SQL, PG_STAT_STATEMENTS_AVAILABLE_SQL } from './dbDiagnostics.js';
+import { guardReadOnlySql } from './sqlGuard.js';
 
 export interface SecretStore {
   get(id: string): Promise<string>;
@@ -123,7 +124,6 @@ async function localForward(ssh: Client, target: Resource, signal: AbortSignal):
   signal.addEventListener('abort', close, { once: true });
   return { server, host: '127.0.0.1', port: address.port };
 }
-export const boundedSelect = (sql: string, views: string[], _dialect: 'mysql' | 'postgresql') => guardSelect(sql, views);
 export async function readSshHostFingerprint(host: string, port: number, signal: AbortSignal) {
   signal.throwIfAborted();
   const ssh = new Client();
@@ -299,6 +299,10 @@ export function hostCommand(host: Host, input: ToolInput) {
     default: throw new Error(`Operation ${input.operation} is not supported on SSH hosts`);
   }
 }
+const MAX_ROWS = 500;
+function boundRows(rows: unknown) {
+  return Array.isArray(rows) ? rows.slice(0, MAX_ROWS) : rows;
+}
 export async function collectRemote(project: Project, input: ToolInput, secrets: SecretStore, parent: AbortSignal) {
   const resource = project.resources.find(entry => entry.id === input.resourceId);
   if (!resource) throw new Error('Resource does not belong to this project');
@@ -310,8 +314,16 @@ export async function collectRemote(project: Project, input: ToolInput, secrets:
     finally { ssh.destroy(); }
   }
   if (resource.via && !project.resources.some((entry): entry is Host => entry.kind === 'ssh' && entry.id === resource.via)) throw new Error('Configure a valid SSH resource in this project');
-  if (resource.kind === 'redis' ? input.operation !== 'redis_status' : !['database_status', 'sql_select'].includes(input.operation)) throw new Error('Resource does not support this operation');
-  const query = resource.kind === 'mysql' || resource.kind === 'postgresql' ? input.operation === 'sql_select' ? boundedSelect(input.argument ?? '', resource.views, resource.kind) : undefined : undefined;
+  const allowed = resource.kind === 'redis' ? ['redis_status'] : ['database_status', 'database_read', 'sql_query'];
+  if (!allowed.includes(input.operation)) throw new Error('Resource does not support this operation');
+  const dialect = resource.kind === 'mysql' ? 'mysql' : resource.kind === 'postgresql' ? 'postgresql' : undefined;
+  let query: string | undefined;
+  let section: string | undefined;
+  if (dialect && input.operation === 'sql_query') query = guardReadOnlySql(input.argument ?? '', dialect);
+  if (dialect && input.operation === 'database_read') {
+    section = input.argument;
+    query = databaseSectionSql(section, dialect);
+  }
   const password = await secrets.get(resource.id);
   const connection = await openResourceConnection(project, resource, secrets, signal);
   try {
@@ -319,9 +331,10 @@ export async function collectRemote(project: Project, input: ToolInput, secrets:
       const db = await createConnection({ host: connection.host, port: connection.port, user: resource.username, password, database: resource.database, connectTimeout: 5000, multipleStatements: false });
       try {
         await db.query('SET SESSION MAX_EXECUTION_TIME = 3000');
+        await db.query(`SET SESSION sql_select_limit = ${MAX_ROWS}`);
         await db.query('START TRANSACTION READ ONLY');
         const [rows] = await db.query({ sql: query ?? "SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected','Threads_running','Slow_queries','Connections','Aborted_connects','Uptime','Max_used_connections')", timeout: 3500 });
-        return rows;
+        return boundRows(rows);
       } finally { db.destroy(); }
     }
     if (resource.kind === 'postgresql') {
@@ -330,7 +343,12 @@ export async function collectRemote(project: Project, input: ToolInput, secrets:
       try {
         await db.connect();
         await db.query('BEGIN READ ONLY');
-        return (await db.query(query ?? 'SELECT numbackends, xact_commit, xact_rollback, blks_hit, blks_read, deadlocks FROM pg_stat_database WHERE datname = current_database()')).rows;
+        let sql = query ?? 'SELECT numbackends, xact_commit, xact_rollback, blks_hit, blks_read, deadlocks FROM pg_stat_database WHERE datname = current_database()';
+        if (section === 'slow_queries') {
+          const available = await db.query(PG_STAT_STATEMENTS_AVAILABLE_SQL);
+          if (available.rows[0]?.available !== true) sql = PG_SLOW_QUERIES_FALLBACK_SQL;
+        }
+        return boundRows((await db.query(sql)).rows);
       } finally { await db.end().catch(() => undefined); }
     }
     const redis = new Redis({ host: connection.host, port: connection.port, username: resource.username, password, lazyConnect: true, enableReadyCheck: false, enableOfflineQueue: false, retryStrategy: () => null, commandTimeout: 3000, connectTimeout: 5000 });

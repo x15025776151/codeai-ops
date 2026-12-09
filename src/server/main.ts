@@ -77,7 +77,7 @@ function publish(run: Run, fields: Parameters<typeof appendEvent>[1]) {
   for (const client of subscribers.get(run.id) ?? []) client.write(`id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
 }
 function publicProject(project: Project) {
-  return { ...project, resources: project.resources.map(resource => { const { id, kind, name, host, port, username } = resource; return { id, kind, name, host, port, username, ...(resource.kind === 'ssh' ? { fingerprint: resource.fingerprint, logs: resource.logs, units: resource.units } : resource.kind === 'mysql' || resource.kind === 'postgresql' ? { via: resource.via, database: resource.database, views: resource.views } : { via: resource.via }) }; }) };
+  return { ...project, resources: project.resources.map(resource => { const { id, kind, name, host, port, username } = resource; return { id, kind, name, host, port, username, ...(resource.kind === 'ssh' ? { fingerprint: resource.fingerprint, logs: resource.logs, units: resource.units } : resource.kind === 'mysql' || resource.kind === 'postgresql' ? { via: resource.via, database: resource.database } : { via: resource.via }) }; }) };
 }
 function launchDiagnosis(run: Run, project: Project, controller: AbortController, userMessage: string, followup: boolean) {
   const agent = configuredAgent ?? (run.engine === 'codeai' ? new CodeAIDiagnosticAgent(agentHome) : claudeAgent(project.path, modelConfig));

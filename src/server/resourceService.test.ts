@@ -6,7 +6,7 @@ import { saveResource } from './resourceService.js';
 
 function fixture() {
   const ssh: Resource = { id: 'ssh', kind: 'ssh', name: 'host', host: 'old-host', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, logs: [], units: [] };
-  const database: Resource = { id: 'db', kind: 'mysql', name: 'orders', host: 'mysql', port: 3306, username: 'reader', database: 'orders', views: [], via: ssh.id };
+  const database: Resource = { id: 'db', kind: 'mysql', name: 'orders', host: 'mysql', port: 3306, username: 'reader', database: 'orders', via: ssh.id };
   const project: Project = { id: 'project', name: 'test', path: '/repo', resources: [ssh, database] };
   const credentials = new Map([['ssh', 'old-password'], ['db', 'db-password']]);
   const secrets: SecretStore = {

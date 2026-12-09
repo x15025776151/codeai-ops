@@ -1,10 +1,33 @@
-/** SQL guard supplementary to read-only DB accounts and database-side limits. */
-const IDENTIFIER = /^[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)?$/;
-export function guardSelect(source: string, views: string[]): string {
-  if (source.length > 1000 || /[\u0000-\u001f]/.test(source) || source.includes(';') || /(--|\/\*|\*\/|#)/.test(source)) throw new Error('Only one bounded SELECT statement is allowed');
-  const match = /^\s*SELECT\s+([A-Za-z_*][A-Za-z_0-9]*(?:\s*,\s*[A-Za-z_][A-Za-z_0-9]*){0,7}|COUNT\s*\(\s*\*\s*\))\s+FROM\s+([A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)?)(?:\s+LIMIT\s+(\d{1,3}))?\s*$/i.exec(source);
-  if (!match || !IDENTIFIER.test(match[2]) || !views.includes(match[2])) throw new Error('SELECT must specify columns from a configured diagnostic view');
-  const columns = match[1].toUpperCase().replace(/\s+/g, '') === 'COUNT(*)' ? 'COUNT(*)' : match[1].split(',').map(item => item.trim()).join(', ');
-  const limit = Math.max(1, Math.min(Number(match[3] || 20), 20));
-  return `SELECT ${columns} FROM ${match[2]} LIMIT ${limit}`;
+/** Read-only SQL guard supplementary to read-only DB accounts, read-only transactions and database-side limits. */
+export type SqlDialect = 'mysql' | 'postgresql';
+
+const KEYWORDS: Record<SqlDialect, readonly string[]> = {
+  mysql: ['SELECT', 'WITH', 'SHOW', 'EXPLAIN', 'DESC', 'DESCRIBE'],
+  postgresql: ['SELECT', 'WITH', 'SHOW', 'EXPLAIN'],
+};
+const PLAIN_READ = new Set(['SHOW', 'DESC', 'DESCRIBE']);
+const WRITE_KEYWORD = /\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|DROP|ALTER|CREATE|REPLACE|GRANT|REVOKE|CALL|DO|COPY|VACUUM|REINDEX|RENAME|IMPORT|OUTFILE|DUMPFILE)\b/i;
+const LOCK_CLAUSE = /\bFOR\s+(UPDATE|SHARE)\b|\bLOCK\s+IN\s+SHARE\s+MODE\b/i;
+const DANGEROUS_FUNCTION = /\b(pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_switch_wal|pg_create_restore_point|pg_drop_replication_slot|pg_create_physical_replication_slot|pg_create_logical_replication_slot|pg_promote|pg_backup_start|pg_backup_stop|dblink_exec|lo_import|lo_export|pg_read_file|pg_read_binary_file|pg_ls_dir)\s*\(/i;
+const MYSQL_DANGEROUS_FUNCTION = /\bLOAD_FILE\s*\(/i;
+
+export function guardReadOnlySql(source: string, dialect: SqlDialect): string {
+  const trimmed = source.trim();
+  if (!trimmed) throw new Error('Enter one read-only SQL statement');
+  if (trimmed.length > 2000) throw new Error('SQL statement is too long (2000 characters max)');
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(trimmed)) throw new Error('Control characters are not allowed');
+  if (/--|\/\*|\*\/|#/.test(trimmed)) throw new Error('SQL comments are not allowed');
+  const statement = trimmed.replace(/;\s*$/, '');
+  if (statement.includes(';')) throw new Error('Only one SQL statement is allowed');
+  const keyword = /^([A-Za-z]+)/.exec(statement)?.[1]?.toUpperCase();
+  const allowed = KEYWORDS[dialect];
+  if (!keyword || !allowed.includes(keyword)) throw new Error(`Only one read-only ${allowed.join('/')} statement is allowed`);
+  if (!PLAIN_READ.has(keyword)) {
+    if (WRITE_KEYWORD.test(statement)) throw new Error('Write statements are not allowed');
+    if (LOCK_CLAUSE.test(statement)) throw new Error('Locking reads are not allowed');
+  }
+  if (DANGEROUS_FUNCTION.test(statement) || (dialect === 'mysql' && MYSQL_DANGEROUS_FUNCTION.test(statement))) {
+    throw new Error('Session-control or file-access functions are not allowed');
+  }
+  return statement;
 }

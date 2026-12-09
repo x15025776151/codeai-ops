@@ -102,8 +102,8 @@ export class TestEnvironmentService {
       const seedPath = await this.prepareSeedRepository();
       const publicKey = await this.compose(['exec', '-T', 'ssh', 'cat', '/etc/ssh/ssh_host_ed25519_key.pub']);
       const ssh: Extract<Resource, { kind: 'ssh' }> = { id: randomUUID(), kind: 'ssh', name: 'opsdemo-ssh', host: '127.0.0.1', port: 22222, username: 'opsdemo', fingerprint: hostFingerprint(publicKey), logs: ['/var/log/opsdemo/app.log'], units: [] };
-      const mysql: Extract<Resource, { kind: 'mysql' }> = { id: randomUUID(), kind: 'mysql', name: 'opsdemo-mysql', host: 'mysql', port: 3306, username: 'ops_readonly', database: 'opsdemo', via: ssh.id, views: ['incident_readonly'] };
-      const postgres: Extract<Resource, { kind: 'postgresql' }> = { id: randomUUID(), kind: 'postgresql', name: 'opsdemo-postgres', host: 'postgres', port: 5432, username: 'ops_readonly', database: 'opsdemo', via: ssh.id, views: ['incident_readonly'] };
+      const mysql: Extract<Resource, { kind: 'mysql' }> = { id: randomUUID(), kind: 'mysql', name: 'opsdemo-mysql', host: 'mysql', port: 3306, username: 'ops_readonly', database: 'opsdemo', via: ssh.id };
+      const postgres: Extract<Resource, { kind: 'postgresql' }> = { id: randomUUID(), kind: 'postgresql', name: 'opsdemo-postgres', host: 'postgres', port: 5432, username: 'ops_readonly', database: 'opsdemo', via: ssh.id };
       const redis: Extract<Resource, { kind: 'redis' }> = { id: randomUUID(), kind: 'redis', name: 'opsdemo-redis', host: 'redis', port: 6379, username: 'default', via: ssh.id };
       const project: Project = { id: randomUUID(), name: 'Ops Desk Fault Lab', path: seedPath, resources: [ssh, mysql, postgres, redis] };
       const credentials: Array<[Resource, string]> = [[ssh, secrets.SSH_PASSWORD], [mysql, 'opsdemo-readonly-test'], [postgres, 'opsdemo-readonly-test'], [redis, secrets.REDIS_PASSWORD]];

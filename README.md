@@ -20,7 +20,7 @@ pnpm dev
 
 API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置里的连接测试会向选定模型发送一条最小请求。诊断输入、模型输出和采集证据会发送到配置的模型服务商。Agent 仅能使用原型提供的只读采集工具。
 
-仓库扫描只根据已跟踪的部署文件填写服务类型、服务名和默认端口，不会推测主机地址、用户名或凭据。SSH、MySQL、PostgreSQL 和 Redis 新资源需要先通过连接验证。数据库和 Redis 支持直连或通过 SSH 跳板机连接，并使用只读探测。SSH 日志配置每行一项，可以是精确文件、目录或包含 `*` / `?` 的 glob；Agent 只能读取被这些配置项覆盖的路径。
+仓库扫描只根据已跟踪的部署文件填写服务类型、服务名和默认端口，不会推测主机地址、用户名或凭据。SSH、MySQL、PostgreSQL 和 Redis 新资源需要先通过连接验证。数据库和 Redis 支持直连或通过 SSH 跳板机连接，并使用只读探测。MySQL / PostgreSQL 不再需要配置诊断视图：请提供只读账号，Agent 可查询任意表与系统视图。慢 SQL / 锁诊断所需的数据库权限见下文。SSH 日志配置每行一项，可以是精确文件、目录或包含 `*` / `?` 的 glob；Agent 只能读取被这些配置项覆盖的路径。
 
 环境管理支持编辑已保存的资源，编辑时密码留空会保留当前凭据。保存前验证修改后的连接，修改 SSH 时还会验证依赖它的数据库与 Redis，全部通过后保存。诊断和环境修改在同一项目内互斥，避免采集中途更换连接信息。
 
@@ -31,7 +31,8 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 ## 诊断安全边界
 
 - Agent 只获得列出的只读证据采集工具，不提供任意 Shell 或数据库写操作。SSH 主机通过固定的只读采集配方（进程、端口、磁盘、内存、负载、systemd 状态、容器、localhost 探活、日志 tail/grep）访问，参数由服务端校验；日志读取限制在配置的文件、目录或 glob 内。
-- SQL 查询限制在用户配置的诊断视图，并应用只读事务、语句超时和输出长度限制。
+- SQL 必须为单条只读语句（SELECT / WITH / SHOW / EXPLAIN，MySQL 另支持 DESC / DESCRIBE），可查询任意表和系统视图；服务端拒绝写语句、多个语句、注释、加锁读和会话终止类函数，并应用只读事务、3 秒语句超时与 500 行输出上限。只读数据库账号仍是第一道防线。
+- 数据库诊断提供命名分区 `slow_queries`、`locks`、`activity`、`tables`，分别覆盖按累计耗时排序的慢 SQL、锁等待与被阻塞会话、当前会话和表大小/访问统计。MySQL 的锁与全量会话视图需要 `PROCESS` 和 `performance_schema` 读权限（锁分区需 MySQL 8.0+）；PostgreSQL 需要 `pg_monitor` 角色查看全量会话与锁，历史慢 SQL 需要安装 `pg_stat_statements` 扩展，未安装时降级为当前长耗时语句。
 - SSH 主机密钥通过 SHA256 指纹验证。数据库和 Redis 可选择直连或通过配置的 SSH 主机转发。
 - 配置变更仅输出操作草案，不会自动执行。
 

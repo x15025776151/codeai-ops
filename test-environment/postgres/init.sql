@@ -9,3 +9,4 @@ CREATE ROLE ops_readonly LOGIN PASSWORD 'opsdemo-readonly-test';
 GRANT CONNECT ON DATABASE opsdemo TO ops_readonly;
 GRANT USAGE ON SCHEMA public TO ops_readonly;
 GRANT SELECT ON incident_records, incident_readonly TO ops_readonly;
+GRANT pg_monitor TO ops_readonly;
