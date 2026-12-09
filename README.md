@@ -33,6 +33,7 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 - Agent 只获得列出的只读证据采集工具，不提供任意 Shell 或数据库写操作。SSH 主机通过固定的只读采集配方（进程、端口、磁盘、内存、负载、systemd 状态、容器、localhost 探活、日志 tail/grep）访问，参数由服务端校验；日志读取限制在配置的文件、目录或 glob 内。
 - SQL 必须为单条只读语句（SELECT / WITH / SHOW / EXPLAIN，MySQL 另支持 DESC / DESCRIBE），可查询任意表和系统视图；服务端拒绝写语句、多个语句、注释、加锁读和会话终止类函数，并应用只读事务、3 秒语句超时与 500 行输出上限。只读数据库账号仍是第一道防线。
 - 数据库诊断提供命名分区 `slow_queries`、`locks`、`activity`、`tables`，分别覆盖按累计耗时排序的慢 SQL、锁等待与被阻塞会话、当前会话和表大小/访问统计。MySQL 的锁与全量会话视图需要 `PROCESS` 和 `performance_schema` 读权限（锁分区需 MySQL 8.0+）；PostgreSQL 需要 `pg_monitor` 角色查看全量会话与锁，历史慢 SQL 需要安装 `pg_stat_statements` 扩展，未安装时降级为当前长耗时语句。
+- Redis 诊断提供 `redis_status`（INFO 概览）和 `redis_read`（单条白名单只读命令）。允许 SCAN/HSCAN/SSCAN/ZSCAN、GET/MGET/GETRANGE、TYPE/TTL/PTTL/STRLEN/EXISTS、HGET/HMGET/HLEN、LLEN/LRANGE、SCARD/SISMEMBER、ZCARD/ZSCORE/ZRANGE、XLEN/XRANGE、SLOWLOG GET、DBSIZE、MEMORY USAGE；禁止 KEYS、HGETALL/SMEMBERS 等无界全量导出、写入、脚本以及 CONFIG/CLIENT/MONITOR 管理命令。SCAN 的 COUNT 上限 200，LRANGE/ZRANGE 区间上限 100 个元素，XRANGE 必须带 COUNT（上限 50），标量值预览上限 4 KiB。SCAN 是增量游标，不是一致性快照，适合定位而非精确盘点。建议为诊断单独创建只读 ACL 用户（例如 `+@read -keys -monitor -config -client -eval -script -function`），代码白名单不能替代最小权限账号。
 - SSH 主机密钥通过 SHA256 指纹验证。数据库和 Redis 可选择直连或通过配置的 SSH 主机转发。
 - 配置变更仅输出操作草案，不会自动执行。
 

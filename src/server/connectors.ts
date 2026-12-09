@@ -6,6 +6,7 @@ import { Redis } from 'ioredis';
 import { createServer, type Server } from 'node:net';
 import { HOST_READ_RECIPES, type Project, type Resource, type ToolInput } from '../shared/contracts.js';
 import { databaseSectionSql, PG_SLOW_QUERIES_FALLBACK_SQL, PG_STAT_STATEMENTS_AVAILABLE_SQL } from './dbDiagnostics.js';
+import { executeRedisRead, guardRedisReadCommand } from './redisGuard.js';
 import { guardReadOnlySql } from './sqlGuard.js';
 
 export interface SecretStore {
@@ -314,7 +315,7 @@ export async function collectRemote(project: Project, input: ToolInput, secrets:
     finally { ssh.destroy(); }
   }
   if (resource.via && !project.resources.some((entry): entry is Host => entry.kind === 'ssh' && entry.id === resource.via)) throw new Error('Configure a valid SSH resource in this project');
-  const allowed = resource.kind === 'redis' ? ['redis_status'] : ['database_status', 'database_read', 'sql_query'];
+  const allowed = resource.kind === 'redis' ? ['redis_status', 'redis_read'] : ['database_status', 'database_read', 'sql_query'];
   if (!allowed.includes(input.operation)) throw new Error('Resource does not support this operation');
   const dialect = resource.kind === 'mysql' ? 'mysql' : resource.kind === 'postgresql' ? 'postgresql' : undefined;
   let query: string | undefined;
@@ -324,6 +325,7 @@ export async function collectRemote(project: Project, input: ToolInput, secrets:
     section = input.argument;
     query = databaseSectionSql(section, dialect);
   }
+  const redisPlan = resource.kind === 'redis' && input.operation === 'redis_read' ? guardRedisReadCommand(input.argument ?? '') : undefined;
   const password = await secrets.get(resource.id);
   const connection = await openResourceConnection(project, resource, secrets, signal);
   try {
@@ -355,6 +357,7 @@ export async function collectRemote(project: Project, input: ToolInput, secrets:
     redis.on('error', () => undefined);
     try {
       await redis.connect();
+      if (redisPlan) return await executeRedisRead(redis, redisPlan);
       return await Promise.all(['memory', 'clients', 'stats', 'replication'].map(async section => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
