@@ -6,7 +6,9 @@ const port = z.number().int().min(1).max(65535);
 const logEntry = z.string().max(1024)
   .regex(/^\/[a-zA-Z0-9_./*?-]+$/)
   .refine(path => !path.split('/').includes('..'));
-export const projectInput = z.object({ name, path: z.string().min(1).max(4096) }).strict();
+const commitId = z.string().trim().regex(/^[0-9a-fA-F]{7,40}$/, '生产 commit 必须是 7–40 位十六进制 SHA');
+export const projectInput = z.object({ name, path: z.string().min(1).max(4096), productionCommit: commitId.optional() }).strict();
+export const projectUpdateInput = z.object({ productionCommit: z.union([commitId, z.literal('')]) }).strict();
 const target = { name, host, port, username: name };
 const sqlTarget = { ...target, via: z.uuid().optional(), database: name, views: z.array(z.string().regex(/^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)?$/)).max(30).default([]) };
 export const resourceInput = z.discriminatedUnion('kind', [

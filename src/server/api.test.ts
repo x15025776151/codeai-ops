@@ -13,6 +13,7 @@ let appServer: Server;
 let url: string;
 let root: string;
 let repo: string;
+let repo2: string;
 let releaseAgent: (() => void) | undefined;
 let holdAgent = false;
 const agent: DiagnosticAgentPort = {
@@ -36,6 +37,11 @@ before(async () => {
   await writeFile(path.join(repo, 'passwords.yml'), 'password: secret-value');
   await git(repo, 'add', '.');
   await git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
+  repo2 = path.join(root, 'repo-commit'); await mkdir(repo2);
+  await git(repo2, 'init');
+  await writeFile(path.join(repo2, 'app.js'), 'export const v = 1;');
+  await git(repo2, 'add', '.');
+  await git(repo2, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
   process.env.CODEAI_OPS_HOME = path.join(root, 'data');
   process.env.NODE_ENV = 'test';
   ({ startServer } = await import('./main.js'));
@@ -103,6 +109,48 @@ test('API creates and resumes one conversation, replays turn events and rejects 
   assert.match(replay, /event: turn/);
   assert.match(replay, /请继续确认影响范围/);
   assert.deepEqual(second.events.map(event => event.seq), second.events.map((_, index) => index + 1));
+});
+
+test('project accepts, updates and clears a production commit', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const created = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'commit', path: repo2, productionCommit: 'abcdef1' }) });
+  assert.equal(created.status, 201);
+  const project = (await created.json() as { data: Project }).data;
+  assert.equal(project.productionCommit, 'abcdef1');
+  const invalid = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'bad', path: repo2, productionCommit: 'not-a-sha' }) });
+  assert.equal(invalid.status, 400);
+  const patched = await fetch(`${url}/api/v1/projects/${project.id}`, { method: 'PATCH', headers, body: JSON.stringify({ productionCommit: '1234567abcdef' }) });
+  assert.equal(patched.status, 200);
+  assert.equal((await patched.json() as { data: Project }).data.productionCommit, '1234567abcdef');
+  const rejected = await fetch(`${url}/api/v1/projects/${project.id}`, { method: 'PATCH', headers, body: JSON.stringify({ productionCommit: 'xyz' }) });
+  assert.equal(rejected.status, 400);
+  const cleared = await fetch(`${url}/api/v1/projects/${project.id}`, { method: 'PATCH', headers, body: JSON.stringify({ productionCommit: '' }) });
+  assert.equal(cleared.status, 200);
+  assert.equal((await cleared.json() as { data: Project }).data.productionCommit, undefined);
+});
+
+test('diagnostic session can be deleted once finished but not while running', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
+  const project = projects[0];
+  holdAgent = true;
+  const created = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '删除测试会话', modelConsent: true }) });
+  assert.equal(created.status, 202);
+  const run = (await created.json() as { data: Run }).data;
+  const blocked = await fetch(`${url}/api/v1/runs/${run.id}`, { method: 'DELETE' });
+  assert.equal(blocked.status, 409);
+  holdAgent = false; releaseAgent?.();
+  let finished = false;
+  for (let attempt = 0; attempt < 100 && !finished; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    finished = (await (await fetch(`${url}/api/v1/runs/${run.id}`)).json() as { data: Run }).data.status !== 'running';
+  }
+  assert.ok(finished, 'diagnosis did not finish');
+  const removed = await fetch(`${url}/api/v1/runs/${run.id}`, { method: 'DELETE' });
+  assert.equal(removed.status, 204);
+  assert.equal((await fetch(`${url}/api/v1/runs/${run.id}`)).status, 404);
+  const list = (await (await fetch(`${url}/api/v1/runs`)).json() as { data: Run[] }).data;
+  assert.ok(list.every(item => item.id !== run.id));
 });
 
 test('restart restores an interrupted legacy conversation for a new follow-up', async () => {

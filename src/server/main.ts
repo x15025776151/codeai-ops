@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import express from 'express';
-import { projectInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type Project, type Resource, type Run, type RunStatus } from '../shared/contracts.js';
+import { projectInput, projectUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type Project, type Resource, type Run, type RunStatus } from '../shared/contracts.js';
 import { modelConfigInput } from '../shared/modelConfig.js';
 import { claudeAgent, type DiagnosticAgentPort } from './agent.js';
 import { CodeAIDiagnosticAgent } from './codeaiAgent.js';
@@ -129,6 +129,18 @@ app.delete('/api/v1/projects/:id', async (req, res) => {
     res.status(204).end();
   } finally { resourceEdits.delete(project.id); }
 });
+app.patch('/api/v1/projects/:id', async (req, res) => {
+  const project = projects.get(req.params.id);
+  if (!project || environment.isTestProject(project.id)) { res.status(404).json({ error: 'Project not found' }); return; }
+  if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
+  let productionCommit: string;
+  try { ({ productionCommit } = projectUpdateInput.parse(req.body)); }
+  catch { res.status(400).json({ error: '生产 commit 必须是 7–40 位十六进制 SHA' }); return; }
+  const previous = project.productionCommit;
+  project.productionCommit = productionCommit || undefined;
+  try { await persist(); } catch (error) { project.productionCommit = previous; throw error; }
+  res.json({ data: publicProject(project) });
+});
 app.post('/api/v1/projects/:id/scan', async (req, res) => {
   const project = projects.get(req.params.id);
   if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
@@ -240,6 +252,16 @@ app.get('/api/v1/runs/:id', (req, res) => {
   if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
   restoreConversation(run);
   res.json({ data: run });
+});
+app.delete('/api/v1/runs/:id', async (req, res) => {
+  const run = runs.get(req.params.id);
+  if (!run || environment.isTestProject(run.projectId)) { res.status(404).json({ error: 'Run not found' }); return; }
+  if (run.status === 'running' || controllers.has(run.id)) { res.status(409).json({ error: '诊断正在进行，无法删除' }); return; }
+  runs.delete(run.id);
+  const evaluation = evaluations.get(run.id);
+  evaluations.delete(run.id);
+  try { await persist(); } catch (error) { runs.set(run.id, run); if (evaluation) evaluations.set(run.id, evaluation); throw error; }
+  res.status(204).end();
 });
 app.post('/api/v1/runs', async (req, res) => {
   try {
