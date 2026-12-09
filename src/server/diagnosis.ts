@@ -30,7 +30,6 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   const productionRevision = project.productionCommit ?? null;
   const inventory = project.resources.map(resource => ({ id: resource.id, kind: resource.kind, name: resource.name, host: resource.host, port: resource.port,
     ...(resource.kind === 'ssh' ? { logs: resource.logs, units: resource.units } : resource.kind !== 'redis' ? { database: resource.database } : { db: resource.db ?? 0 }) }));
-  let calls = 0;
   const previousTurns = run.turns ?? [];
   const history = JSON.stringify(previousTurns.slice(-12).map(({ role, content }) => ({ role, content })));
   const lastReport = [...run.events].reverse().find(event => event.type === 'report');
@@ -54,7 +53,6 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
         return `Invalid tool input: ${message}`;
       }
       const input = parsed.data;
-      if (++calls > 14) return 'Tool call budget exhausted. Summarize the best-supported finding using the evidence collected so far.';
       let value: unknown;
       try {
         switch (input.operation) {

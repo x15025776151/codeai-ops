@@ -105,3 +105,21 @@ test('failed collection returns the real reason and keeps the run completed', as
   assert.ok(failures.every(event => event.type === 'tool_error' && event.message.length > 0));
   assert.equal(run.events.filter(event => event.type === 'evidence').length, 0);
 });
+
+test('collector executes every tool call without a call budget', async () => {
+  const run = createRun();
+  const results: string[] = [];
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run(_prompt, collect) {
+      for (let index = 0; index < 20; index++) {
+        results.push(await collect({ operation: 'repo_search', argument: '' }));
+      }
+      return JSON.stringify(report);
+    },
+  };
+  const status = await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  assert.equal(status, 'completed');
+  assert.equal(results.length, 20);
+  assert.ok(results.every(result => !/budget exhausted/i.test(result)));
+});

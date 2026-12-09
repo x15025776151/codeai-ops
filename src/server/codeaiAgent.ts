@@ -47,10 +47,10 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
     signal.addEventListener('abort', abort, { once: true });
     try {
       const result = await this.host.headlessRun({
-        prompt, projectPath: cwd || process.cwd(), maxTurns: 14, abortSignal: signal, onSessionId: id => this.sessions.add(id), onText,
+        prompt, projectPath: cwd || process.cwd(), abortSignal: signal, onSessionId: id => this.sessions.add(id), onText,
         allowedTools: ['ops_collect'], readOnly: true,
         toolGate: name => name === 'ops_collect' ? { behavior: 'allow' } : { behavior: 'deny', message: 'Only the read-only diagnostic tool is available' },
-        policy: { maxBudgetUsd: 1, reasoning: 'medium', readOnly: true },
+        policy: { reasoning: 'medium', readOnly: true },
         outputSchema: { type: 'object', additionalProperties: false, properties: {
           findings: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { cause: { type: 'string' }, confidence: { type: 'string', enum: ['low', 'medium', 'high'] }, evidenceIds: { type: 'array', items: { type: 'string' } } }, required: ['cause', 'confidence', 'evidenceIds'] } },
           gaps: { type: 'array', items: { type: 'string' } }, nextSteps: { type: 'array', items: { type: 'string' } }, changeDrafts: { type: 'array', items: { type: 'string' } },

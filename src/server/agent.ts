@@ -36,7 +36,7 @@ export function claudeAgent(cwd: string, modelConfig?: ModelConfigService): Diag
         const server = createSdkMcpServer({ name: 'ops_diagnostic', tools: [tool('collect', TOOL_DESCRIPTION, toolInput.shape, async input => ({ content: [{ type: 'text', text: await collect(input) }] }))] });
         for await (const event of query({ prompt, options: {
           cwd: workingDirectory, abortController, tools: [], allowedTools: [TOOL_NAME], settingSources: [], strictMcpConfig: true,
-          persistSession: false, maxTurns: 14, maxBudgetUsd: 1,
+          persistSession: false,
           mcpServers: { ops_diagnostic: server }, env: modelConfig ? await modelConfig.runtimeEnv() : await configuredClaudeEnv(),
           canUseTool: async (name, input) => name === TOOL_NAME ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'Tool unavailable' },
         } })) {
