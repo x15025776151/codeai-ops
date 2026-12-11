@@ -7,6 +7,7 @@ import { createServer, type Server } from 'node:net';
 import { HOST_READ_RECIPES, type Project, type Resource, type ToolInput } from '../shared/contracts.js';
 import { databaseSectionSql, PG_SLOW_QUERIES_FALLBACK_SQL, PG_STAT_STATEMENTS_AVAILABLE_SQL } from './dbDiagnostics.js';
 import { executeRedisRead, guardRedisReadCommand } from './redisGuard.js';
+import { getRuntimeProvider } from './runtimeProviders.js';
 import { guardReadOnlySql } from './sqlGuard.js';
 
 export interface SecretStore {
@@ -155,7 +156,7 @@ export async function readSshHostFingerprint(host: string, port: number, signal:
     });
   });
 }
-async function openResourceConnection(project: Project, resource: Exclude<Resource, Host>, secrets: SecretStore, signal: AbortSignal) {
+export async function openResourceConnection(project: Project, resource: Exclude<Resource, Host>, secrets: SecretStore, signal: AbortSignal) {
   if (!resource.via) {
     return { host: resource.host, port: resource.port, close: () => undefined };
   }
@@ -183,6 +184,14 @@ export async function validateResource(project: Project, resource: Resource, sec
       });
       return { status: 'available', detail: 'SSH 认证和主机指纹验证通过' };
     } finally { signal.removeEventListener('abort', abort); ssh.destroy(); }
+  }
+  if (resource.kind === 'runtime') {
+    const signalWithTimeout = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
+    const connection = await openResourceConnection(project, resource, secrets, signalWithTimeout);
+    try {
+      await getRuntimeProvider(resource.provider).validate({ resource, host: connection.host, port: connection.port, ...(resource.auth === 'none' ? {} : { secret }), signal: signalWithTimeout });
+      return { status: 'available', detail: '运行时诊断端点验证通过' };
+    } finally { connection.close(); }
   }
   const signalWithTimeout = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
   const connection = await openResourceConnection(project, resource, secrets, signalWithTimeout);
@@ -313,6 +322,16 @@ export async function collectRemote(project: Project, input: ToolInput, secrets:
     const ssh = await openSsh(resource, await secrets.get(resource.id), signal);
     try { return await readCommand(ssh, command, signal); }
     finally { ssh.destroy(); }
+  }
+  if (resource.kind === 'runtime') {
+    if (input.operation !== 'runtime_status' && input.operation !== 'runtime_read') throw new Error('Runtime resources support runtime_status and runtime_read only');
+    if (input.operation === 'runtime_status' && input.argument) throw new Error('runtime_status takes no argument');
+    const connection = await openResourceConnection(project, resource, secrets, signal);
+    try {
+      const ctx = { resource, host: connection.host, port: connection.port, signal, ...(resource.auth === 'none' ? {} : { secret: await secrets.get(resource.id) }) };
+      const provider = getRuntimeProvider(resource.provider);
+      return input.operation === 'runtime_status' ? await provider.status(ctx) : await provider.read(ctx, input.argument ?? '');
+    } finally { connection.close(); }
   }
   if (resource.via && !project.resources.some((entry): entry is Host => entry.kind === 'ssh' && entry.id === resource.via)) throw new Error('Configure a valid SSH resource in this project');
   const allowed = resource.kind === 'redis' ? ['redis_status', 'redis_read'] : ['database_status', 'database_read', 'sql_query'];

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { spawn } from 'node:child_process';
-import type { Server } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import type { DiagnosticAgentPort } from './agent.js';
 import type { Project, Run } from '../shared/contracts.js';
 let startServer: typeof import('./main.js').startServer;
@@ -69,6 +69,35 @@ test('project scan lists source files and excludes credential-like paths', async
   const result = await scanned.json() as { data: { candidates: string[]; stacks: string[] } };
   assert.ok(result.data.stacks.includes('Node.js') === false);
   assert.ok(result.data.candidates.every(file => !/password/i.test(file)));
+});
+
+test('runtime endpoint is validated and serialized without credentials', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const pprof = createServer((req, res) => {
+    if (req.url === '/debug/pprof/') { res.end('<html><title>/debug/pprof/</title> heap allocs goroutine</html>'); return; }
+    res.statusCode = 404; res.end('not found');
+  });
+  await new Promise<void>(resolve => pprof.listen(0, '127.0.0.1', resolve));
+  const port = (pprof.address() as { port: number }).port;
+  try {
+    const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
+    const project = projects[0];
+    const config = { kind: 'runtime', name: 'go-api', host: '127.0.0.1', port, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none' };
+    const created = await fetch(`${url}/api/v1/projects/${project.id}/resources`, { method: 'POST', headers, body: JSON.stringify({ config }) });
+    assert.equal(created.status, 201);
+    const resource = (await created.json() as { data: Record<string, unknown> }).data;
+    assert.equal(resource.provider, 'go-pprof');
+    assert.equal('secret' in resource, false);
+    const listed = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === project.id)!;
+    const saved = listed.resources.find(item => item.id === resource.id)!;
+    assert.equal(saved.kind, 'runtime');
+    if (saved.kind !== 'runtime') throw new Error('expected a runtime resource');
+    assert.equal(saved.auth, 'none');
+    assert.equal('database' in saved, false);
+    assert.equal('secret' in saved, false);
+    const rejected = await fetch(`${url}/api/v1/projects/${project.id}/resources`, { method: 'POST', headers, body: JSON.stringify({ config: { ...config, basePath: '/wrong' } }) });
+    assert.equal(rejected.status, 422);
+  } finally { await new Promise<void>(resolve => pprof.close(() => resolve())); }
 });
 
 test('API creates and resumes one conversation, replays turn events and rejects concurrent changes', async () => {

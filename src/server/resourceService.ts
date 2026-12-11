@@ -14,20 +14,21 @@ export async function saveResource(
   if (candidate.kind !== 'ssh' && candidate.via && !project.resources.some(resource => resource.kind === 'ssh' && resource.id === candidate.via)) {
     throw new Error('所选 SSH 跳板机不属于此项目');
   }
-  const oldSecret = current ? await secrets.get(current.id) : undefined;
+  const oldSecret = current ? await secrets.get(current.id).catch(() => undefined) : undefined;
   const nextSecret = submittedSecret || oldSecret;
-  if (!nextSecret) throw new Error('请填写连接凭据');
+  const requiresSecret = !(candidate.kind === 'runtime' && candidate.auth === 'none');
+  if (requiresSecret && !nextSecret) throw new Error('请填写连接凭据');
   const originalResources = project.resources;
   const candidateProject: Project = {
     ...project,
     resources: current ? originalResources.map(resource => resource.id === candidate.id ? candidate : resource) : [...originalResources, candidate],
   };
   const candidateSecrets: SecretStore = {
-    get: async id => id === candidate.id ? nextSecret : secrets.get(id),
+    get: async id => id === candidate.id ? nextSecret ?? '' : secrets.get(id),
     set: (id, value) => secrets.set(id, value),
     delete: id => secrets.delete(id),
   };
-  await validate(candidateProject, candidate, nextSecret, candidateSecrets, AbortSignal.timeout(12_000));
+  await validate(candidateProject, candidate, nextSecret ?? '', candidateSecrets, AbortSignal.timeout(12_000));
   if (candidate.kind === 'ssh' && current) {
     const dependents = candidateProject.resources.filter(resource => resource.kind !== 'ssh' && resource.via === candidate.id);
     for (const resource of dependents) {
@@ -38,7 +39,7 @@ export async function saveResource(
       }
     }
   }
-  if (submittedSecret) await secrets.set(candidate.id, nextSecret);
+  if (submittedSecret) await secrets.set(candidate.id, submittedSecret);
   project.resources = candidateProject.resources;
   try {
     await persist();

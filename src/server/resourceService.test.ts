@@ -70,3 +70,24 @@ test('failed new-resource validation leaves no resource or credential', async ()
   assert.equal(project.resources.length, 2);
   assert.equal(credentials.has('new'), false);
 });
+
+test('runtime endpoint without auth saves without a credential', async () => {
+  const { project, secrets, credentials } = fixture();
+  const runtime: Resource = { id: 'runtime', kind: 'runtime', name: 'go-api', host: '127.0.0.1', port: 6060, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none' };
+  let validatedSecret: string | undefined;
+  await saveResource(project, runtime, undefined, secrets, async () => undefined, async (_project, candidate, secret) => {
+    assert.equal(candidate.kind, 'runtime');
+    validatedSecret = secret;
+    return { status: 'available', detail: 'connected' };
+  });
+  assert.equal(validatedSecret, '');
+  assert.equal(project.resources.length, 3);
+  assert.equal(credentials.has('runtime'), false);
+});
+
+test('authenticated runtime endpoint still requires a credential', async () => {
+  const { project, secrets } = fixture();
+  const runtime: Resource = { id: 'runtime', kind: 'runtime', name: 'go-api', host: '127.0.0.1', port: 6060, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'basic', username: 'ops' };
+  await assert.rejects(saveResource(project, runtime, undefined, secrets, async () => assert.fail('must not persist'), available), /请填写连接凭据/);
+  assert.equal(project.resources.length, 2);
+});

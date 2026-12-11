@@ -76,8 +76,15 @@ function publish(run: Run, fields: Parameters<typeof appendEvent>[1]) {
   const event = appendEvent(run, fields);
   for (const client of subscribers.get(run.id) ?? []) client.write(`id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
 }
+function publicResource(resource: Resource) {
+  const { id, kind, name, host, port, username } = resource;
+  if (kind === 'ssh') return { id, kind, name, host, port, username, fingerprint: resource.fingerprint, logs: resource.logs, units: resource.units };
+  if (kind === 'runtime') return { id, kind, name, host, port, username, provider: resource.provider, scheme: resource.scheme, basePath: resource.basePath, auth: resource.auth, via: resource.via };
+  if (kind === 'redis') return { id, kind, name, host, port, username, via: resource.via, db: resource.db };
+  return { id, kind, name, host, port, username, via: resource.via, database: resource.database };
+}
 function publicProject(project: Project) {
-  return { ...project, resources: project.resources.map(resource => { const { id, kind, name, host, port, username } = resource; return { id, kind, name, host, port, username, ...(resource.kind === 'ssh' ? { fingerprint: resource.fingerprint, logs: resource.logs, units: resource.units } : resource.kind === 'mysql' || resource.kind === 'postgresql' ? { via: resource.via, database: resource.database } : { via: resource.via, db: resource.db }) }; }) };
+  return { ...project, resources: project.resources.map(publicResource) };
 }
 function launchDiagnosis(run: Run, project: Project, controller: AbortController, userMessage: string, followup: boolean) {
   const agent = configuredAgent ?? (run.engine === 'codeai' ? new CodeAIDiagnosticAgent(agentHome) : claudeAgent(project.path, modelConfig));
@@ -156,7 +163,7 @@ app.post('/api/v1/projects/:id/resources/validate', async (req, res) => {
     const { config, secret } = resourceValidationRequest.parse(req.body);
     if (config.kind !== 'ssh' && config.via && !project.resources.some(resource => resource.kind === 'ssh' && resource.id === config.via)) throw new Error('The selected SSH jump host does not belong to this project');
     const candidate = { ...config, id: randomUUID() } as Resource;
-    const result = await validateResource(project, candidate, secret, secrets, AbortSignal.timeout(12_000));
+    const result = await validateResource(project, candidate, secret ?? '', secrets, AbortSignal.timeout(12_000));
     res.json({ data: result });
   } catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : 'Resource connection validation failed' }); }
 });
