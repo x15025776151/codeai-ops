@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { LlmRequest, ModelProvider } from '@codeai/agent-core';
+import { createScriptedProvider, type ScriptStep } from '@codeai/agent-core/testing';
+import type { ModelProviderResolver } from '@codeai/agent-runtime';
+import { CodeAIDiagnosticAgent, opsModelResolver, type OpsModelSettings } from './codeaiAgent.js';
+import { parseReportJson } from './reportJson.js';
+import type { ToolInput } from '../shared/contracts.js';
+
+const report = { findings: [{ cause: '连接池耗尽', confidence: 'high', evidenceIds: [] }], gaps: [], nextSteps: [], changeDrafts: [] };
+/** 注入模型解析器的测试不读「模型设置」，读了就说明装配顺序错了。 */
+const unusedSettings: OpsModelSettings = { resolveModel: async () => { throw new Error('model settings should not be read'); } };
+const scriptedModel = (script: ScriptStep[]): ModelProviderResolver => ({
+  async resolve() {
+    return { ref: { provider: createScriptedProvider(script, { api: 'faux' }), model: 'test-model', contextWindow: 200_000, maxOutputTokens: 32_000 }, tier: null, compactThreshold: 0.95 };
+  },
+});
+async function withAgent(script: ScriptStep[], body: (agent: CodeAIDiagnosticAgent, home: string) => Promise<void>) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'ops-codeai-'));
+  try { await body(new CodeAIDiagnosticAgent(home, unusedSettings, scriptedModel(script)), home); }
+  finally { await rm(home, { recursive: true, force: true }); }
+}
+/** 把 provider 的一次请求抓下来（不联网）：只关心认证头与思考字段。 */
+async function captureRequest(provider: ModelProvider) {
+  const request: LlmRequest = { model: 'm', system: '', messages: [{ role: 'user', content: 'hi' }], tools: [], maxTokens: 32_000, thinking: { type: 'adaptive' } };
+  const original = globalThis.fetch;
+  let captured: { url: string; headers: Record<string, string>; body: Record<string, unknown> } | undefined;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    captured = { url: String(input), headers: init?.headers as Record<string, string>, body: JSON.parse(String(init?.body)) };
+    return new Response('event: message_stop\ndata: {"type":"message_stop"}\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  }) as typeof fetch;
+  try { for await (const event of provider.stream(request)) void event; }
+  finally { globalThis.fetch = original; }
+  assert.ok(captured, 'provider did not send a request');
+  return captured;
+}
+
+test('codeai engine collects evidence and returns the structured report', async () => {
+  await withAgent([
+    { toolCalls: [{ name: 'ops_collect', input: { operation: 'inventory' } }] },
+    { toolCalls: [{ name: 'StructuredOutput', input: report }] },
+  ], async (agent, home) => {
+    const collected: ToolInput[] = [];
+    const result = await agent.run('订单接口超时', async input => { collected.push(input); return JSON.stringify({ id: 'evidence-1' }); }, new AbortController().signal, home);
+    assert.deepEqual(collected, [{ operation: 'inventory' }]);
+    assert.deepEqual(JSON.parse(result), report);
+  });
+});
+
+test('codeai engine falls back to the report JSON in plain text', async () => {
+  await withAgent([{ text: '```json\n' + JSON.stringify(report) + '\n```' }], async (agent, home) => {
+    const result = await agent.run('订单接口超时', async () => '', new AbortController().signal, home);
+    assert.deepEqual(JSON.parse(result), report);
+  });
+});
+
+test('codeai engine rejects a turn without a JSON report', async () => {
+  await withAgent([{ text: '无法完成诊断' }], async (agent, home) => {
+    await assert.rejects(agent.run('订单接口超时', async () => '', new AbortController().signal, home), /报告不是 JSON 对象/);
+  });
+});
+
+test('model resolver uses x-api-key and adaptive thinking for the official endpoint', async () => {
+  const resolved = await opsModelResolver({ resolveModel: async () => ({ baseUrl: 'https://api.anthropic.com', model: 'claude-x', apiKey: 'secret' }) }).resolve({});
+  assert.equal(resolved.ref.model, 'claude-x');
+  assert.equal(resolved.ref.contextWindow, 200_000);
+  assert.equal(resolved.ref.maxOutputTokens, 32_000);
+  const request = await captureRequest(resolved.ref.provider);
+  assert.equal(request.url, 'https://api.anthropic.com/v1/messages');
+  assert.equal(request.headers['x-api-key'], 'secret');
+  assert.equal(request.headers.authorization, undefined);
+  assert.deepEqual(request.body.thinking, { type: 'adaptive' });
+});
+
+test('model resolver uses bearer auth and no adaptive thinking for third-party gateways', async () => {
+  const resolved = await opsModelResolver({ resolveModel: async () => ({ baseUrl: 'https://gateway.example.com/', model: 'gateway-model', apiKey: 'secret' }) }).resolve({});
+  const request = await captureRequest(resolved.ref.provider);
+  assert.equal(request.url, 'https://gateway.example.com/v1/messages');
+  assert.equal(request.headers.authorization, 'Bearer secret');
+  assert.equal(request.headers['x-api-key'], undefined);
+  assert.equal((request.body.thinking as { type: string }).type, 'enabled');
+});
+
+test('model resolver surfaces a missing API key', async () => {
+  await assert.rejects(opsModelResolver({ resolveModel: async () => { throw new Error('模型 API Key 尚未配置'); } }).resolve({}), /API Key/);
+});
+
+test('report JSON is read from fenced or annotated replies', () => {
+  assert.deepEqual(parseReportJson('{"a":1}'), { a: 1 });
+  assert.deepEqual(parseReportJson('```json\n{"a":1}\n```'), { a: 1 });
+  assert.deepEqual(parseReportJson('报告如下：\n{"a":{"b":2}}\n以上。'), { a: { b: 2 } });
+  assert.throws(() => parseReportJson('没有报告'), /报告不是 JSON 对象/);
+  assert.throws(() => parseReportJson('{"a":}'), /报告不是合法的 JSON/);
+});

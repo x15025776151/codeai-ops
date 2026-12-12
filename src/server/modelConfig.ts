@@ -57,6 +57,14 @@ export class ModelConfigService {
     return env;
   }
 
+  /** CodeAI 引擎用：把「模型设置」页（没有时回退 Claude settings）解析成一次请求所需的连接信息。 */
+  async resolveModel(): Promise<{ baseUrl: string; model: string; apiKey: string }> {
+    const { config, apiKey } = await this.read();
+    if (!apiKey) throw new Error('模型 API Key 尚未配置');
+    if (!config.model) throw new Error('模型名称尚未配置');
+    return { baseUrl: config.baseUrl.replace(/\/+$/, ''), model: config.model, apiKey };
+  }
+
   async test(input?: { provider?: string; baseUrl?: string; model?: string; apiKey?: string }) {
     const current = await this.read();
     const baseUrl = input?.baseUrl || current.stored?.baseUrl || current.config.baseUrl;

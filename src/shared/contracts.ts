@@ -27,7 +27,11 @@ export const resourceInput = z.discriminatedUnion('kind', [
 export const resourceRequest = z.object({ config: resourceInput, secret: z.string().min(1).max(1800).optional() }).strict();
 export const resourceValidationRequest = z.object({ config: resourceInput, secret: z.string().max(1800).optional() }).strict();
 export const resourceUpdateRequest = z.object({ config: resourceInput, secret: z.string().max(1800).optional() }).strict();
-export const runInput = z.object({ projectId: z.uuid(), symptom: z.string().trim().min(1).max(4000), modelConsent: z.literal(true), scenarioId: z.string().regex(/^[a-z0-9-]+$/).optional() }).strict();
+export const AGENT_ENGINES = ['claude', 'codeai'] as const;
+export type AgentEngineId = typeof AGENT_ENGINES[number];
+export const RUN_MODES = ['incident', 'general'] as const;
+export type RunMode = typeof RUN_MODES[number];
+export const runInput = z.object({ projectId: z.uuid(), symptom: z.string().trim().min(1).max(4000), modelConsent: z.literal(true), scenarioId: z.string().regex(/^[a-z0-9-]+$/).optional(), engine: z.enum(AGENT_ENGINES).optional(), mode: z.enum(RUN_MODES).optional() }).strict();
 export const runFollowupInput = z.object({ message: z.string().trim().min(1).max(4000) }).strict();
 export const REDIS_READ_COMMANDS = ['SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'GET', 'MGET', 'GETRANGE', 'TYPE', 'TTL', 'PTTL', 'STRLEN', 'EXISTS', 'HGET', 'HMGET', 'HLEN', 'LLEN', 'LRANGE', 'SCARD', 'SISMEMBER', 'ZCARD', 'ZSCORE', 'ZRANGE', 'XLEN', 'XRANGE', 'SLOWLOG', 'DBSIZE', 'MEMORY'] as const;
 export const TOOL_OPERATIONS = ['inventory', 'repo_search', 'repo_read', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read'] as const;
@@ -54,6 +58,6 @@ export type DiagnosticEvent = { seq: number; at: string } & (
   { type: 'text'; text: string } | { type: 'error'; message: string } | { type: 'tool_error'; operation: string; resourceId?: string; message: string } | { type: 'report'; report: Report } | { type: 'turn'; turn: ConversationTurn }
 );
 export type Evaluation = { passed: boolean; rootCauseMatched: boolean; evidenceMatched: boolean; details: string[] };
-export type Run = { id: string; projectId: string; symptom: string; engine: string; scenarioId?: string; evaluation?: Evaluation; createdAt: string; status: RunStatus; events: DiagnosticEvent[]; turns?: ConversationTurn[] };
+export type Run = { id: string; projectId: string; symptom: string; engine: string; mode?: RunMode; scenarioId?: string; evaluation?: Evaluation; createdAt: string; status: RunStatus; events: DiagnosticEvent[]; turns?: ConversationTurn[] };
 export type DiagnosticScenario = { id: string; title: string; description: string; symptoms: string[]; rootCauseTerms: string[][]; evidence: string[]; rootCause: string };
 export type TestEnvironmentStatus = { running: boolean; projectId?: string; resources: string[] };

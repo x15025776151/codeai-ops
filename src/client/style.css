@@ -1157,3 +1157,32 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   font: inherit;
   cursor: pointer;
 }
+
+.mode-switch {
+  display: inline-flex;
+  gap: 5px;
+  margin-bottom: 15px;
+  padding: 3px;
+  border: 1px solid #2b362e;
+  background: #101612;
+}
+
+.mode-switch button {
+  border: 0;
+  background: transparent;
+  color: #8b998e;
+  font: 600 10px 'DM Sans', sans-serif;
+  letter-spacing: .04em;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+.mode-switch button:hover {
+  color: #d4dfd4;
+}
+
+.mode-switch button.active {
+  background: #243224;
+  color: var(--green);
+  box-shadow: inset 0 0 0 1px #49614a;
+}

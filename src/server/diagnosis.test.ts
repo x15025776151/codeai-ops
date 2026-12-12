@@ -23,6 +23,7 @@ test('follow-up reconstructs prior conversation, full report and evidence for ei
   const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
   assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit), 'completed');
   assert.match(prompts[0], /Start with inventory/);
+  assert.match(prompts[0], /incident diagnostic assistant/i);
   assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit, '如何确认影响范围？', true), 'completed');
   assert.match(prompts[1], /如何确认影响范围/);
   assert.match(prompts[1], /待确认影响范围/);
@@ -31,6 +32,27 @@ test('follow-up reconstructs prior conversation, full report and evidence for ei
   assert.deepEqual(run.turns?.map(turn => turn.role), ['user', 'assistant', 'user', 'assistant']);
   assert.equal(run.turns?.[3].report?.findings[0].confidence, 'high');
   assert.equal(run.events.filter(event => event.type === 'report').length, 2);
+});
+
+test('general mode answers code-and-live questions without incident framing', async () => {
+  const run: Run = { ...createRun(), mode: 'general' };
+  const prompts: string[] = [];
+  const contexts: unknown[] = [];
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    run: async (prompt, _collect, _signal, _cwd, _onText, context) => { prompts.push(prompt); contexts.push(context); return JSON.stringify(report); },
+  };
+  const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
+  assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit), 'completed');
+  assert.match(prompts[0], /read-only engineering analyst/);
+  assert.doesNotMatch(prompts[0], /incident diagnostic assistant/i);
+  assert.match(prompts[0], /repo_search/);
+  assert.match(prompts[0], /EXPLAIN/);
+  assert.deepEqual(contexts[0], { mode: 'general' });
+  assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit, '这个索引方案影响哪些查询？', true), 'completed');
+  assert.match(prompts[1], /Continue the existing read-only analysis conversation/);
+  assert.match(prompts[1], /这个索引方案影响哪些查询/);
+  assert.deepEqual(contexts[1], { mode: 'general' });
 });
 
 test('legacy single-turn runs restore report and can continue without native agent session', () => {

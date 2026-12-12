@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import express from 'express';
-import { projectInput, projectUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type Project, type Resource, type Run, type RunStatus } from '../shared/contracts.js';
+import { AGENT_ENGINES, projectInput, projectUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Resource, type Run, type RunStatus } from '../shared/contracts.js';
 import { modelConfigInput } from '../shared/modelConfig.js';
 import { claudeAgent, type DiagnosticAgentPort } from './agent.js';
 import { CodeAIDiagnosticAgent } from './codeaiAgent.js';
@@ -20,7 +20,7 @@ import { saveResource } from './resourceService.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.join(process.env.CODEAI_OPS_HOME || path.join(process.env.HOME || process.env.USERPROFILE || '.', '.codeai-ops'));
 const port = Number(process.env.CODEAI_OPS_PORT || 38771);
-const agentEngine = process.env.CODEAI_OPS_AGENT_ENGINE === 'codeai' ? 'codeai' : 'claude';
+const defaultEngine: AgentEngineId = process.env.CODEAI_OPS_AGENT_ENGINE === 'codeai' ? 'codeai' : 'claude';
 const agentHome = path.join(dataDir, 'agent-runtime');
 const secrets = osSecrets(path.join(here, '../..'), dataDir);
 const projects = new Map<string, Project>();
@@ -60,6 +60,7 @@ app.post('/api/v1/projects/pick-directory', async (_req, res) => {
   }
 });
 app.get('/api/v1/model-config', async (_req, res) => res.json({ data: (await modelConfig.read()).config }));
+app.get('/api/v1/agent-engine', (_req, res) => res.json({ data: { default: defaultEngine, engines: AGENT_ENGINES } }));
 app.put('/api/v1/model-config', async (req, res) => {
   try {
     const input = modelConfigInput.parse(req.body);
@@ -87,7 +88,7 @@ function publicProject(project: Project) {
   return { ...project, resources: project.resources.map(publicResource) };
 }
 function launchDiagnosis(run: Run, project: Project, controller: AbortController, userMessage: string, followup: boolean) {
-  const agent = configuredAgent ?? (run.engine === 'codeai' ? new CodeAIDiagnosticAgent(agentHome) : claudeAgent(project.path, modelConfig));
+  const agent = configuredAgent ?? (run.engine === 'codeai' ? new CodeAIDiagnosticAgent(agentHome, modelConfig) : claudeAgent(project.path, modelConfig));
   void diagnose(run, project, agent, secrets, controller.signal, event => {
     publish(run, event);
     if (event.type === 'turn') void persist().catch(() => undefined);
@@ -105,6 +106,14 @@ function launchDiagnosis(run: Run, project: Project, controller: AbortController
   });
 }
 function hasResourceEdit(projectId: string) { return resourceEdits.has(projectId); }
+/** 内置引擎开跑前先确认模型可用；宿主自带 Agent（startServer 的 agent 选项）时不需要。 */
+async function modelProblem(engine: string) {
+  if (configuredAgent) return undefined;
+  const { config } = await modelConfig.read();
+  if (!config.keyConfigured) return '请先在「模型设置」中配置模型 API Key';
+  if (engine === 'codeai' && !config.model) return 'CodeAI 引擎需要模型名称，请先在「模型设置」中填写模型名';
+  return undefined;
+}
 function projectIsBusy(projectId: string) {
   return hasResourceEdit(projectId) || [...controllers.keys()].some(id => runs.get(id)?.projectId === projectId);
 }
@@ -278,12 +287,17 @@ app.post('/api/v1/runs', async (req, res) => {
     if (hasResourceEdit(project.id)) { res.status(409).json({ error: 'An environment is being updated. Retry after verification finishes.' }); return; }
     if ([...controllers.keys()].some(id => runs.get(id)?.projectId === project.id)) { res.status(409).json({ error: 'A diagnostic is running for this project. Retry after it completes.' }); return; }
     if (input.scenarioId && input.projectId !== environment.projectId) { res.status(403).json({ error: 'Scenarios can only be attached to the isolated test project' }); return; }
+    const engine = input.engine ?? defaultEngine;
+    const mode = input.mode ?? 'incident';
+    if (input.scenarioId && mode !== 'incident') { res.status(400).json({ error: 'Scenarios require incident mode' }); return; }
+    const modelError = await modelProblem(engine);
+    if (modelError) { res.status(400).json({ error: modelError }); return; }
     if (input.scenarioId) {
       if (!(await environment.status()).running) { res.status(409).json({ error: 'Start the isolated test environment first' }); return; }
       const currentScenario = await environment.scenarioStatus() as { active?: string };
       if (currentScenario.active !== input.scenarioId) { res.status(409).json({ error: 'Inject and trigger this scenario before starting its evaluation' }); return; }
     }
-    const run: Run = { id: randomUUID(), projectId: project.id, symptom: input.symptom, engine: agentEngine, ...(input.scenarioId ? { scenarioId: input.scenarioId } : {}), createdAt: eventTime(), status: 'running', events: [] };
+    const run: Run = { id: randomUUID(), projectId: project.id, symptom: input.symptom, engine, mode, ...(input.scenarioId ? { scenarioId: input.scenarioId } : {}), createdAt: eventTime(), status: 'running', events: [] };
     run.turns = [];
     const controller = new AbortController();
     runs.set(run.id, run);
@@ -303,6 +317,8 @@ app.post('/api/v1/runs/:id/followups', async (req, res) => {
   if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
   if (hasResourceEdit(project.id)) { res.status(409).json({ error: 'An environment is being updated. Retry after verification finishes.' }); return; }
   if (projectIsBusy(project.id)) { res.status(409).json({ error: '此项目有正在进行的诊断或环境修改' }); return; }
+  const modelError = await modelProblem(run.engine);
+  if (modelError) { res.status(400).json({ error: modelError }); return; }
   restoreConversation(run);
   const previousStatus = run.status;
   const previousEventCount = run.events.length;

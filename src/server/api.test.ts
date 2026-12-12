@@ -71,6 +71,49 @@ test('project scan lists source files and excludes credential-like paths', async
   assert.ok(result.data.candidates.every(file => !/password/i.test(file)));
 });
 
+test('each diagnostic run records the engine chosen for it', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const settings = (await (await fetch(`${url}/api/v1/agent-engine`, { headers })).json() as { data: { default: string; engines: string[] } }).data;
+  assert.deepEqual(settings.engines, ['claude', 'codeai']);
+  assert.equal(settings.default, 'claude');
+  const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
+  const created = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: projects[0].id, symptom: '用手选引擎诊断', modelConsent: true, engine: 'codeai' }) });
+  assert.equal(created.status, 202);
+  const run = (await created.json() as { data: Run }).data;
+  assert.equal(run.engine, 'codeai');
+  assert.equal(run.mode, 'incident');
+  const invalid = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: projects[0].id, symptom: '未知引擎', modelConsent: true, engine: 'nope' }) });
+  assert.equal(invalid.status, 400);
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const saved = (await (await fetch(`${url}/api/v1/runs/${run.id}`)).json() as { data: Run }).data;
+    if (saved.status !== 'running') { assert.equal(saved.status, 'completed'); return; }
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error('diagnosis timed out');
+});
+
+test('analysis runs persist their mode and reject unknown modes', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
+  const project = projects[0];
+  const created = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '评估 orders 索引方案', modelConsent: true, mode: 'general' }) });
+  assert.equal(created.status, 202);
+  const run = (await created.json() as { data: Run }).data;
+  assert.equal(run.mode, 'general');
+  const invalid = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '未知模式', modelConsent: true, mode: 'nope' }) });
+  assert.equal(invalid.status, 400);
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const saved = (await (await fetch(`${url}/api/v1/runs/${run.id}`, { headers })).json() as { data: Run }).data;
+    if (saved.status !== 'running') {
+      assert.equal(saved.status, 'completed');
+      assert.equal(saved.mode, 'general');
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error('analysis timed out');
+});
+
 test('runtime endpoint is validated and serialized without credentials', async () => {
   const headers = { 'Content-Type': 'application/json' };
   const pprof = createServer((req, res) => {

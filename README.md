@@ -30,6 +30,17 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 
 默认 Agent 使用 Claude Agent SDK，模型请求采用 Anthropic Messages API。可使用 Anthropic 或兼容该协议的网关。OpenAI Chat Completions 专用端点当前不兼容。API Key 与 Base URL 从 CodeAI 主项目独立管理，不要求运行 CodeAI 服务。
 
+诊断台的「诊断引擎」下拉框在每次新建诊断时选择 Claude Agent SDK 或 CodeAI 引擎；环境变量 `CODEAI_OPS_AGENT_ENGINE=codeai` 只改变默认值。两个引擎共用「模型设置」页的同一份配置：官方端点（`api.anthropic.com`）用 `x-api-key`，第三方 Anthropic 兼容网关用 `Authorization: Bearer` 且不下发 adaptive 思考。CodeAI 引擎没有模型名时无法开跑（Claude 引擎会回退到 SDK 默认模型），请在「模型设置」中填写模型名。引擎在会话建立时固定，追问沿用原引擎；切换引擎需新建诊断。
+
+## 会话模式
+
+新建会话时可在「故障诊断」和「通用分析」之间选择，模式与引擎一样在会话建立时固定；追问沿用原模式，切换模式需新建会话。旧会话按「故障诊断」处理。
+
+- **故障诊断**（`incident`，默认）：从线上现象出发定位根因，报告以原因、置信度、证据和修复草案为主。
+- **通用分析**（`general`）：结合仓库代码与只读线上证据回答一个问题，例如判断某段业务逻辑、评估新增索引、评估 SQL 改写或表结构变更对现有代码与查询的影响。提示词明确不假设存在故障：先 `repo_search` / `repo_read` 定位代码，再按需用数据库执行计划、表统计、日志、Redis 或运行时 profile 核对线上事实。
+
+两种模式共用完全相同的只读工具、证据链、持久化、模型配置和安全边界，只有角色、采集策略、报告语义和界面文案不同。通用模式下 `findings` 是结论或分析点，`gaps` 是未知与待验证假设，`nextSteps` 是后续核对，`changeDrafts` 是代码 / SQL / DDL 方案草案（包含预期影响、验证方式与回滚），仍然只输出草案、不会自动执行。
+
 ## 诊断安全边界
 
 - Agent 只获得列出的只读证据采集工具，不提供任意 Shell 或数据库写操作。SSH 主机通过固定的只读采集配方（进程、端口、磁盘、内存、负载、systemd 状态、容器、localhost 探活、日志 tail/grep）访问，参数由服务端校验；日志读取限制在配置的文件、目录或 glob 内。
@@ -43,6 +54,8 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 ## CodeAI 集成
 
 `src/server/diagnosis.ts` 依赖 `DiagnosticAgentPort`，连接器只暴露 `src/shared/contracts.ts` 中定义的诊断工具契约。当前包含 Claude Agent SDK 和 vendored CodeAI Agent Runtime 两个适配器，便于后续改接 CodeAI 的 `IAgentService` / `AgentEventMap`。原型的项目管理、环境管理、模型密钥和诊断记录都独立于 CodeAI 服务运行。
+
+CodeAI 适配器（`src/server/codeaiAgent.ts`）直接驱动 `@codeai/agent-runtime` 的 `AgentHost`，不经过 `codeai-web-cc` 的 `CodeAIRuntimeService` / `IAgentService`；两边共用同一套内核库，但 vendored 版本目前不同步（本项目 0.7.0，`codeai-web-cc` 0.1.0）。
 
 多轮上下文由原型持久化和重建，各引擎共用相同会话结构。每轮发送原始现象、最近 12 条对话、最新完整报告和最近 30 条证据摘要，每条摘要最多 2000 字符。完整历史保留在本地。旧版单轮记录可继续追问，服务重启后中断的会话可恢复继续。
 
