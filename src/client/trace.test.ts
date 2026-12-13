@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { DiagnosticEvent } from '../shared/contracts.js';
+import { buildTrace, groupTrace, formatDuration } from './trace.js';
+
+const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
+
+test('tool_start + evidence collapses into one completed row with elapsed time', () => {
+  const events: DiagnosticEvent[] = [
+    { seq: 1, at: at(0), type: 'tool_start', callId: 'c1', operation: 'sql_query', argument: 'SELECT 1' },
+    { seq: 2, at: at(2), type: 'evidence', callId: 'c1', evidence: { id: 'e1', at: at(2), operation: 'sql_query', excerpt: '1 row' } },
+  ];
+  const items = buildTrace(events);
+  assert.equal(items.length, 1);
+  const action = items[0];
+  assert.ok(action.kind === 'action');
+  assert.equal(action.status, 'done');
+  assert.equal(action.elapsedMs, 2000);
+  assert.equal(action.argument, 'SELECT 1');
+  assert.equal(action.detail, '1 row');
+});
+
+test('tool_error updates the running row in place and keeps the failure detail', () => {
+  const events: DiagnosticEvent[] = [
+    { seq: 1, at: at(0), type: 'tool_start', callId: 'c1', operation: 'log_tail', resourceId: 'r1' },
+    { seq: 2, at: at(1), type: 'tool_error', callId: 'c1', operation: 'log_tail', resourceId: 'r1', message: 'path not allowed' },
+  ];
+  const items = buildTrace(events);
+  assert.equal(items.length, 1);
+  const action = items[0];
+  assert.ok(action.kind === 'action');
+  assert.equal(action.status, 'error');
+  assert.equal(action.detail, 'path not allowed');
+});
+
+test('legacy evidence without callId degrades to completed rows', () => {
+  const events: DiagnosticEvent[] = [
+    { seq: 1, at: at(0), type: 'evidence', evidence: { id: 'e1', at: at(0), operation: 'database_status', excerpt: 'Threads=1' } },
+    { seq: 2, at: at(0), type: 'tool_error', operation: 'unknown', message: 'Invalid tool input' },
+  ];
+  const items = buildTrace(events);
+  assert.equal(items.length, 2);
+  assert.ok(items[0].kind === 'action' && items[0].status === 'done');
+  assert.ok(items[1].kind === 'action' && items[1].status === 'error' && items[1].category === 'other');
+});
+
+test('running rows become interrupted when the run is no longer live', () => {
+  const events: DiagnosticEvent[] = [{ seq: 1, at: at(0), type: 'tool_start', callId: 'c1', operation: 'runtime_read' }];
+  const action = buildTrace(events, false)[0];
+  assert.ok(action.kind === 'action' && action.status === 'interrupted');
+});
+
+test('three or more consecutive same-category actions group, notes break the group', () => {
+  const events: DiagnosticEvent[] = [
+    { seq: 1, at: at(0), type: 'tool_start', callId: 'a', operation: 'repo_search' },
+    { seq: 2, at: at(1), type: 'tool_start', callId: 'b', operation: 'repo_search' },
+    { seq: 3, at: at(2), type: 'tool_start', callId: 'c', operation: 'repo_read' },
+    { seq: 4, at: at(3), type: 'text', text: '继续检查数据库' },
+    { seq: 5, at: at(4), type: 'tool_start', callId: 'd', operation: 'sql_query' },
+  ];
+  const rows = groupTrace(buildTrace(events));
+  assert.deepEqual(rows.map(row => row.kind), ['group', 'note', 'action']);
+  const group = rows[0];
+  assert.ok(group.kind === 'group' && group.category === 'repo' && group.actions.length === 3);
+});
+
+test('formatDuration covers sub-second, seconds and minutes', () => {
+  assert.equal(formatDuration(420), '420ms');
+  assert.equal(formatDuration(2500), '2.5s');
+  assert.equal(formatDuration(65_000), '1m05s');
+});

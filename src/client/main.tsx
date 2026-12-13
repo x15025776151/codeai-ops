@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { runInput, RUN_MODES, type AgentEngineId, type DiagnosticEvent, type Project, type Report, type Resource, type Run, type RunMode } from '../shared/contracts.js';
 import type { PublicModelConfig } from '../shared/modelConfig.js';
 import { RUNTIME_PROVIDERS, type RuntimeProviderId } from '../shared/runtime.js';
+import { CollectionTrace } from './CollectionTrace.js';
 import './style.css';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -10,10 +11,8 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `Request failed (${response.status})`);
   return response.status === 204 ? undefined as T : (await response.json()).data as T;
 }
-const TRACE_PAGE_SIZE = 10;
 const SESSION_PAGE_SIZE = 5;
 const MODE_LABELS: Record<RunMode, string> = { incident: '故障诊断', general: '通用分析' };
-type TraceEvent = Extract<DiagnosticEvent, { type: 'evidence' | 'text' | 'tool_error' }>;
 function Pager({ page, pageCount, total, onChange }: { page: number; pageCount: number; total: number; onChange: (page: number) => void }) {
   if (pageCount <= 1) return null;
   return <div className="pager"><button type="button" disabled={page <= 1} onClick={() => onChange(page - 1)}>上一页</button><span>第 {page} / {pageCount} 页 · 共 {total} 条</span><button type="button" disabled={page >= pageCount} onClick={() => onChange(page + 1)}>下一页</button></div>;
@@ -63,23 +62,16 @@ function App() {
   const [modelApiKey, setModelApiKey] = useState('');
   const [modelBusy, setModelBusy] = useState(false);
   const [modelMessage, setModelMessage] = useState('');
-  const [tracePage, setTracePage] = useState(1);
-  const [traceFollow, setTraceFollow] = useState(true);
   const [sessionPage, setSessionPage] = useState(1);
   const project = projects.find(item => item.id === selected);
   const activeMode: RunMode = run ? (run.mode ?? 'incident') : mode;
   const general = activeMode === 'general';
-  const trace = events.filter((event): event is TraceEvent => event.type === 'evidence' || event.type === 'text' || event.type === 'tool_error');
-  const tracePageCount = Math.max(1, Math.ceil(trace.length / TRACE_PAGE_SIZE));
-  const currentTracePage = traceFollow ? tracePageCount : Math.min(tracePage, tracePageCount);
-  const traceItems = trace.slice((currentTracePage - 1) * TRACE_PAGE_SIZE, currentTracePage * TRACE_PAGE_SIZE);
   const projectSessions = sessions.filter(item => item.projectId === selected);
   const sessionPageCount = Math.max(1, Math.ceil(projectSessions.length / SESSION_PAGE_SIZE));
   const currentSessionPage = Math.min(sessionPage, sessionPageCount);
   const sessionItems = projectSessions.slice((currentSessionPage - 1) * SESSION_PAGE_SIZE, currentSessionPage * SESSION_PAGE_SIZE);
   async function refresh() { setProjects(await request<Project[]>('/api/v1/projects')); }
   useEffect(() => { void refresh().catch(reason => setError(reason.message)); }, []);
-  useEffect(() => { setTracePage(1); setTraceFollow(true); }, [run?.id]);
   useEffect(() => { setSessionPage(1); }, [selected]);
   useEffect(() => { void request<Run[]>('/api/v1/runs').then(setSessions).catch(reason => setError(reason.message)); }, [run?.id, run?.status]);
   useEffect(() => { void request<PublicModelConfig>('/api/v1/model-config').then(setModelConfig).catch(reason => setError(reason.message)); }, []);
@@ -323,7 +315,7 @@ function App() {
           {run?.status === 'running' && <div className="run-banner"><span className="spinner"/> 正在收集证据并分析 <button onClick={() => void cancel()}>取消</button></div>}
           {run?.turns?.length ? <section className="conversation"><div className="section-title"><div><span className="eyebrow">{general ? 'ANALYSIS CONVERSATION' : 'DIAGNOSTIC CONVERSATION'}</span><h2>追问与分析</h2></div><span className="count">{Math.floor(run.turns.length / 2)} 轮</span></div>{run.turns.map(turn => <article className={`conversation-turn ${turn.role}`} key={turn.id}><span>{turn.role === 'user' ? '你' : general ? '分析 Agent' : '诊断 Agent'}</span><p>{turn.content}</p>{turn.report && <details className="turn-report"><summary>查看此轮完整报告</summary>{turn.report.findings.map((finding, index) => <p key={index}>{finding.cause} · {finding.confidence} · {finding.evidenceIds.length} 条证据</p>)}{turn.report.gaps.length > 0 && <><h3>{general ? '前提与待确认' : '仍需确认'}</h3>{turn.report.gaps.map((text, index) => <p key={index}>{text}</p>)}</>}<h3>建议下一步</h3>{turn.report.nextSteps.map((text, index) => <p key={index}>{text}</p>)}{turn.report.changeDrafts.length > 0 && <><h3>{general ? '方案草案' : '操作草案'}</h3>{turn.report.changeDrafts.map((text, index) => <pre key={index}>{text}</pre>)}</>}</details>}</article>)}{run.status === 'running' && <div className="agent-progress"><span className="spinner"/><p>正在结合已有结论继续分析…</p></div>}{run.status !== 'running' && <form className="followup-form" onSubmit={sendFollowup}><textarea aria-label="继续追问" value={followup} onChange={event => setFollowup(event.target.value)} placeholder={general ? '继续追问，例如：这个索引对写入和现有查询的影响如何？' : '继续追问，例如：能否进一步确认影响范围？'} maxLength={4000} required/><button disabled={busy || !followup.trim()}>继续追问</button></form>}</section> : null}
           {report && <section className="report"><div className="section-title"><div><span className="eyebrow">{general ? 'ANALYSIS REPORT' : 'DIAGNOSTIC REPORT'}</span><h2>{general ? '分析结论' : '诊断结果'}</h2></div><span className="complete">{run?.status === 'running' ? '上一轮报告' : '最新报告'}</span></div>{report.findings.map((finding, index) => <article className="finding" key={`${finding.cause}-${index}`}><span className={`confidence ${finding.confidence}`}>{finding.confidence === 'high' ? '高' : finding.confidence === 'medium' ? '中' : '低'}置信度</span><p>{finding.cause}</p><small>依据 {finding.evidenceIds.length} 条证据</small></article>)}{report.gaps.length > 0 && <div className="report-block"><h3>{general ? '前提与待确认' : '仍需确认'}</h3>{report.gaps.map((item, index) => <p key={index}>{item}</p>)}</div>}<div className="report-block"><h3>建议下一步</h3>{report.nextSteps.map((item, index) => <p key={index}><b>{String(index + 1).padStart(2, '0')}</b>{item}</p>)}</div>{report.changeDrafts.length > 0 && <div className="report-block drafts"><h3>{general ? '方案草案 · 需人工执行' : '操作草案 · 需人工执行'}</h3>{report.changeDrafts.map((item, index) => <pre key={index}>{item}</pre>)}</div>}</section>}
-          <section className="evidence-list"><div className="section-title"><div><span className="eyebrow">COLLECTION TRACE</span><h2>采集过程</h2></div><span className="count">{events.filter(event => event.type === 'evidence').length} 项证据{events.some(event => event.type === 'tool_error') ? ` · ${events.filter(event => event.type === 'tool_error').length} 项采集失败` : ''}</span></div>{traceItems.map(event => event.type === 'evidence' ? <details className="evidence" key={event.evidence.id}><summary><span className="evidence-dot"/><strong>{event.evidence.operation}</strong><span>{event.evidence.resourceId ? project?.resources.find(resource => resource.id === event.evidence.resourceId)?.name : '仓库'}</span><time>{new Date(event.evidence.at).toLocaleTimeString()}</time><b>＋</b></summary><pre>{event.evidence.excerpt}</pre></details> : event.type === 'text' ? <div className="agent-progress" key={event.seq}><span className="evidence-dot"/><p>{event.text}</p></div> : <details className="evidence" key={`tool-error-${event.seq}`}><summary><span className="evidence-dot"/><strong>{event.operation} 失败</strong><span>{event.resourceId ? project?.resources.find(resource => resource.id === event.resourceId)?.name ?? '主机' : '采集'}</span><time>{new Date(event.at).toLocaleTimeString()}</time><b>＋</b></summary><pre>{event.message}</pre></details>)}<Pager page={currentTracePage} pageCount={tracePageCount} total={trace.length} onChange={page => { const next = Math.min(tracePageCount, Math.max(1, page)); setTracePage(next); setTraceFollow(next === tracePageCount); }} />{trace.length === 0 && <div className="empty-trace">{general ? '分析' : '诊断'}开始后，采集到的证据会显示在这里。</div>}</section>
+          <CollectionTrace events={events} resources={project?.resources ?? []} running={run?.status === 'running'} general={general} />
         </section>
         <aside className="context-column"><div className="project-card"><div className="section-title"><div><span className="eyebrow">ACTIVE PROJECT</span><h2>{general ? '当前分析仓库' : '当前诊断仓库'}</h2></div><span className="online"><i/>本机</span></div><label className="field-label" htmlFor="project">选择已管理仓库</label><select id="project" disabled={run?.status === 'running'} value={selected} onChange={event => { setSelected(event.target.value); setScan(undefined); setRun(undefined); setEvents([]); setReport(undefined); }}><option value="">选择本地项目</option>{projects.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select>{project ? <><div className="repo-path">{project.path}</div><div className="repo-path">线上版本 {project.productionCommit ?? '未记录'}</div>{scan && <div className="scan-result"><b>HEAD {scan.commit.slice(0, 8)}</b><p>{scan.stacks.join(' · ') || '未识别技术栈'} · 部署线索 {scan.candidates.length} 项</p></div>}</> : <p className="resource-empty">{general ? '选择一个仓库后即可提交问题开始分析。' : '选择一个仓库后即可提交现象开始诊断。'}</p>}<button type="button" className="scan-button" onClick={openRepositoryManagement}>管理仓库与扫描</button>
 <label className="field-label" htmlFor="engine">{general ? '分析引擎' : '诊断引擎'}</label><select id="engine" disabled={!!run} value={engine} onChange={event => setEngine(event.target.value as AgentEngineId)}><option value="claude">Claude Agent SDK</option><option value="codeai">CodeAI 引擎</option></select><small className="fingerprint-help">{run ? `当前会话已绑定引擎，${general ? '新建分析' : '新建诊断'}后可切换。` : engine === 'codeai' ? 'CodeAI 引擎需要在「模型设置」中填写模型名称，与 Claude 引擎共用同一份配置。' : `默认引擎：${engineDefault === 'codeai' ? 'CodeAI 引擎' : 'Claude Agent SDK'}。`}</small>

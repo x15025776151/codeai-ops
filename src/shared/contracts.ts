@@ -54,8 +54,12 @@ export type ConversationTurn = { id: string; role: 'user' | 'assistant'; content
 export type Evidence = { id: string; resourceId?: string; operation: ToolInput['operation']; at: string; excerpt: string };
 export type RunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 export type DiagnosticEvent = { seq: number; at: string } & (
-  { type: 'state'; status: RunStatus } | { type: 'evidence'; evidence: Evidence } |
-  { type: 'text'; text: string } | { type: 'error'; message: string } | { type: 'tool_error'; operation: string; resourceId?: string; message: string } | { type: 'report'; report: Report } | { type: 'turn'; turn: ConversationTurn }
+  { type: 'state'; status: RunStatus } |
+  { type: 'tool_start'; callId: string; operation: ToolInput['operation']; resourceId?: string; argument?: string } |
+  { type: 'evidence'; callId?: string; evidence: Evidence } |
+  { type: 'text'; text: string } | { type: 'error'; message: string } |
+  { type: 'tool_error'; callId?: string; operation: string; resourceId?: string; message: string } |
+  { type: 'report'; report: Report } | { type: 'turn'; turn: ConversationTurn }
 );
 export type Evaluation = { passed: boolean; rootCauseMatched: boolean; evidenceMatched: boolean; details: string[] };
 export type Run = { id: string; projectId: string; symptom: string; engine: string; mode?: RunMode; scenarioId?: string; evaluation?: Evaluation; createdAt: string; status: RunStatus; events: DiagnosticEvent[]; turns?: ConversationTurn[] };

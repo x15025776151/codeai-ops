@@ -145,3 +145,30 @@ test('collector executes every tool call without a call budget', async () => {
   assert.equal(results.length, 20);
   assert.ok(results.every(result => !/budget exhausted/i.test(result)));
 });
+
+test('collection emits tool_start with argument and correlates the outcome by callId', async () => {
+  const run = createRun();
+  const ssh: Resource = {
+    id: '11111111-1111-4111-8111-111111111111', kind: 'ssh', name: 'host', host: '127.0.0.1', port: 22, username: 'ops',
+    fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [],
+  };
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run(_prompt, collect) {
+      await collect({ operation: 'log_tail', resourceId: ssh.id, argument: '/etc/passwd' });
+      await collect({ operation: 'bogus' } as unknown as ToolInput);
+      return JSON.stringify(report);
+    },
+  };
+  await diagnose(run, { ...project, resources: [ssh] }, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  const start = run.events.find(event => event.type === 'tool_start');
+  assert.ok(start?.type === 'tool_start');
+  assert.equal(start.operation, 'log_tail');
+  assert.equal(start.resourceId, ssh.id);
+  assert.equal(start.argument, '/etc/passwd');
+  const failure = run.events.find(event => event.type === 'tool_error' && event.callId);
+  assert.ok(failure?.type === 'tool_error');
+  assert.equal(failure.callId, start.callId);
+  const invalid = run.events.find(event => event.type === 'tool_error' && !event.callId);
+  assert.ok(invalid?.type === 'tool_error');
+});

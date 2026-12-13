@@ -1,0 +1,152 @@
+import type { DiagnosticEvent, Resource, ToolInput } from '../shared/contracts.js';
+
+export type TraceCategory = 'repo' | 'host' | 'database' | 'redis' | 'runtime' | 'other';
+export type TraceStatus = 'running' | 'done' | 'error' | 'interrupted';
+type Operation = ToolInput['operation'];
+
+export const OPERATION_META: Record<Operation, { label: string; category: TraceCategory; short: string }> = {
+  inventory: { label: '扫描仓库与环境清单', category: 'repo', short: 'LIST' },
+  repo_search: { label: '搜索仓库代码', category: 'repo', short: 'SEARCH' },
+  repo_read: { label: '读取仓库文件', category: 'repo', short: 'READ' },
+  host_status: { label: '读取主机状态', category: 'host', short: 'STATUS' },
+  host_read: { label: '读取主机信息', category: 'host', short: 'HOST' },
+  log_tail: { label: '读取日志', category: 'host', short: 'LOG' },
+  journal_tail: { label: '读取 systemd 日志', category: 'host', short: 'JOURNAL' },
+  database_status: { label: '读取数据库概览', category: 'database', short: 'DB' },
+  database_read: { label: '读取数据库诊断', category: 'database', short: 'DB' },
+  sql_query: { label: '执行只读 SQL', category: 'database', short: 'SQL' },
+  redis_status: { label: '读取 Redis 概览', category: 'redis', short: 'REDIS' },
+  redis_read: { label: '执行 Redis 只读命令', category: 'redis', short: 'REDIS' },
+  runtime_status: { label: '读取运行时概览', category: 'runtime', short: 'PPROF' },
+  runtime_read: { label: '读取运行时 profile', category: 'runtime', short: 'PPROF' },
+};
+
+export const CATEGORY_LABELS: Record<TraceCategory, string> = {
+  repo: '仓库', host: '主机', database: '数据库', redis: 'Redis', runtime: '运行时', other: '采集',
+};
+
+export function operationMeta(operation: string) {
+  return OPERATION_META[operation as Operation] ?? { label: `${operation} 采集`, category: 'other' as TraceCategory, short: 'ERR' };
+}
+
+export type TraceAction = {
+  kind: 'action';
+  id: string;
+  operation: string;
+  category: TraceCategory;
+  resourceId?: string;
+  argument?: string;
+  status: TraceStatus;
+  startedAt?: string;
+  at: string;
+  elapsedMs?: number;
+  detail: string;
+};
+export type TraceNote = { kind: 'note'; id: string; text: string; at: string };
+export type TraceItem = TraceAction | TraceNote;
+export type TraceGroup = { kind: 'group'; id: string; category: TraceCategory; actions: TraceAction[] };
+export type TraceRow = TraceAction | TraceNote | TraceGroup;
+
+const elapsedBetween = (from: string, to: string) => Math.max(0, Date.parse(to) - Date.parse(from));
+
+/** 事件 → 时间线条目。`live=false` 时把残留的 running 动作标为已中断。 */
+export function buildTrace(events: DiagnosticEvent[], live = true): TraceItem[] {
+  const items: TraceItem[] = [];
+  const byCall = new Map<string, TraceAction>();
+  for (const event of events) {
+    if (event.type === 'tool_start') {
+      const meta = operationMeta(event.operation);
+      const action: TraceAction = {
+        kind: 'action', id: event.callId, operation: event.operation, category: meta.category,
+        ...(event.resourceId ? { resourceId: event.resourceId } : {}),
+        ...(event.argument ? { argument: event.argument } : {}),
+        status: 'running', startedAt: event.at, at: event.at, detail: '',
+      };
+      byCall.set(event.callId, action);
+      items.push(action);
+      continue;
+    }
+    if (event.type === 'evidence') {
+      const action = event.callId ? byCall.get(event.callId) : undefined;
+      if (action) {
+        action.status = 'done'; action.at = event.at; action.detail = event.evidence.excerpt;
+        action.elapsedMs = action.startedAt ? elapsedBetween(action.startedAt, event.at) : undefined;
+      } else {
+        const meta = operationMeta(event.evidence.operation);
+        items.push({
+          kind: 'action', id: `evidence-${event.seq}`, operation: event.evidence.operation, category: meta.category,
+          ...(event.evidence.resourceId ? { resourceId: event.evidence.resourceId } : {}),
+          status: 'done', at: event.at, detail: event.evidence.excerpt,
+        });
+      }
+      continue;
+    }
+    if (event.type === 'tool_error') {
+      const action = event.callId ? byCall.get(event.callId) : undefined;
+      if (action) {
+        action.status = 'error'; action.at = event.at; action.detail = event.message;
+        action.elapsedMs = action.startedAt ? elapsedBetween(action.startedAt, event.at) : undefined;
+      } else {
+        const meta = operationMeta(event.operation);
+        items.push({
+          kind: 'action', id: `error-${event.seq}`, operation: event.operation, category: meta.category,
+          ...(event.resourceId ? { resourceId: event.resourceId } : {}),
+          status: 'error', at: event.at, detail: event.message,
+        });
+      }
+      continue;
+    }
+    if (event.type === 'text') {
+      const last = items.at(-1);
+      if (last?.kind === 'note') {
+        last.text = `${last.text}\n\n${event.text}`;
+        last.at = event.at;
+      } else {
+        items.push({ kind: 'note', id: `note-${event.seq}`, text: event.text, at: event.at });
+      }
+    }
+  }
+  if (!live) {
+    for (const item of items) if (item.kind === 'action' && item.status === 'running') item.status = 'interrupted';
+  }
+  return items;
+}
+
+/** 连续 ≥3 个同类别动作合并为分组；叙述与会话边界打断分组。 */
+export function groupTrace(items: TraceItem[]): TraceRow[] {
+  const rows: TraceRow[] = [];
+  let bucket: TraceAction[] = [];
+  const flush = () => {
+    if (!bucket.length) return;
+    if (bucket.length >= 3) rows.push({ kind: 'group', id: `group-${bucket[0].category}-${bucket[0].id}`, category: bucket[0].category, actions: bucket });
+    else rows.push(...bucket);
+    bucket = [];
+  };
+  for (const item of items) {
+    if (item.kind === 'action') {
+      if (bucket.length && bucket[0].category !== item.category) flush();
+      bucket.push(item);
+    } else {
+      flush();
+      rows.push(item);
+    }
+  }
+  flush();
+  return rows;
+}
+
+export function formatDuration(ms: number) {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const minutes = Math.floor(ms / 60_000);
+  return `${minutes}m${String(Math.round((ms % 60_000) / 1000)).padStart(2, '0')}s`;
+}
+
+export function oneLine(value: string) {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+export function resourceName(resources: Resource[], resourceId?: string) {
+  if (!resourceId) return '仓库';
+  return resources.find(resource => resource.id === resourceId)?.name ?? '已移除的资源';
+}

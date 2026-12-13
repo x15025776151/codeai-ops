@@ -62,6 +62,9 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
         return `Invalid tool input: ${message}`;
       }
       const input = parsed.data;
+      const callId = randomUUID();
+      const argument = input.argument ? excerpt(input.argument, 300) : undefined;
+      emit({ type: 'tool_start', callId, operation: input.operation, ...(input.resourceId ? { resourceId: input.resourceId } : {}), ...(argument ? { argument } : {}) });
       let value: unknown;
       try {
         switch (input.operation) {
@@ -73,13 +76,13 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       } catch (error) {
         signal.throwIfAborted();
         const message = excerpt(error instanceof Error ? error.message : String(error), 1500);
-        emit({ type: 'tool_error', operation: input.operation, ...(input.resourceId ? { resourceId: input.resourceId } : {}), message });
+        emit({ type: 'tool_error', callId, operation: input.operation, ...(input.resourceId ? { resourceId: input.resourceId } : {}), message });
         return `Collection failed for ${input.operation}: ${message}`;
       }
       signal.throwIfAborted();
       const evidence: Evidence = { id: randomUUID(), at: eventTime(), operation: input.operation, resourceId: input.resourceId, excerpt: excerpt(value) };
       evidenceIds.add(evidence.id);
-      emit({ type: 'evidence', evidence });
+      emit({ type: 'evidence', callId, evidence });
       return JSON.stringify(evidence);
     }, signal, project.path, text => emit({ type: 'text', text: excerpt(text, 2048) }), { mode });
     signal.throwIfAborted();
