@@ -1,0 +1,67 @@
+import { Activity, FolderGit2, Languages, Moon, Server, Settings2, Stethoscope, Sun } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { Theme } from '../useTheme.js';
+
+type Section = 'diagnosis' | 'repositories' | 'environments';
+
+export function ActivityRail({ section, showModelSettings, modelSettingsOpen, theme, onSection, onToggleTheme, language, onToggleLanguage }: {
+  section: Section;
+  showModelSettings: boolean;
+  modelSettingsOpen: (open: boolean) => void;
+  theme: Theme;
+  onSection: (section: Section) => void;
+  onToggleTheme: () => void;
+  language: 'zh' | 'en';
+  onToggleLanguage: () => void;
+}) {
+  const { t } = useTranslation();
+  const item = (active: boolean, icon: ReactNode, label: string, onClick: () => void) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+        active
+          ? 'bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400'
+          : 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700/50 hover:text-slate-600 dark:hover:text-slate-300'
+      }`}
+    >
+      {icon}
+    </button>
+  );
+
+  return (
+    <div className="flex w-12 shrink-0 flex-col items-center gap-1 bg-slate-50 py-2 dark:bg-[#13111C]" role="tablist" aria-label={t('ops.app.name')}>
+      <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 via-blue-400 to-indigo-400 text-white shadow-sm dark:shadow-none">
+        <Activity size={18} />
+      </div>
+      {item(!showModelSettings && section === 'diagnosis', <Stethoscope size={18} />, t('ops.nav.diagnosis'), () => { modelSettingsOpen(false); onSection('diagnosis'); })}
+      {item(!showModelSettings && section === 'repositories', <FolderGit2 size={18} />, t('ops.nav.repositories'), () => { modelSettingsOpen(false); onSection('repositories'); })}
+      {item(!showModelSettings && section === 'environments', <Server size={18} />, t('ops.nav.environments'), () => { modelSettingsOpen(false); onSection('environments'); })}
+      {item(showModelSettings, <Settings2 size={18} />, t('ops.nav.modelSettings'), () => modelSettingsOpen(true))}
+      <div className="flex-1" />
+      <button
+        type="button"
+        aria-label={theme === 'dark' ? t('ops.nav.switchToLight') : t('ops.nav.switchToDark')}
+        title={theme === 'dark' ? t('ops.nav.switchToLight') : t('ops.nav.switchToDark')}
+        onClick={onToggleTheme}
+        className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:text-slate-500 dark:hover:bg-slate-700/50 dark:hover:text-slate-300"
+      >
+        {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+      </button>
+      <button
+        type="button"
+        aria-label={language === 'zh' ? t('ops.nav.switchToEnglish') : t('ops.nav.switchToChinese')}
+        title={language === 'zh' ? t('ops.nav.switchToEnglish') : t('ops.nav.switchToChinese')}
+        onClick={onToggleLanguage}
+        className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:text-slate-500 dark:hover:bg-slate-700/50 dark:hover:text-slate-300"
+      >
+        <Languages size={15} />
+      </button>
+    </div>
+  );
+}

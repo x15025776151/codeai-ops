@@ -1,0 +1,183 @@
+import { Activity, CircleDot, Database, FolderGit2, Plus, Server, TerminalSquare, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import type { AgentEngineId, Resource, Run } from '../../shared/contracts.js';
+import type { OpsState } from '../useOpsApp.js';
+import { Pager } from './Pager.js';
+import { btnSecondary, card, eyebrow, hint, input, sectionTitle } from '../styles.js';
+
+function resourceIcon(kind: Resource['kind']) {
+  if (kind === 'ssh') return <TerminalSquare size={13} />;
+  if (kind === 'redis') return <CircleDot size={13} />;
+  if (kind === 'runtime') return <Activity size={13} />;
+  return <Database size={13} />;
+}
+
+export function ContextSidebar({ ops }: { ops: OpsState }) {
+  const { t } = useTranslation();
+  const general = ops.general;
+  const running = ops.run?.status === 'running';
+  const statusLabel = (status: Run['status']) =>
+    status === 'running' ? t('ops.context.statusRunning')
+      : status === 'completed' ? t('ops.context.statusCompleted')
+        : status === 'cancelled' ? t('ops.context.statusCancelled')
+          : t('ops.context.statusFailed');
+
+  return (
+    <aside className="min-w-0 space-y-4">
+      <section className={`${card} p-4`}>
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <span className={eyebrow}>{t('ops.context.activeProject')}</span>
+            <h2 className={`${sectionTitle} mt-0.5`}>{general ? t('ops.context.repoTitleGeneral') : t('ops.context.repoTitle')}</h2>
+          </div>
+          <span className="flex items-center gap-1.5 font-mono text-[9px] text-slate-400 dark:text-slate-500">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            {t('ops.common.local')}
+          </span>
+        </div>
+
+        <label className="mt-3 block text-[10px] text-slate-500 dark:text-slate-400" htmlFor="project">{t('ops.context.selectProject')}</label>
+        <select
+          id="project"
+          className={`${input} mt-1.5`}
+          disabled={running}
+          value={ops.selected}
+          onChange={event => {
+            ops.setSelected(event.target.value);
+            ops.setScan(undefined);
+            ops.setRun(undefined);
+            ops.setEvents([]);
+            ops.setReport(undefined);
+          }}
+        >
+          <option value="">{t('ops.context.selectProjectPlaceholder')}</option>
+          {ops.projects.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+        </select>
+
+        {ops.project ? (
+          <>
+            <p className="mt-2 break-all font-mono text-[9px] leading-relaxed text-slate-400 dark:text-slate-500">{ops.project.path}</p>
+            <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+              {t('ops.context.productionVersion', { commit: ops.project.productionCommit ?? t('ops.common.notRecorded') })}
+            </p>
+            {ops.scan && (
+              <div className="mt-2 rounded-lg bg-slate-50 p-2.5 text-[10px] leading-relaxed text-slate-500 dark:bg-obsidian-900 dark:text-slate-400">
+                <b className="block font-mono text-[10px] text-blue-600 dark:text-blue-400">{t('ops.context.scanHead', { commit: ops.scan.commit.slice(0, 8) })}</b>
+                <p className="mt-1">{ops.scan.stacks.join(' · ') || t('ops.repositories.techStackEmpty')} · {t('ops.repositories.clues', { count: ops.scan.candidates.length })}</p>
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="mt-2 rounded-lg border border-dashed border-slate-200 px-3 py-2.5 text-[10px] leading-relaxed text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
+            {general ? t('ops.context.repositoryGeneralEmpty') : t('ops.context.repositoryEmpty')}
+          </p>
+        )}
+
+        <button type="button" className={`${btnSecondary} mt-2.5 w-full`} onClick={ops.openRepositoryManagement}>
+          <FolderGit2 size={12} />
+          {t('ops.context.manageRepositories')}
+        </button>
+
+        <label className="mt-4 block text-[10px] text-slate-500 dark:text-slate-400" htmlFor="engine">
+          {general ? t('ops.context.engineGeneral') : t('ops.context.engine')}
+        </label>
+        <select
+          id="engine"
+          className={`${input} mt-1.5`}
+          disabled={!!ops.run}
+          value={ops.engine}
+          onChange={event => ops.setEngine(event.target.value as AgentEngineId)}
+        >
+          <option value="claude">{t('ops.context.engineClaude')}</option>
+          <option value="codeai">{t('ops.context.engineCodeai')}</option>
+        </select>
+        <p className={`${hint} mt-1.5`}>
+          {ops.run
+            ? t('ops.context.engineBound', { noun: general ? t('ops.context.engineBoundNounGeneral') : t('ops.context.engineBoundNoun') })
+            : ops.engine === 'codeai'
+              ? t('ops.context.engineCodeaiHint')
+              : t('ops.context.engineDefault', { engine: ops.engineDefault === 'codeai' ? t('ops.context.engineCodeai') : t('ops.context.engineClaude') })}
+        </p>
+      </section>
+
+      <section className={`${card} p-4`}>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className={sectionTitle}>{general ? t('ops.context.sessionsGeneral') : t('ops.context.sessions')}</h2>
+          <button type="button" className={`${btnSecondary} px-2 py-1`} disabled={running} onClick={ops.newConversation}>
+            <Plus size={11} />
+            {general ? t('ops.context.newSessionGeneral') : t('ops.context.newSession')}
+          </button>
+        </div>
+
+        <div className="mt-2 space-y-2">
+          {ops.sessionItems.map(item => (
+            <div
+              key={item.id}
+              className={`relative rounded-lg border p-2.5 transition-colors ${
+                item.id === ops.run?.id
+                  ? 'border-blue-300 bg-blue-50/60 dark:border-blue-500/40 dark:bg-blue-500/10'
+                  : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700/40 dark:bg-obsidian-900 dark:hover:border-slate-600'
+              }`}
+            >
+              <button
+                type="button"
+                className="block w-full pr-5 text-left"
+                disabled={running && ops.run?.id !== item.id}
+                onClick={() => void ops.openConversation(item.id)}
+              >
+                <b className="block truncate text-xs font-medium text-slate-700 dark:text-slate-200">{item.symptom}</b>
+                <small className="mt-1 block text-[10px] text-slate-400 dark:text-slate-500">
+                  {new Date(item.createdAt).toLocaleString()} · {item.mode === 'general' ? t('ops.context.sessionModeGeneral') : t('ops.context.sessionModeIncident')} · {statusLabel(item.status)}
+                </small>
+              </button>
+              <button
+                type="button"
+                aria-label={t('ops.context.deleteSession')}
+                title={t('ops.context.deleteSession')}
+                disabled={item.status === 'running'}
+                className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-slate-500 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                onClick={() => void ops.removeSession(item.id)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+        <Pager page={ops.currentSessionPage} pageCount={ops.sessionPageCount} total={ops.projectSessions.length} onChange={ops.setSessionPage} />
+        {!ops.projectSessions.length && (
+          <p className="mt-2 rounded-lg border border-dashed border-slate-200 px-3 py-2.5 text-[10px] text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
+            {t('ops.context.noSessions', { noun: general ? t('ops.context.noSessionsNounGeneral') : t('ops.context.noSessionsNoun') })}
+          </p>
+        )}
+      </section>
+
+      <section className={`${card} p-4`}>
+        <span className={eyebrow}>{t('ops.context.sourcesEyebrow')}</span>
+        <h2 className={`${sectionTitle} mt-0.5`}>{t('ops.context.sourcesTitle')}</h2>
+        <div className="mt-2">
+          {ops.project?.resources.length ? ops.project.resources.map(resource => (
+            <div key={resource.id} className="flex items-center gap-2.5 border-b border-slate-100 py-2 last:border-b-0 dark:border-slate-700/40">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-500 dark:bg-obsidian-700 dark:text-slate-300">
+                {resourceIcon(resource.kind)}
+              </span>
+              <div className="min-w-0">
+                <b className="block truncate text-xs font-medium text-slate-700 dark:text-slate-200">{resource.name}</b>
+                <small className="block truncate font-mono text-[9px] text-slate-400 dark:text-slate-500">
+                  {resource.kind.toUpperCase()} · {resource.host}:{resource.port} · {t('ops.common.verified')}
+                </small>
+              </div>
+            </div>
+          )) : (
+            <p className="rounded-lg border border-dashed border-slate-200 px-3 py-2.5 text-[10px] leading-relaxed text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
+              {t('ops.context.noSources')}
+            </p>
+          )}
+        </div>
+        <button type="button" className={`${btnSecondary} mt-2.5 w-full`} onClick={() => { ops.setShowModelSettings(false); ops.setSection('environments'); }}>
+          <Server size={12} />
+          {t('ops.context.manageEnvironments')}
+        </button>
+      </section>
+    </aside>
+  );
+}

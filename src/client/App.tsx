@@ -1,0 +1,69 @@
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ActivityRail } from './components/ActivityRail.js';
+import { DiagnosisWorkspace } from './components/DiagnosisWorkspace.js';
+import { EnvironmentsPage } from './components/EnvironmentsPage.js';
+import { ModelSettingsPage } from './components/ModelSettingsPage.js';
+import { RepositoriesPage } from './components/RepositoriesPage.js';
+import { WorkspaceHeader } from './components/WorkspaceHeader.js';
+import { readLanguage, setLanguage, type Language } from './i18n.js';
+import { useOpsApp } from './useOpsApp.js';
+import { useTheme } from './useTheme.js';
+
+export function App() {
+  const ops = useOpsApp();
+  const { theme, toggle: toggleTheme } = useTheme();
+  const { t } = useTranslation();
+  const [language, setLanguageState] = useState<Language>(readLanguage);
+
+  const toggleLanguage = () => {
+    const next: Language = language === 'zh' ? 'en' : 'zh';
+    setLanguage(next);
+    setLanguageState(next);
+  };
+
+  const eyebrow = ops.showModelSettings || ops.section !== 'diagnosis'
+    ? t('ops.header.opsEyebrow')
+    : ops.general ? t('ops.header.generalEyebrow') : t('ops.header.incidentEyebrow');
+  const title = ops.showModelSettings
+    ? t('ops.header.modelSettingsTitle')
+    : ops.section === 'repositories'
+      ? t('ops.header.repositoriesTitle')
+      : ops.section === 'environments'
+        ? t('ops.header.environmentsTitle')
+        : ops.general ? t('ops.header.generalTitle') : t('ops.header.incidentTitle');
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-800 selection:bg-blue-100 selection:text-blue-900 dark:bg-obsidian-950 dark:text-slate-200 dark:selection:bg-blue-500/30 dark:selection:text-slate-100">
+      <ActivityRail
+        section={ops.section}
+        showModelSettings={ops.showModelSettings}
+        modelSettingsOpen={ops.setShowModelSettings}
+        theme={theme}
+        onSection={ops.setSection}
+        onToggleTheme={toggleTheme}
+        language={language}
+        onToggleLanguage={toggleLanguage}
+      />
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden p-2 pl-0">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-100 bg-white dark:border-slate-700/40 dark:bg-obsidian-800">
+          <WorkspaceHeader eyebrow={eyebrow} title={title} modelConfig={ops.modelConfig} />
+          {ops.error && (
+            <div role="alert" className="mx-4 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-relaxed text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-400">
+              {ops.error}
+            </div>
+          )}
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            {ops.showModelSettings
+              ? <ModelSettingsPage ops={ops} />
+              : ops.section === 'repositories'
+                ? <RepositoriesPage ops={ops} />
+                : ops.section === 'environments'
+                  ? <EnvironmentsPage ops={ops} />
+                  : <DiagnosisWorkspace ops={ops} />}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

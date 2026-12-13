@@ -1,11 +1,53 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Check, ChevronRight, Loader2, Minus, X } from 'lucide-react';
 import type { DiagnosticEvent, Resource } from '../shared/contracts.js';
 import {
-  buildTrace, CATEGORY_LABELS, formatDuration, groupTrace, oneLine, operationMeta, resourceName,
-  type TraceAction, type TraceGroup,
+  buildTrace, formatDuration, groupTrace, oneLine, operationMeta,
+  type TraceAction, type TraceCategory, type TraceGroup,
 } from './trace.js';
+import { card, eyebrow } from './styles.js';
 
 const NEAR_BOTTOM = 24;
+
+const CATEGORY_STYLE: Record<TraceCategory, string> = {
+  repo: 'border-emerald-200 text-emerald-600 dark:border-emerald-500/30 dark:text-emerald-400',
+  host: 'border-sky-200 text-sky-600 dark:border-sky-500/30 dark:text-sky-400',
+  database: 'border-amber-200 text-amber-600 dark:border-amber-500/30 dark:text-amber-400',
+  redis: 'border-rose-200 text-rose-600 dark:border-rose-500/30 dark:text-rose-400',
+  runtime: 'border-violet-200 text-violet-600 dark:border-violet-500/30 dark:text-violet-400',
+  other: 'border-slate-200 text-slate-500 dark:border-slate-700/50 dark:text-slate-400',
+};
+
+const CATEGORY_KEYS: Record<TraceCategory, string> = {
+  repo: 'categoryRepo',
+  host: 'categoryHost',
+  database: 'categoryDatabase',
+  redis: 'categoryRedis',
+  runtime: 'categoryRuntime',
+  other: 'categoryOther',
+};
+
+const OPERATION_KEYS: Record<string, string> = {
+  inventory: 'opInventory',
+  repo_search: 'opRepoSearch',
+  repo_read: 'opRepoRead',
+  host_status: 'opHostStatus',
+  host_read: 'opHostRead',
+  log_tail: 'opLogTail',
+  journal_tail: 'opJournalTail',
+  database_status: 'opDatabaseStatus',
+  database_read: 'opDatabaseRead',
+  sql_query: 'opSqlQuery',
+  redis_status: 'opRedisStatus',
+  redis_read: 'opRedisRead',
+  runtime_status: 'opRuntimeStatus',
+  runtime_read: 'opRuntimeRead',
+};
+
+const ROW = 'flex min-h-[34px] items-center gap-2.5 border-b border-slate-100 px-2.5 py-1.5 text-[11px] last:border-b-0 dark:border-slate-700/40';
+
+const BADGE = 'flex h-5 w-[64px] shrink-0 items-center justify-center rounded-md border font-mono text-[8px] tracking-wide';
 
 export function CollectionTrace({ events, resources, running, general }: {
   events: DiagnosticEvent[];
@@ -13,6 +55,7 @@ export function CollectionTrace({ events, resources, running, general }: {
   running: boolean;
   general: boolean;
 }) {
+  const { t } = useTranslation();
   const rows = groupTrace(buildTrace(events, running));
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [follow, setFollow] = useState(true);
@@ -51,20 +94,29 @@ export function CollectionTrace({ events, resources, running, general }: {
   const evidenceCount = events.filter(event => event.type === 'evidence').length;
   const failureCount = events.filter(event => event.type === 'tool_error').length;
 
-  return <section className="trace">
-    <div className="section-title">
-      <div><span className="eyebrow">COLLECTION TRACE</span><h2>采集过程</h2></div>
-      <span className="count">
-        {running && <span className="spinner trace-live-spinner" aria-label="采集中"/>}
-        {evidenceCount} 项证据{failureCount ? ` · ${failureCount} 项采集失败` : ''}
+  return <section className="min-w-0 space-y-3">
+    <div className="flex items-center justify-between gap-3">
+      <div>
+        <span className={eyebrow}>{t('ops.trace.eyebrow')}</span>
+        <h2 className="mt-0.5 text-sm font-semibold text-slate-800 dark:text-slate-200">{t('ops.trace.title')}</h2>
+      </div>
+      <span className="flex items-center gap-1.5 rounded-md border border-slate-200 px-2 py-1 font-mono text-[10px] text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
+        {running && <Loader2 size={10} className="animate-spin" aria-label={t('ops.trace.title')} />}
+        {t('ops.trace.evidence', { count: evidenceCount })}
+        {failureCount ? ` · ${t('ops.trace.failures', { count: failureCount })}` : ''}
       </span>
     </div>
     {!rows.length
-      ? <div className="empty-trace">{general ? '分析' : '诊断'}开始后，采集到的证据会显示在这里。</div>
+      ? <div className={`${card} border-dashed px-4 py-6 text-center text-[11px] text-slate-400 dark:text-slate-500`}>
+          {general ? t('ops.trace.emptyGeneral') : t('ops.trace.empty')}
+        </div>
       : <>
-        <div className="trace-scroll" ref={scroller} onScroll={handleScroll}>
+        <div ref={scroller} onScroll={handleScroll} className={`${card} max-h-[min(60vh,560px)] overflow-y-auto`}>
           {rows.map((row, index) => {
-            if (row.kind === 'note') return <div className="trace-note" key={row.id}><span className="trace-dot"/><p>{row.text}</p></div>;
+            if (row.kind === 'note') return <div className={`${ROW} items-start`} key={row.id}>
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-300 dark:bg-slate-600" />
+              <p className="m-0 whitespace-pre-wrap text-[11.5px] leading-relaxed text-slate-500 dark:text-slate-400">{row.text}</p>
+            </div>;
             if (row.kind === 'group') {
               const fallback = row.actions.some(action => action.status === 'running') || index === lastGroupIndex;
               return <GroupRow
@@ -79,19 +131,19 @@ export function CollectionTrace({ events, resources, running, general }: {
             />;
           })}
         </div>
-        {!follow && <button type="button" className="trace-jump" onClick={() => {
+        {!follow && <button type="button" className="mx-auto mt-1 block rounded-md border border-slate-200 bg-white px-3 py-1 font-mono text-[10px] text-slate-500 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700/50 dark:bg-obsidian-800 dark:text-slate-400 dark:hover:border-blue-500/40 dark:hover:text-blue-400" onClick={() => {
           setFollow(true);
           if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
-        }}>↓ 回到最新</button>}
+        }}>{t('ops.trace.jumpLatest')}</button>}
       </>}
   </section>;
 }
 
 function StatusIcon({ status }: { status: TraceAction['status'] }) {
-  if (status === 'running') return <span className="spinner trace-status-spinner"/>;
-  if (status === 'done') return <span className="trace-status">✓</span>;
-  if (status === 'error') return <span className="trace-status error">×</span>;
-  return <span className="trace-status muted">—</span>;
+  if (status === 'running') return <Loader2 size={11} className="shrink-0 animate-spin text-blue-500 dark:text-blue-400" />;
+  if (status === 'done') return <Check size={12} className="shrink-0 text-emerald-500 dark:text-emerald-400" />;
+  if (status === 'error') return <X size={12} className="shrink-0 text-rose-500 dark:text-rose-400" />;
+  return <Minus size={11} className="shrink-0 text-slate-300 dark:text-slate-600" />;
 }
 
 function ActionRow({ action, resources, isOpen, onToggle, elapsedOf }: {
@@ -101,12 +153,18 @@ function ActionRow({ action, resources, isOpen, onToggle, elapsedOf }: {
   onToggle: () => void;
   elapsedOf: (action: TraceAction) => number | undefined;
 }) {
+  const { t } = useTranslation();
   const meta = operationMeta(action.operation);
   const expandable = action.detail.length > 0;
   const elapsed = elapsedOf(action);
+  const opKey = OPERATION_KEYS[action.operation];
+  const label = opKey ? t(`ops.trace.${opKey}`) : meta.label;
+  const target = action.resourceId
+    ? resources.find(resource => resource.id === action.resourceId)?.name ?? t('ops.trace.removedResource')
+    : t('ops.trace.repo');
   return <>
     <div
-      className={`trace-row${expandable ? ' expandable' : ''}`}
+      className={`${ROW} ${expandable ? 'cursor-pointer hover:bg-slate-50 focus-visible:outline focus-visible:outline-1 focus-visible:outline-blue-400 dark:hover:bg-obsidian-700/40' : ''}`}
       role={expandable ? 'button' : undefined}
       tabIndex={expandable ? 0 : undefined}
       aria-expanded={expandable ? isOpen : undefined}
@@ -116,14 +174,14 @@ function ActionRow({ action, resources, isOpen, onToggle, elapsedOf }: {
       } : undefined}
     >
       <StatusIcon status={action.status}/>
-      <span className={`trace-badge ${action.category}`}>{meta.short}</span>
-      <span className="trace-label">{action.status === 'error' ? `${meta.label}失败` : meta.label}</span>
-      <span className="trace-target">{resourceName(resources, action.resourceId)}</span>
-      {action.argument && <code className="trace-arg" title={action.argument}>{oneLine(action.argument)}</code>}
-      <span className="trace-sub">{elapsed === undefined ? '' : formatDuration(elapsed)}</span>
-      <span className={`trace-arrow${isOpen ? ' open' : ''}`} aria-hidden="true">›</span>
+      <span className={`${BADGE} ${CATEGORY_STYLE[action.category]}`}>{meta.short}</span>
+      <span className="shrink-0 whitespace-nowrap text-slate-700 dark:text-slate-300">{action.status === 'error' ? t('ops.trace.failedLabel', { label }) : label}</span>
+      <span className="max-w-[128px] shrink truncate text-[10px] text-slate-400 dark:text-slate-500">{target}</span>
+      {action.argument && <code className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-400 dark:text-slate-500" title={action.argument}>{oneLine(action.argument)}</code>}
+      <span className="ml-auto shrink-0 font-mono text-[9px] text-slate-400 dark:text-slate-500">{elapsed === undefined ? '' : formatDuration(elapsed)}</span>
+      <ChevronRight size={12} className={`shrink-0 text-slate-300 transition-transform dark:text-slate-600 ${isOpen ? 'rotate-90' : ''}`} aria-hidden="true" />
     </div>
-    {isOpen && <pre className={`trace-detail${action.status === 'error' ? ' error' : ''}`}>{action.detail}</pre>}
+    {isOpen && <pre className={`m-0 max-h-[260px] overflow-auto whitespace-pre-wrap break-words border-b border-slate-100 bg-slate-50 px-3 py-2.5 font-mono text-[10px] leading-relaxed dark:border-slate-700/40 dark:bg-obsidian-900 ${action.status === 'error' ? 'text-rose-600 dark:text-rose-400' : 'text-slate-600 dark:text-slate-300'}`}>{action.detail}</pre>}
   </>;
 }
 
@@ -136,23 +194,27 @@ function GroupRow({ group, resources, isOpen, onToggle, open, onToggleItem, elap
   onToggleItem: (id: string, fallback: boolean) => void;
   elapsedOf: (action: TraceAction) => number | undefined;
 }) {
+  const { t } = useTranslation();
   const failed = group.actions.filter(action => action.status === 'error').length;
   const active = group.actions.some(action => action.status === 'running');
   const total = group.actions.reduce((sum, action) => sum + (elapsedOf(action) ?? 0), 0);
-  return <div className="trace-group">
+  return <div>
     <div
-      className="trace-row trace-group-head" role="button" tabIndex={0} aria-expanded={isOpen}
+      className={`${ROW} cursor-pointer hover:bg-slate-50 focus-visible:outline focus-visible:outline-1 focus-visible:outline-blue-400 dark:hover:bg-obsidian-700/40`}
+      role="button"
+      tabIndex={0}
+      aria-expanded={isOpen}
       onClick={onToggle}
       onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onToggle(); } }}
     >
-      <StatusIcon status={active ? 'running' : failed ? 'error' : 'done'}/>
-      <span className={`trace-badge ${group.category}`}>{CATEGORY_LABELS[group.category]}</span>
-      <span className="trace-label">{group.actions.length} 步采集</span>
-      {failed > 0 && <span className="trace-fail">{failed} 失败</span>}
-      <span className="trace-sub">{formatDuration(total)}</span>
-      <span className={`trace-arrow${isOpen ? ' open' : ''}`} aria-hidden="true">›</span>
+      <StatusIcon status={active ? 'running' : 'done'}/>
+      <span className={`${BADGE} ${CATEGORY_STYLE[group.category]}`}>{t(`ops.trace.${CATEGORY_KEYS[group.category]}`)}</span>
+      <span className="shrink-0 text-slate-700 dark:text-slate-300">{t('ops.trace.steps', { count: group.actions.length })}</span>
+      {failed > 0 && <span className="shrink-0 font-mono text-[9px] text-rose-500 dark:text-rose-400">{t('ops.trace.failed', { count: failed })}</span>}
+      <span className="ml-auto shrink-0 font-mono text-[9px] text-slate-400 dark:text-slate-500">{formatDuration(total)}</span>
+      <ChevronRight size={12} className={`shrink-0 text-slate-300 transition-transform dark:text-slate-600 ${isOpen ? 'rotate-90' : ''}`} aria-hidden="true" />
     </div>
-    {isOpen && <div className="trace-group-body">
+    {isOpen && <div className="ml-2 border-l border-slate-200 pl-2 dark:border-slate-700/50">
       {group.actions.map(action => <ActionRow
         key={action.id} action={action} resources={resources} elapsedOf={elapsedOf}
         isOpen={open[action.id] ?? false} onToggle={() => onToggleItem(action.id, false)}

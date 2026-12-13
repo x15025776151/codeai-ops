@@ -1,0 +1,602 @@
+/* Noto Sans SC 字体在 main.tsx 中通过 @fontsource 离线加载 */
+@import "tailwindcss";
+
+/* 类名驱动的暗色模式：<html class="dark"> */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ══════════════════════════════════════════════════════
+   移植自 CodeAI —— "Azure Light" Design System v4
+   浅色：白底 · 蓝色主色 · 天蓝 AI 强调
+   ══════════════════════════════════════════════════════ */
+
+@theme {
+  --font-display: "Noto Sans SC", "Noto Sans", system-ui, sans-serif;
+  --font-sans: "Noto Sans SC", "Noto Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+
+  /* ── Azure Light Palette ── */
+  --color-obsidian-950: #ffffff;
+  --color-obsidian-900: #f5f7fa;
+  --color-obsidian-800: #edf0f7;
+  --color-obsidian-700: #e2e8f4;
+  --color-obsidian-600: #d4ddf0;
+  --color-obsidian-500: #bfcde8;
+  --color-obsidian-400: #a3b5d6;
+  --color-obsidian-300: #7191bc;
+  --color-obsidian-200: #4a6d9c;
+  --color-obsidian-100: #1e3a6b;
+  --color-obsidian-50: #0f2040;
+
+  /* ── Primary: Blue ── */
+  --color-amber-glow: #3b82f6;
+  --color-amber-bright: #60a5fa;
+  --color-amber-dim: #1d4ed8;
+
+  /* ── AI Accent: Azure ── */
+  --color-purple-glow: #0284c7;
+  --color-purple-bright: #0ea5e9;
+  --color-purple-dim: #0369a1;
+
+  /* ── Status ── */
+  --color-emerald-ok: #16a34a;
+  --color-rose-err: #e11d48;
+  --color-sky-link: #2563eb;
+  --color-sky-dim: #1d4ed8;
+  --color-violet-info: #0284c7;
+}
+
+/* ── 浅色：反转 white-opacity 边框工具类 ── */
+html:not(.dark) .border-white\/5 {
+  border-color: rgba(0, 0, 0, 0.07);
+}
+html:not(.dark) .border-white\/8 {
+  border-color: rgba(0, 0, 0, 0.09);
+}
+html:not(.dark) .border-white\/10 {
+  border-color: rgba(0, 0, 0, 0.1);
+}
+
+/* ── 浅色：反转 white-opacity 背景工具类 ── */
+html:not(.dark) .bg-white\/3 {
+  background-color: rgba(0, 0, 0, 0.03);
+}
+html:not(.dark) .bg-white\/5 {
+  background-color: rgba(0, 0, 0, 0.04);
+}
+html:not(.dark) .bg-white\/8 {
+  background-color: rgba(0, 0, 0, 0.06);
+}
+html:not(.dark) .bg-white\/10 {
+  background-color: rgba(0, 0, 0, 0.06);
+}
+
+/* ── 浅色：反转 hover:bg-white ── */
+html:not(.dark) .hover\:bg-white\/5:hover {
+  background-color: rgba(0, 0, 0, 0.05);
+}
+html:not(.dark) .hover\:bg-white\/8:hover {
+  background-color: rgba(0, 0, 0, 0.07);
+}
+html:not(.dark) .hover\:bg-white\/10:hover {
+  background-color: rgba(0, 0, 0, 0.08);
+}
+
+/* ── 浅色：覆盖白色 / 浅灰文字以保证可读性 ── */
+html:not(.dark) .text-white {
+  color: #1e293b;
+}
+html:not(.dark) .hover\:text-white:hover {
+  color: #0f172a;
+}
+/* 例外：深色品牌底上的白字保持白色 */
+html:not(.dark)
+  :is(.bg-sky-600, .from-blue-400, .from-blue-500, .from-blue-600, .from-cyan-400).text-white {
+  color: #fff;
+}
+html:not(.dark) .text-slate-900 {
+  color: var(--app-text-primary);
+}
+html:not(.dark) .text-slate-800 {
+  color: var(--app-text-primary);
+}
+html:not(.dark) .text-slate-700 {
+  color: var(--app-text-secondary);
+}
+html:not(.dark) .text-slate-600 {
+  color: var(--app-text-secondary);
+}
+html:not(.dark) .text-slate-500 {
+  color: var(--app-text-muted);
+}
+html:not(.dark) .text-slate-400 {
+  color: var(--app-text-muted);
+}
+html:not(.dark) .text-slate-200 {
+  color: var(--app-text-secondary);
+}
+html:not(.dark) .text-slate-300 {
+  color: var(--app-text-secondary);
+}
+html:not(.dark) .text-gray-900 {
+  color: var(--app-text-primary);
+}
+html:not(.dark) .text-gray-800 {
+  color: var(--app-text-primary);
+}
+html:not(.dark) .text-gray-700 {
+  color: var(--app-text-secondary);
+}
+html:not(.dark) .text-gray-600 {
+  color: var(--app-text-secondary);
+}
+html:not(.dark) .text-gray-500 {
+  color: var(--app-text-muted);
+}
+html:not(.dark) .text-gray-400 {
+  color: var(--app-text-muted);
+}
+
+/* 浅色：蓝色主按钮统一为软蓝底蓝字 */
+html:not(.dark) :is(button, a, [role="button"]).bg-blue-500.text-white,
+html:not(.dark) :is(button, a, [role="button"]).bg-blue-600.text-white,
+html:not(.dark) :is(button, a, [role="button"]).bg-blue-700.text-white {
+  background-color: #eff6ff;
+  color: #2563eb;
+  box-shadow: inset 0 0 0 1px #bfdbfe;
+}
+html:not(.dark) :is(button, a, [role="button"]).bg-blue-500.text-white:hover,
+html:not(.dark) :is(button, a, [role="button"]).bg-blue-600.text-white:hover,
+html:not(.dark) :is(button, a, [role="button"]).bg-blue-700.text-white:hover {
+  background-color: #dbeafe;
+  color: #1d4ed8;
+  box-shadow: inset 0 0 0 1px #93c5fd;
+}
+html:not(.dark) :is(button, a, [role="button"]).bg-blue-500.text-white:active,
+html:not(.dark) :is(button, a, [role="button"]).bg-blue-600.text-white:active,
+html:not(.dark) :is(button, a, [role="button"]).bg-blue-700.text-white:active {
+  background-color: #bfdbfe;
+  color: #1e40af;
+  box-shadow: inset 0 0 0 1px #60a5fa;
+}
+
+/* ── Base Reset ── */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+html {
+  --scrollbar-size: 6px;
+  --scrollbar-radius: 999px;
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: rgba(148, 163, 184, 0.66);
+  --scrollbar-thumb-hover: rgba(100, 116, 139, 0.82);
+  --app-text-primary: #1e293b;
+  --app-text-secondary: #475569;
+  --app-text-muted: #64748b;
+
+  color-scheme: light;
+  background: var(--color-obsidian-900);
+  color: var(--app-text-primary);
+  transition:
+    background-color 0.25s ease,
+    color 0.25s ease;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--color-obsidian-900);
+}
+
+/* ── Cursor ── */
+button,
+[role="button"],
+a {
+  cursor: pointer;
+}
+
+.scrollbar-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-hidden::-webkit-scrollbar {
+  display: none;
+}
+
+::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
+}
+::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--scrollbar-radius);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+/* ══════════════════════════════════════════════════════
+   DARK THEME — PyCharm Islands Dark
+   ══════════════════════════════════════════════════════ */
+
+html.dark {
+  color-scheme: dark;
+  background: #0f0e1a;
+  color: var(--app-text-secondary);
+  --app-text-primary: #d4d6da;
+  --app-text-secondary: #bcbec4;
+  --app-text-muted: #8c8c8c;
+
+  --color-obsidian-950: #17191c;
+  --color-obsidian-900: #1e1f22;
+  --color-obsidian-800: #2b2d30;
+  --color-obsidian-700: #35373b;
+  --color-obsidian-600: #393b40;
+  --color-obsidian-500: #4a4f5a;
+  --color-obsidian-400: #6e7a8a;
+  --color-obsidian-300: #8c8c8c;
+  --color-obsidian-200: #a8adb5;
+  --color-obsidian-100: #bcbec4;
+  --color-obsidian-50: #d4d6da;
+
+  --color-amber-glow: #4891d9;
+  --color-amber-bright: #5fa3e6;
+  --color-amber-dim: #3a7bc8;
+
+  --color-purple-glow: #5fa3e6;
+  --color-purple-bright: #73b7f2;
+  --color-purple-dim: #3a7bc8;
+
+  --color-emerald-ok: #6aab73;
+  --color-rose-err: #e06c75;
+  --color-sky-link: #4891d9;
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: rgba(92, 99, 112, 0.88);
+  --scrollbar-thumb-hover: rgba(110, 122, 138, 0.95);
+}
+
+body {
+  transition:
+    background-color 0.25s ease,
+    color 0.25s ease;
+}
+html.dark body {
+  background: #0f0e1a;
+}
+
+/* ── Dark: 复位浅色文字反转 ── */
+html.dark .text-white {
+  color: #d4d6da;
+}
+html.dark .hover\:text-white:hover {
+  color: #f0f1f3;
+}
+html.dark .text-slate-200 {
+  color: var(--app-text-secondary);
+}
+html.dark .text-slate-300 {
+  color: var(--app-text-secondary);
+}
+
+/* ── Dark: 复位 white-opacity 工具类 ── */
+html.dark .border-white\/5 {
+  border-color: rgba(255, 255, 255, 0.05);
+}
+html.dark .border-white\/8 {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+html.dark .border-white\/10 {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+html.dark .bg-white\/3 {
+  background-color: rgba(255, 255, 255, 0.02);
+}
+html.dark .bg-white\/5 {
+  background-color: rgba(255, 255, 255, 0.03);
+}
+html.dark .bg-white\/8 {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+html.dark .bg-white\/10 {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+html.dark .hover\:bg-white\/5:hover {
+  background-color: rgba(255, 255, 255, 0.04);
+}
+html.dark .hover\:bg-white\/8:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+html.dark .hover\:bg-white\/10:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+/* ── Dark: 实色背景 ── */
+html.dark .bg-white {
+  background-color: var(--color-obsidian-800);
+}
+html.dark .bg-slate-50 {
+  background-color: var(--color-obsidian-900);
+}
+html.dark .bg-slate-100 {
+  background-color: var(--color-obsidian-800);
+}
+html.dark .bg-slate-200 {
+  background-color: var(--color-obsidian-700);
+}
+html.dark .bg-gray-50 {
+  background-color: var(--color-obsidian-900);
+}
+html.dark .bg-gray-100 {
+  background-color: var(--color-obsidian-800);
+}
+html.dark .bg-gray-200 {
+  background-color: var(--color-obsidian-700);
+}
+html.dark .bg-slate-800 {
+  background-color: #393b40;
+}
+
+/* ── Dark: 透明度背景 ── */
+html.dark .bg-white\/50 {
+  background-color: color-mix(in srgb, var(--color-obsidian-800) 50%, transparent);
+}
+html.dark .bg-white\/70 {
+  background-color: color-mix(in srgb, var(--color-obsidian-800) 70%, transparent);
+}
+html.dark .bg-white\/80 {
+  background-color: rgba(43, 45, 48, 0.8);
+}
+html.dark .bg-white\/95 {
+  background-color: rgba(43, 45, 48, 0.95);
+}
+html.dark .bg-slate-50\/50 {
+  background-color: color-mix(in srgb, var(--color-obsidian-900) 50%, transparent);
+}
+html.dark .bg-slate-50\/60 {
+  background-color: color-mix(in srgb, var(--color-obsidian-900) 60%, transparent);
+}
+html.dark .bg-slate-50\/80 {
+  background-color: color-mix(in srgb, var(--color-obsidian-900) 80%, transparent);
+}
+html.dark .bg-slate-200\/50 {
+  background-color: color-mix(in srgb, var(--color-obsidian-700) 50%, transparent);
+}
+html.dark .bg-slate-200\/60 {
+  background-color: color-mix(in srgb, var(--color-obsidian-700) 60%, transparent);
+}
+html.dark .bg-slate-800\/50 {
+  background-color: color-mix(in srgb, var(--color-obsidian-800) 50%, transparent);
+}
+
+/* ── Dark: hover 背景 ── */
+html.dark .hover\:bg-white:hover {
+  background-color: var(--color-obsidian-700);
+}
+html.dark .hover\:bg-slate-50:hover {
+  background-color: var(--color-obsidian-800);
+}
+html.dark .hover\:bg-slate-100:hover {
+  background-color: var(--color-obsidian-700);
+}
+html.dark .hover\:bg-slate-200\/60:hover {
+  background-color: color-mix(in srgb, var(--color-obsidian-700) 60%, transparent);
+}
+html.dark .hover\:bg-slate-200\/70:hover {
+  background-color: color-mix(in srgb, var(--color-obsidian-700) 70%, transparent);
+}
+html.dark .hover\:bg-gray-50:hover {
+  background-color: var(--color-obsidian-800);
+}
+html.dark .hover\:bg-gray-100:hover {
+  background-color: var(--color-obsidian-700);
+}
+html.dark .hover\:bg-white\/70:hover {
+  background-color: color-mix(in srgb, var(--color-obsidian-800) 70%, transparent);
+}
+html.dark .hover\:bg-slate-700\/50:hover {
+  background-color: rgba(57, 59, 64, 0.5);
+}
+html.dark .hover\:bg-blue-50:hover {
+  background-color: rgba(72, 145, 217, 0.1);
+}
+html.dark .active\:bg-slate-100:active {
+  background-color: var(--color-obsidian-700);
+}
+
+/* ── Dark: 实色边框 ── */
+html.dark .border-slate-100 {
+  border-color: #393b40;
+}
+html.dark .border-slate-200 {
+  border-color: #393b40;
+}
+html.dark .border-gray-200 {
+  border-color: #393b40;
+}
+html.dark .border-slate-600 {
+  border-color: rgba(74, 79, 90, 0.8);
+}
+html.dark .border-slate-700 {
+  border-color: #393b40;
+}
+
+/* ── Dark: 透明度边框 ── */
+html.dark .border-slate-100\/50 {
+  border-color: rgba(57, 59, 64, 0.5);
+}
+html.dark .border-slate-200\/60 {
+  border-color: rgba(57, 59, 64, 0.6);
+}
+html.dark .border-slate-200\/80 {
+  border-color: rgba(57, 59, 64, 0.8);
+}
+html.dark .border-slate-700\/30 {
+  border-color: rgba(57, 59, 64, 0.3);
+}
+html.dark .border-slate-700\/50 {
+  border-color: rgba(57, 59, 64, 0.5);
+}
+
+/* ── Dark: 文字 slate 色阶 ── */
+html.dark .text-slate-800 {
+  color: var(--app-text-primary);
+}
+html.dark .text-slate-700 {
+  color: var(--app-text-secondary);
+}
+html.dark .text-slate-600 {
+  color: var(--app-text-muted);
+}
+html.dark .text-slate-500 {
+  color: var(--app-text-muted);
+}
+html.dark .text-slate-400 {
+  color: var(--app-text-muted);
+}
+
+/* ── Dark: hover 文字 ── */
+html.dark .hover\:text-slate-700:hover {
+  color: #bcbec4;
+}
+html.dark .hover\:text-slate-900:hover {
+  color: #d4d6da;
+}
+html.dark .hover\:text-slate-600:hover {
+  color: #8c8c8c;
+}
+
+/* ── Dark: Islands 蓝强调 ── */
+html.dark .bg-blue-50 {
+  background-color: rgba(72, 145, 217, 0.1);
+}
+html.dark .bg-blue-50\/50 {
+  background-color: rgba(72, 145, 217, 0.06);
+}
+html.dark .bg-blue-100 {
+  background-color: rgba(72, 145, 217, 0.15);
+}
+html.dark .text-blue-400 {
+  color: rgba(72, 145, 217, 0.85);
+}
+html.dark .text-blue-500 {
+  color: #4891d9;
+}
+html.dark .text-blue-600 {
+  color: #5fa3e6;
+}
+html.dark .text-blue-700 {
+  color: #82b9ef;
+}
+html.dark .hover\:text-blue-500:hover {
+  color: #4891d9;
+}
+html.dark .hover\:text-blue-600:hover {
+  color: #5fa3e6;
+}
+html.dark .border-blue-100 {
+  border-color: rgba(72, 145, 217, 0.2);
+}
+html.dark .border-blue-200 {
+  border-color: rgba(72, 145, 217, 0.3);
+}
+html.dark .border-blue-400 {
+  border-color: #4891d9;
+}
+html.dark .hover\:border-blue-200:hover {
+  border-color: rgba(72, 145, 217, 0.4);
+}
+html.dark .group:hover .group-hover\:bg-blue-50 {
+  background-color: rgba(72, 145, 217, 0.1);
+}
+html.dark .group:hover .group-hover\:text-blue-500 {
+  color: #4891d9;
+}
+html.dark .group:hover .group-hover\:text-blue-600 {
+  color: #5fa3e6;
+}
+
+/* ── Dark: focus ── */
+html.dark .focus\:border-blue-400:focus {
+  border-color: #4891d9;
+}
+html.dark .focus\:outline-none:focus {
+  outline: none;
+}
+
+/* ── Dark: placeholder ── */
+html.dark .placeholder-slate-400::placeholder {
+  color: #5c6370;
+}
+html.dark .placeholder-slate-500::placeholder {
+  color: #4a4f5a;
+}
+
+/* ── Dark: 错误 / 警告 / 成功 ── */
+html.dark .bg-red-50 {
+  background-color: rgba(224, 108, 117, 0.08);
+}
+html.dark .border-red-100 {
+  border-color: rgba(224, 108, 117, 0.2);
+}
+html.dark .border-red-200 {
+  border-color: rgba(224, 108, 117, 0.3);
+}
+html.dark .text-red-600,
+html.dark .text-red-500,
+html.dark .text-red-400 {
+  color: #e06c75;
+}
+html.dark .bg-amber-50 {
+  background-color: rgba(207, 142, 109, 0.08);
+}
+html.dark .text-amber-500 {
+  color: #cf8e6d;
+}
+html.dark .bg-emerald-50 {
+  background-color: rgba(106, 171, 115, 0.08);
+}
+html.dark .text-emerald-500 {
+  color: #6aab73;
+}
+
+/* ── Dark: 阴影 / 选中 ── */
+html.dark .shadow-sm {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+html.dark ::selection {
+  background: rgba(72, 145, 217, 0.3);
+  color: #d4d6da;
+}
+
+/* ── Dark: select ── */
+html.dark select {
+  color-scheme: dark;
+}
+html.dark select option {
+  background: #2b2d30;
+  color: #bcbec4;
+}
+
+/* ── Dark: 蓝色按钮背景 ── */
+html.dark .bg-blue-400 {
+  background-color: #4891d9;
+}
+html.dark .bg-blue-600 {
+  background-color: #4891d9;
+}
+html.dark .hover\:bg-blue-500:hover {
+  background-color: #3a7bc8;
+}
+html.dark .hover\:bg-blue-700:hover {
+  background-color: #3a7bc8;
+}

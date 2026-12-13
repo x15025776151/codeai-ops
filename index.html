@@ -1,1 +1,9 @@
-<!doctype html><html lang="zh"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101613"><title>Ops Desk — CodeAI</title></head><body><div id="root"></div><script type="module" src="/src/client/main.tsx"></script></body></html>
+<!doctype html><html lang="zh"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#1e1f22"><title>运维诊断 — CodeAI</title><script>
+// 首帧前应用已保存的主题，避免闪烁。默认深色；?theme= 优先（便于预览/截图）。
+try {
+  var q = new URLSearchParams(location.search).get('theme');
+  var t = q === 'light' || q === 'dark' ? q : (localStorage.getItem('codeai_theme') || 'dark');
+  localStorage.setItem('codeai_theme', t);
+  if (t !== 'light') document.documentElement.classList.add('dark');
+} catch (e) {}
+</script></head><body><div id="root"></div><script type="module" src="/src/client/main.tsx"></script></body></html>
