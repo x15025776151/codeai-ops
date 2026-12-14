@@ -61,6 +61,7 @@ export type DiagnosticEvent = { seq: number; at: string } & (
   { type: 'evidence'; callId?: string; evidence: Evidence } |
   { type: 'text'; text: string } | { type: 'error'; message: string } |
   { type: 'tool_error'; callId?: string; operation: string; resourceId?: string; message: string } |
+  { type: 'permission_denied'; toolName: string; toolInput?: string; reason: string } |
   { type: 'report'; report: Report } | { type: 'turn'; turn: ConversationTurn } |
   { type: 'usage'; usage: UsageSnapshot }
 );

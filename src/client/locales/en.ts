@@ -254,6 +254,7 @@ const en = {
       steps: '{{count}} collection steps',
       failed: '{{count}} failed',
       failedLabel: '{{label}} failed',
+      permissionDenied: 'Permission denied: {{tool}}',
       repo: 'Repository',
       removedResource: 'Removed resource',
       categoryRepo: 'Repo',

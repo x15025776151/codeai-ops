@@ -9,9 +9,15 @@ import type { ModelConfigService } from './modelConfig.js';
 export interface AgentRunContext {
   mode: RunMode;
 }
+/** 引擎层工具闸拒绝：模型请求了白名单外/未装配的工具，被闸拦下。 */
+export interface ToolDenial {
+  toolName: string;
+  toolInput?: unknown;
+  reason: string;
+}
 export interface DiagnosticAgentPort {
   readonly engine: string;
-  run(prompt: string, collect: (input: ToolInput) => Promise<string>, signal: AbortSignal, cwd?: string, onText?: (text: string) => void, context?: AgentRunContext, onUsage?: (usage: UsageSnapshot) => void): Promise<string>;
+  run(prompt: string, collect: (input: ToolInput) => Promise<string>, signal: AbortSignal, cwd?: string, onText?: (text: string) => void, context?: AgentRunContext, onUsage?: (usage: UsageSnapshot) => void, onDenied?: (denial: ToolDenial) => void): Promise<string>;
 }
 const CLAUDE_ENV_KEYS = ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_REASONING_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'API_TIMEOUT_MS', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'] as const;
 async function configuredClaudeEnv(): Promise<Record<string, string>> {
@@ -31,7 +37,7 @@ async function configuredClaudeEnv(): Promise<Record<string, string>> {
 export function claudeAgent(cwd: string, modelConfig?: ModelConfigService): DiagnosticAgentPort {
   return {
     engine: 'claude',
-    async run(prompt, collect, signal, workingDirectory = cwd, onText, _context, onUsage) {
+    async run(prompt, collect, signal, workingDirectory = cwd, onText, _context, onUsage, onDenied) {
       const abortController = new AbortController();
       const abort = () => abortController.abort();
       signal.throwIfAborted();
@@ -42,7 +48,11 @@ export function claudeAgent(cwd: string, modelConfig?: ModelConfigService): Diag
           cwd: workingDirectory, abortController, tools: [], allowedTools: [TOOL_NAME], settingSources: [], strictMcpConfig: true,
           persistSession: false,
           mcpServers: { ops_diagnostic: server }, env: modelConfig ? await modelConfig.runtimeEnv() : await configuredClaudeEnv(),
-          canUseTool: async (name, input) => name === TOOL_NAME ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'Tool unavailable' },
+          canUseTool: async (name, input) => {
+            if (name === TOOL_NAME) return { behavior: 'allow', updatedInput: input };
+            onDenied?.({ toolName: name, toolInput: input, reason: 'Tool unavailable' });
+            return { behavior: 'deny', message: 'Tool unavailable' };
+          },
         } })) {
           if (event.type === 'assistant') {
             const text = event.message.content.filter(block => block.type === 'text').map(block => block.text).join('');

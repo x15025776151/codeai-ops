@@ -91,6 +91,23 @@ test('diagnosis prompt and inventory expose the production revision', async () =
   } finally { await rm(repo, { recursive: true, force: true }); }
 });
 
+test('permission denials from the engine surface as events', async () => {
+  const run = createRun();
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run(_prompt, _collect, _signal, _cwd, _onText, _context, _onUsage, onDenied) {
+      onDenied?.({ toolName: 'Bash', toolInput: { command: 'ls /etc' }, reason: 'Tool unavailable' });
+      return JSON.stringify(report);
+    },
+  };
+  await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  const denied = run.events.find(event => event.type === 'permission_denied');
+  assert.ok(denied?.type === 'permission_denied');
+  assert.equal(denied.toolName, 'Bash');
+  assert.match(denied.toolInput ?? '', /ls .etc/);
+  assert.equal(denied.reason, 'Tool unavailable');
+});
+
 test('failed or cancelled turn keeps previous report and user follow-up', async () => {
   const run = createRun();
   appendEvent(run, { type: 'report', report });

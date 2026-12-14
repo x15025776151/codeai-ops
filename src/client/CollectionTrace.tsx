@@ -158,7 +158,9 @@ function ActionRow({ action, resources, isOpen, onToggle, elapsedOf }: {
   const expandable = action.detail.length > 0;
   const elapsed = elapsedOf(action);
   const opKey = OPERATION_KEYS[action.operation];
-  const label = opKey ? t(`ops.trace.${opKey}`) : meta.label;
+  const label = action.denied
+    ? t('ops.trace.permissionDenied', { tool: action.operation })
+    : opKey ? t(`ops.trace.${opKey}`) : meta.label;
   const target = action.resourceId
     ? resources.find(resource => resource.id === action.resourceId)?.name ?? t('ops.trace.removedResource')
     : t('ops.trace.repo');
@@ -175,7 +177,7 @@ function ActionRow({ action, resources, isOpen, onToggle, elapsedOf }: {
     >
       <StatusIcon status={action.status}/>
       <span className={`${BADGE} ${CATEGORY_STYLE[action.category]}`}>{meta.short}</span>
-      <span className="shrink-0 whitespace-nowrap text-slate-700 dark:text-slate-300">{action.status === 'error' ? t('ops.trace.failedLabel', { label }) : label}</span>
+      <span className="shrink-0 whitespace-nowrap text-slate-700 dark:text-slate-300">{action.denied || action.status !== 'error' ? label : t('ops.trace.failedLabel', { label })}</span>
       <span className="max-w-[128px] shrink truncate text-[10px] text-slate-400 dark:text-slate-500">{target}</span>
       {action.argument && <code className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-400 dark:text-slate-500" title={action.argument}>{oneLine(action.argument)}</code>}
       <span className="ml-auto shrink-0 font-mono text-[9px] text-slate-400 dark:text-slate-500">{elapsed === undefined ? '' : formatDuration(elapsed)}</span>

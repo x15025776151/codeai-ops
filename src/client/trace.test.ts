@@ -64,6 +64,18 @@ test('three or more consecutive same-category actions group, notes break the gro
   assert.ok(group.kind === 'group' && group.category === 'repo' && group.actions.length === 3);
 });
 
+test('permission_denied becomes a denied error row with the requested operation', () => {
+  const events: DiagnosticEvent[] = [
+    { seq: 3, at: at(0), type: 'permission_denied', toolName: 'Bash', toolInput: '{"command":"ls /etc"}', reason: 'No such tool available: Bash' },
+  ];
+  const action = buildTrace(events)[0];
+  assert.ok(action?.kind === 'action' && action.status === 'error' && action.denied === true);
+  assert.equal(action.operation, 'Bash');
+  assert.equal(action.argument, '{"command":"ls /etc"}');
+  assert.equal(action.detail, 'No such tool available: Bash');
+  assert.equal(action.category, 'other');
+});
+
 test('formatDuration covers sub-second, seconds and minutes', () => {
   assert.equal(formatDuration(420), '420ms');
   assert.equal(formatDuration(2500), '2.5s');

@@ -41,6 +41,8 @@ export type TraceAction = {
   at: string;
   elapsedMs?: number;
   detail: string;
+  /** 权限拒绝行：label 用专属文案，不套「失败」包装。 */
+  denied?: true;
 };
 export type TraceNote = { kind: 'note'; id: string; text: string; at: string };
 export type TraceItem = TraceAction | TraceNote;
@@ -94,6 +96,15 @@ export function buildTrace(events: DiagnosticEvent[], live = true): TraceItem[] 
           status: 'error', at: event.at, detail: event.message,
         });
       }
+      continue;
+    }
+    if (event.type === 'permission_denied') {
+      const meta = operationMeta(event.toolName);
+      items.push({
+        kind: 'action', id: `denied-${event.seq}`, operation: event.toolName, category: meta.category,
+        status: 'error', at: event.at, detail: event.reason, denied: true,
+        ...(event.toolInput ? { argument: event.toolInput } : {}),
+      });
       continue;
     }
     if (event.type === 'text') {

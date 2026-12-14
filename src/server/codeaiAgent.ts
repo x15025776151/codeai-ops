@@ -1,12 +1,14 @@
 import { AnthropicMessagesProvider } from '@codeai/agent-core';
 import { AgentHost, createDefaultHostDeps, type AgentEventName, type AgentEventMap, type ModelProviderResolver } from '@codeai/agent-runtime';
-import type { AgentRunContext, DiagnosticAgentPort } from './agent.js';
+import type { AgentRunContext, DiagnosticAgentPort, ToolDenial } from './agent.js';
 import { agentSystemPrompt } from './prompts.js';
 import { parseReportJson } from './reportJson.js';
 import { TOOL_DESCRIPTION, TOOL_OPERATIONS, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
 
 /** 运行时 0.7.0 `host/structuredOutput.ts` 的终止工具名（包入口没有导出这个常量）。 */
 const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
+/** 这些工具的失败已走各自上报路径（collect 回调 / headlessRun 错误），不作为权限拒绝上报。 */
+const ALLOWED_TOOL_NAMES = new Set(['ops_collect', STRUCTURED_OUTPUT_TOOL]);
 /** 与运行时默认解析器（`defaults/modelResolver.ts`）相同的保守值：这里没有 providers.json 可读。 */
 const CONTEXT_WINDOW = 200_000;
 const MAX_OUTPUT_TOKENS = 32_000;
@@ -74,7 +76,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
     });
   }
 
-  async run(prompt: string, collect: (input: ToolInput) => Promise<string>, signal: AbortSignal, cwd?: string, onText?: (text: string) => void, context?: AgentRunContext, onUsage?: (usage: UsageSnapshot) => void): Promise<string> {
+  async run(prompt: string, collect: (input: ToolInput) => Promise<string>, signal: AbortSignal, cwd?: string, onText?: (text: string) => void, context?: AgentRunContext, onUsage?: (usage: UsageSnapshot) => void, onDenied?: (denial: ToolDenial) => void): Promise<string> {
     this.collector = async input => collect(input);
     this.sessions = new Set();
     const abort = () => { for (const sessionId of this.sessions) this.host.abort(sessionId); };
@@ -90,7 +92,29 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
         cacheWriteTokens: event.usage.cache_creation_input_tokens ?? 0,
       });
     };
+    // 工具闸拒绝可见化：白名单外/未装配工具的失败调用（toolGate deny 与 No-such-tool 都收敛为
+    // isError 的 tool_use_result），把模型请求的工具名与入参上报给前端时间线。
+    const toolCalls = new Map<string, { name: string; input?: Record<string, unknown> }>();
+    const onToolStart = (event: AgentEventMap['tool_use_start']) => {
+      if (!this.sessions.has(event.sessionId)) return;
+      toolCalls.set(event.toolCallId, { name: event.toolName });
+    };
+    const onToolInput = (event: AgentEventMap['tool_input_complete']) => {
+      if (!this.sessions.has(event.sessionId) || !toolCalls.has(event.toolCallId)) return;
+      toolCalls.set(event.toolCallId, { name: event.toolName, ...(event.toolInput ? { input: event.toolInput } : {}) });
+    };
+    const onToolResult = (event: AgentEventMap['tool_use_result']) => {
+      if (!this.sessions.has(event.sessionId) || !event.isError) return;
+      const call = toolCalls.get(event.toolCallId);
+      toolCalls.delete(event.toolCallId);
+      // ops_collect / StructuredOutput 的失败已由 collect 回调或 headlessRun 错误路径上报。
+      if (!call || ALLOWED_TOOL_NAMES.has(call.name)) return;
+      onDenied?.({ toolName: call.name, ...(call.input ? { toolInput: call.input } : {}), reason: event.result });
+    };
     this.host.on('context_usage', onContextUsage);
+    this.host.on('tool_use_start', onToolStart);
+    this.host.on('tool_input_complete', onToolInput);
+    this.host.on('tool_use_result', onToolResult);
     try {
       const result = await this.host.headlessRun({
         prompt, projectPath: cwd || process.cwd(), abortSignal: signal, onSessionId: id => this.sessions.add(id), onText,
@@ -109,6 +133,9 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
     } finally {
       signal.removeEventListener('abort', abort);
       this.host.off('context_usage', onContextUsage);
+      this.host.off('tool_use_start', onToolStart);
+      this.host.off('tool_input_complete', onToolInput);
+      this.host.off('tool_use_result', onToolResult);
       this.collector = undefined;
       await Promise.all([...this.sessions].map(id => this.host.dispose(id).catch(() => undefined)));
     }

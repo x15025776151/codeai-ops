@@ -254,6 +254,7 @@ const zh = {
       steps: '{{count}} 步采集',
       failed: '{{count}} 失败',
       failedLabel: '{{label}}失败',
+      permissionDenied: '权限拒绝：{{tool}}',
       repo: '仓库',
       removedResource: '已移除的资源',
       categoryRepo: '仓库',

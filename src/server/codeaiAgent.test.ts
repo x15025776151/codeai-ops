@@ -76,6 +76,20 @@ test('codeai engine rejects a turn without a JSON report', async () => {
   });
 });
 
+test('codeai engine reports denied tool calls with the requested operation', async () => {
+  await withAgent([
+    { toolCalls: [{ name: 'Bash', input: { command: 'ls /etc' } }] },
+    { toolCalls: [{ name: 'StructuredOutput', input: report }] },
+  ], async (agent, home) => {
+    const denials: Array<{ toolName: string; toolInput?: unknown; reason: string }> = [];
+    const result = await agent.run('订单接口超时', async () => JSON.stringify({ id: 'evidence-1' }), new AbortController().signal, home, undefined, undefined, undefined, denial => denials.push(denial));
+    assert.equal(denials.length, 1);
+    assert.equal(denials[0].toolName, 'Bash');
+    assert.match(denials[0].reason, /No such tool available/);
+    assert.deepEqual(JSON.parse(result), report);
+  });
+});
+
 test('model resolver uses x-api-key and adaptive thinking for the official endpoint', async () => {
   const resolved = await opsModelResolver({ resolveModel: async () => ({ baseUrl: 'https://api.anthropic.com', model: 'claude-x', apiKey: 'secret' }) }).resolve({});
   assert.equal(resolved.ref.model, 'claude-x');
