@@ -99,7 +99,7 @@ export function buildTrace(events: DiagnosticEvent[], live = true): TraceItem[] 
     if (event.type === 'text') {
       const last = items.at(-1);
       if (last?.kind === 'note') {
-        last.text = `${last.text}\n\n${event.text}`;
+        last.text = last.text + event.text;
         last.at = event.at;
       } else {
         items.push({ kind: 'note', id: `note-${event.seq}`, text: event.text, at: event.at });

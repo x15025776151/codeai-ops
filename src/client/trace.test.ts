@@ -69,3 +69,16 @@ test('formatDuration covers sub-second, seconds and minutes', () => {
   assert.equal(formatDuration(2500), '2.5s');
   assert.equal(formatDuration(65_000), '1m05s');
 });
+
+test('consecutive streaming text deltas concatenate without blank lines', () => {
+  const events: DiagnosticEvent[] = [
+    { seq: 1, at: at(0), type: 'tool_start', callId: 'a', operation: 'repo_search' },
+    { seq: 2, at: at(1), type: 'text', text: '正在检查' },
+    { seq: 3, at: at(1), type: 'text', text: '数据库连接池' },
+    { seq: 4, at: at(2), type: 'text', text: '。\n接下来查看日志' },
+  ];
+  const items = buildTrace(events);
+  const note = items.find(item => item.kind === 'note');
+  assert.ok(note?.kind === 'note');
+  assert.equal(note.text, '正在检查数据库连接池。\n接下来查看日志');
+});

@@ -172,3 +172,22 @@ test('collection emits tool_start with argument and correlates the outcome by ca
   const invalid = run.events.find(event => event.type === 'tool_error' && !event.callId);
   assert.ok(invalid?.type === 'tool_error');
 });
+
+test('streaming text deltas are buffered at newline boundaries and flushed at run end', async () => {
+  const run = createRun();
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run(_prompt, _collect, _signal, _cwd, onText) {
+      onText?.('正在');
+      onText?.('检查连接池');
+      onText?.('。\n');
+      onText?.('接下来看日志');
+      return JSON.stringify(report);
+    },
+  };
+  const texts: string[] = [];
+  await diagnose(run, project, agent, secrets, new AbortController().signal, event => {
+    if (event.type === 'text') texts.push(event.text);
+  });
+  assert.deepEqual(texts, ['正在检查连接池。\n', '接下来看日志']);
+});

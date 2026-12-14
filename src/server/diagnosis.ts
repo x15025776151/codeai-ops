@@ -51,6 +51,16 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   const userTurn = { id: randomUUID(), role: 'user' as const, content: isFollowup ? userMessage : run.symptom, at: eventTime() };
   run.turns.push(userTurn);
   emit({ type: 'turn', turn: userTurn });
+  let pendingText = '';
+  const flushText = () => {
+    if (!pendingText) return;
+    emit({ type: 'text', text: excerpt(pendingText, 2048) });
+    pendingText = '';
+  };
+  const onText = (text: string) => {
+    pendingText += text;
+    if (pendingText.includes('\n')) flushText();
+  };
   try {
     const result = await agent.run(prompt, async raw => {
       signal.throwIfAborted();
@@ -84,7 +94,8 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       evidenceIds.add(evidence.id);
       emit({ type: 'evidence', callId, evidence });
       return JSON.stringify(evidence);
-    }, signal, project.path, text => emit({ type: 'text', text: excerpt(text, 2048) }), { mode });
+    }, signal, project.path, onText, { mode });
+    flushText();
     signal.throwIfAborted();
     if (result.length > 65_536) throw new Error('Report too large');
     const report = reportSchema.parse(parseReportJson(result));
