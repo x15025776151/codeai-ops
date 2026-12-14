@@ -50,6 +50,8 @@ export type ToolInput = z.infer<typeof toolInput>;
 export type Resource = z.infer<typeof resourceInput> & { id: string };
 export type Project = z.infer<typeof projectInput> & { id: string; resources: Resource[] };
 export type Report = z.infer<typeof reportSchema>;
+/** 一次模型调用的用量快照。上下文占用 = inputTokens + cacheReadTokens + cacheWriteTokens。 */
+export type UsageSnapshot = { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
 export type ConversationTurn = { id: string; role: 'user' | 'assistant'; content: string; at: string; report?: Report };
 export type Evidence = { id: string; resourceId?: string; operation: ToolInput['operation']; at: string; excerpt: string };
 export type RunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
@@ -59,7 +61,8 @@ export type DiagnosticEvent = { seq: number; at: string } & (
   { type: 'evidence'; callId?: string; evidence: Evidence } |
   { type: 'text'; text: string } | { type: 'error'; message: string } |
   { type: 'tool_error'; callId?: string; operation: string; resourceId?: string; message: string } |
-  { type: 'report'; report: Report } | { type: 'turn'; turn: ConversationTurn }
+  { type: 'report'; report: Report } | { type: 'turn'; turn: ConversationTurn } |
+  { type: 'usage'; usage: UsageSnapshot }
 );
 export type Evaluation = { passed: boolean; rootCauseMatched: boolean; evidenceMatched: boolean; details: string[] };
 export type Run = { id: string; projectId: string; symptom: string; engine: string; mode?: RunMode; scenarioId?: string; evaluation?: Evaluation; createdAt: string; status: RunStatus; events: DiagnosticEvent[]; turns?: ConversationTurn[] };

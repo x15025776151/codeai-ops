@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DiagnosticEvent } from '../shared/contracts.js';
-import { buildTrace, groupTrace, formatDuration } from './trace.js';
+import { buildTrace, groupTrace, formatDuration, contextUsage, formatTokens } from './trace.js';
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
 
@@ -81,4 +81,15 @@ test('consecutive streaming text deltas concatenate without blank lines', () => 
   const note = items.find(item => item.kind === 'note');
   assert.ok(note?.kind === 'note');
   assert.equal(note.text, '正在检查数据库连接池。\n接下来查看日志');
+});
+
+test('contextUsage takes the latest snapshot for context and sums output', () => {
+  const events: DiagnosticEvent[] = [
+    { seq: 1, at: at(0), type: 'usage', usage: { inputTokens: 1000, cacheReadTokens: 2000, outputTokens: 50 } },
+    { seq: 2, at: at(1), type: 'usage', usage: { inputTokens: 3000, cacheWriteTokens: 1000, outputTokens: 60 } },
+  ];
+  assert.deepEqual(contextUsage(events), { contextTokens: 4000, outputTokens: 110 });
+  assert.deepEqual(contextUsage([]), { contextTokens: 0, outputTokens: 0 });
+  assert.equal(formatTokens(45_200), '45.2k');
+  assert.equal(formatTokens(999), '999');
 });

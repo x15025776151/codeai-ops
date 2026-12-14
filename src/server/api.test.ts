@@ -18,8 +18,9 @@ let releaseAgent: (() => void) | undefined;
 let holdAgent = false;
 const agent: DiagnosticAgentPort = {
   engine: 'test',
-  async run(prompt) {
+  async run(prompt, _collect, _signal, _cwd, _onText, _context, onUsage) {
     if (holdAgent) await new Promise<void>(resolve => { releaseAgent = resolve; });
+    onUsage?.({ inputTokens: 1200, cacheReadTokens: 800, outputTokens: 90 });
     return JSON.stringify({ findings: [{ cause: prompt.includes('Continue the existing') ? '结合上一轮继续排查' : '首轮诊断', confidence: 'low', evidenceIds: [] }], gaps: [], nextSteps: [], changeDrafts: [] });
   },
 };
@@ -177,6 +178,9 @@ test('API creates and resumes one conversation, replays turn events and rejects 
   assert.equal(second.turns?.length, 4);
   assert.match(second.turns?.at(-1)?.content ?? '', /本轮诊断完成：1 项发现、0 个后续步骤/);
   assert.equal(second.events.filter(event => event.type === 'report').length, 2);
+  const usageEvents = second.events.filter(event => event.type === 'usage');
+  assert.equal(usageEvents.length, 2);
+  assert.deepEqual(usageEvents[0].usage, { inputTokens: 1200, cacheReadTokens: 800, outputTokens: 90 });
   const replay = await (await fetch(`${url}/api/v1/runs/${run.id}/events?after=${first.events.length}`, { headers })).text();
   assert.match(replay, /event: turn/);
   assert.match(replay, /请继续确认影响范围/);

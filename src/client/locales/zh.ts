@@ -73,6 +73,8 @@ const zh = {
       conversationGeneralEyebrow: 'ANALYSIS CONVERSATION',
       conversationTitle: '追问与分析',
       rounds: '{{count}} 轮',
+      contextUsage: '上下文 {{used}}/{{max}} · {{pct}}%',
+      contextUsageTitle: '当前上下文输入合计 {{total}} token',
       you: '你',
       agent: '诊断 Agent',
       agentGeneral: '分析 Agent',

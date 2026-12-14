@@ -99,7 +99,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       evidenceIds.add(evidence.id);
       emit({ type: 'evidence', callId, evidence });
       return JSON.stringify(evidence);
-    }, signal, project.path, onText, { mode });
+    }, signal, project.path, onText, { mode }, usage => emit({ type: 'usage', usage }));
     flushText();
     signal.throwIfAborted();
     if (result.length > 65_536) throw new Error('Report too large');

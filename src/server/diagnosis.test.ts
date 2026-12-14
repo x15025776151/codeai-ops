@@ -193,3 +193,19 @@ test('streaming text deltas are buffered at newline boundaries and flushed at ru
   });
   assert.deepEqual(texts, ['正在检查连接池。\n', '接下来看日志']);
 });
+
+test('usage snapshots are emitted as events while the agent runs', async () => {
+  const run = createRun();
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run(_prompt, _collect, _signal, _cwd, _onText, _context, onUsage) {
+      onUsage?.({ inputTokens: 1000, cacheReadTokens: 2000, outputTokens: 50 });
+      onUsage?.({ inputTokens: 3000, cacheReadTokens: 4000, outputTokens: 60 });
+      return JSON.stringify(report);
+    },
+  };
+  await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  const usage = run.events.filter(event => event.type === 'usage');
+  assert.equal(usage.length, 2);
+  assert.deepEqual(usage[1].usage, { inputTokens: 3000, cacheReadTokens: 4000, outputTokens: 60 });
+});

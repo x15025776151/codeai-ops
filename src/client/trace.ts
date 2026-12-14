@@ -135,6 +135,22 @@ export function groupTrace(items: TraceItem[]): TraceRow[] {
   return rows;
 }
 
+/** 与 CodeAI 引擎 CONTEXT_WINDOW 一致的窗口兜底；claude 引擎模型未知时同用此值。 */
+export const CONTEXT_WINDOW_TOKENS = 200_000;
+
+/** 会话用量：当前上下文 = 最后一条 usage 快照的输入合计（含缓存，每轮覆盖式）；输出为累计。 */
+export function contextUsage(events: DiagnosticEvent[]): { contextTokens: number; outputTokens: number } {
+  const snapshots = events.filter((event): event is Extract<DiagnosticEvent, { type: 'usage' }> => event.type === 'usage');
+  const last = snapshots.at(-1);
+  const contextTokens = last ? last.usage.inputTokens + (last.usage.cacheReadTokens ?? 0) + (last.usage.cacheWriteTokens ?? 0) : 0;
+  const outputTokens = snapshots.reduce((sum, event) => sum + event.usage.outputTokens, 0);
+  return { contextTokens, outputTokens };
+}
+
+export function formatTokens(value: number): string {
+  return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
+}
+
 export function formatDuration(ms: number) {
   if (ms < 1000) return `${Math.round(ms)}ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;

@@ -2,7 +2,7 @@ import { query, createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { TOOL_DESCRIPTION, TOOL_NAME, toolInput, type RunMode, type ToolInput } from '../shared/contracts.js';
+import { TOOL_DESCRIPTION, TOOL_NAME, toolInput, type RunMode, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
 import type { ModelConfigService } from './modelConfig.js';
 
 /** 引擎层共享的会话上下文；Claude 引擎由 user prompt 承担角色，CodeAI 引擎用它选 system prompt。 */
@@ -11,7 +11,7 @@ export interface AgentRunContext {
 }
 export interface DiagnosticAgentPort {
   readonly engine: string;
-  run(prompt: string, collect: (input: ToolInput) => Promise<string>, signal: AbortSignal, cwd?: string, onText?: (text: string) => void, context?: AgentRunContext): Promise<string>;
+  run(prompt: string, collect: (input: ToolInput) => Promise<string>, signal: AbortSignal, cwd?: string, onText?: (text: string) => void, context?: AgentRunContext, onUsage?: (usage: UsageSnapshot) => void): Promise<string>;
 }
 const CLAUDE_ENV_KEYS = ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_REASONING_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'API_TIMEOUT_MS', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'] as const;
 async function configuredClaudeEnv(): Promise<Record<string, string>> {
@@ -31,7 +31,7 @@ async function configuredClaudeEnv(): Promise<Record<string, string>> {
 export function claudeAgent(cwd: string, modelConfig?: ModelConfigService): DiagnosticAgentPort {
   return {
     engine: 'claude',
-    async run(prompt, collect, signal, workingDirectory = cwd, onText) {
+    async run(prompt, collect, signal, workingDirectory = cwd, onText, _context, onUsage) {
       const abortController = new AbortController();
       const abort = () => abortController.abort();
       signal.throwIfAborted();
@@ -47,6 +47,13 @@ export function claudeAgent(cwd: string, modelConfig?: ModelConfigService): Diag
           if (event.type === 'assistant') {
             const text = event.message.content.filter(block => block.type === 'text').map(block => block.text).join('');
             if (text) onText?.(text);
+            const usage = event.message.usage;
+            if (usage) onUsage?.({
+              inputTokens: usage.input_tokens ?? 0,
+              outputTokens: usage.output_tokens ?? 0,
+              cacheReadTokens: usage.cache_read_input_tokens ?? 0,
+              cacheWriteTokens: usage.cache_creation_input_tokens ?? 0,
+            });
           }
           if (event.type === 'result' && event.subtype === 'success') return event.result;
           if (event.type === 'result') break;

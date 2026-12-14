@@ -2,6 +2,7 @@ import { ArrowUpRight, FolderGit2, Loader2, MessageSquare, Play, Sparkles, Squar
 import { useTranslation } from 'react-i18next';
 import { RUN_MODES, type Report } from '../../shared/contracts.js';
 import { CollectionTrace } from '../CollectionTrace.js';
+import { CONTEXT_WINDOW_TOKENS, contextUsage, formatTokens } from '../trace.js';
 import { ContextSidebar } from './ContextSidebar.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, card, cardMuted, eyebrow, sectionTitle, textarea } from '../styles.js';
@@ -16,6 +17,13 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
   const general = ops.general;
   const running = ops.run?.status === 'running';
+  const usage = contextUsage(ops.events);
+  const usagePct = Math.min(100, Math.round((usage.contextTokens / CONTEXT_WINDOW_TOKENS) * 100));
+  const usageStyle = usagePct >= 85
+    ? 'border-rose-200 text-rose-600 dark:border-rose-500/30 dark:text-rose-400'
+    : usagePct >= 60
+      ? 'border-amber-200 text-amber-600 dark:border-amber-500/30 dark:text-amber-400'
+      : 'border-slate-200 text-slate-400 dark:border-slate-700/50 dark:text-slate-500';
   const confidenceLabel = (value: Report['findings'][number]['confidence']) =>
     value === 'high' ? t('ops.diagnosis.confidenceHigh') : value === 'medium' ? t('ops.diagnosis.confidenceMedium') : t('ops.diagnosis.confidenceLow');
 
@@ -119,9 +127,19 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                 <span className={eyebrow}>{general ? t('ops.diagnosis.conversationGeneralEyebrow') : t('ops.diagnosis.conversationEyebrow')}</span>
                 <h2 className={`${sectionTitle} mt-0.5`}>{t('ops.diagnosis.conversationTitle')}</h2>
               </div>
-              <span className="rounded-md border border-slate-200 px-2 py-1 font-mono text-[10px] text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
-                {t('ops.diagnosis.rounds', { count: Math.floor(ops.run.turns.length / 2) })}
-              </span>
+              <div className="flex items-center">
+                <span className="rounded-md border border-slate-200 px-2 py-1 font-mono text-[10px] text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
+                  {t('ops.diagnosis.rounds', { count: Math.floor(ops.run.turns.length / 2) })}
+                </span>
+                {usage.contextTokens > 0 && (
+                  <span
+                    className={`ml-2 rounded-md border px-2 py-1 font-mono text-[10px] ${usageStyle}`}
+                    title={t('ops.diagnosis.contextUsageTitle', { total: formatTokens(usage.contextTokens + usage.outputTokens) })}
+                  >
+                    {t('ops.diagnosis.contextUsage', { used: formatTokens(usage.contextTokens), max: formatTokens(CONTEXT_WINDOW_TOKENS), pct: usagePct })}
+                  </span>
+                )}
+              </div>
             </div>
             <div className="mt-3 space-y-3">
               {ops.run.turns.map(turn => (

@@ -3,7 +3,7 @@ import { AgentHost, createDefaultHostDeps, type AgentEventName, type AgentEventM
 import type { AgentRunContext, DiagnosticAgentPort } from './agent.js';
 import { agentSystemPrompt } from './prompts.js';
 import { parseReportJson } from './reportJson.js';
-import { TOOL_DESCRIPTION, TOOL_OPERATIONS, type ToolInput } from '../shared/contracts.js';
+import { TOOL_DESCRIPTION, TOOL_OPERATIONS, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
 
 /** 运行时 0.7.0 `host/structuredOutput.ts` 的终止工具名（包入口没有导出这个常量）。 */
 const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
@@ -74,12 +74,23 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
     });
   }
 
-  async run(prompt: string, collect: (input: ToolInput) => Promise<string>, signal: AbortSignal, cwd?: string, onText?: (text: string) => void, context?: AgentRunContext): Promise<string> {
+  async run(prompt: string, collect: (input: ToolInput) => Promise<string>, signal: AbortSignal, cwd?: string, onText?: (text: string) => void, context?: AgentRunContext, onUsage?: (usage: UsageSnapshot) => void): Promise<string> {
     this.collector = async input => collect(input);
     this.sessions = new Set();
     const abort = () => { for (const sessionId of this.sessions) this.host.abort(sessionId); };
     signal.throwIfAborted();
     signal.addEventListener('abort', abort, { once: true });
+    // 只认自己会话的 context_usage（host 事件会广播到所有监听器），含 cache 的当轮上下文用量。
+    const onContextUsage = (event: AgentEventMap['context_usage']) => {
+      if (!this.sessions.has(event.sessionId)) return;
+      onUsage?.({
+        inputTokens: event.usage.input_tokens ?? 0,
+        outputTokens: event.usage.output_tokens ?? 0,
+        cacheReadTokens: event.usage.cache_read_input_tokens ?? 0,
+        cacheWriteTokens: event.usage.cache_creation_input_tokens ?? 0,
+      });
+    };
+    this.host.on('context_usage', onContextUsage);
     try {
       const result = await this.host.headlessRun({
         prompt, projectPath: cwd || process.cwd(), abortSignal: signal, onSessionId: id => this.sessions.add(id), onText,
@@ -97,6 +108,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       return JSON.stringify(result.structured ?? parseReportJson(result.text));
     } finally {
       signal.removeEventListener('abort', abort);
+      this.host.off('context_usage', onContextUsage);
       this.collector = undefined;
       await Promise.all([...this.sessions].map(id => this.host.dispose(id).catch(() => undefined)));
     }

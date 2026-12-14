@@ -57,6 +57,19 @@ test('codeai engine falls back to the report JSON in plain text', async () => {
   });
 });
 
+test('codeai engine reports per-request context usage including cache', async () => {
+  await withAgent([
+    { usage: { input: 1000, cacheRead: 2000, output: 50 }, toolCalls: [{ name: 'ops_collect', input: { operation: 'inventory' } }] },
+    { usage: { input: 3000, cacheRead: 4000, output: 60 }, toolCalls: [{ name: 'StructuredOutput', input: report }] },
+  ], async (agent, home) => {
+    const snapshots: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number }[] = [];
+    const result = await agent.run('订单接口超时', async () => JSON.stringify({ id: 'evidence-1' }), new AbortController().signal, home, undefined, undefined, usage => snapshots.push(usage));
+    assert.ok(snapshots.length >= 2, `expected >=2 snapshots, got ${snapshots.length}`);
+    assert.deepEqual(snapshots.at(-1), { inputTokens: 3000, cacheReadTokens: 4000, outputTokens: 60, cacheWriteTokens: 0 });
+    assert.deepEqual(JSON.parse(result), report);
+  });
+});
+
 test('codeai engine rejects a turn without a JSON report', async () => {
   await withAgent([{ text: '无法完成诊断' }], async (agent, home) => {
     await assert.rejects(agent.run('订单接口超时', async () => '', new AbortController().signal, home), /报告不是 JSON 对象/);

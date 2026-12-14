@@ -73,6 +73,8 @@ const en = {
       conversationGeneralEyebrow: 'ANALYSIS CONVERSATION',
       conversationTitle: 'Follow-ups & Analysis',
       rounds: '{{count}} rounds',
+      contextUsage: 'Context {{used}}/{{max}} · {{pct}}%',
+      contextUsageTitle: 'Current context input total {{total}} tokens',
       you: 'You',
       agent: 'Diagnostic Agent',
       agentGeneral: 'Analysis Agent',
