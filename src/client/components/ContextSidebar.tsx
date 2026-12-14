@@ -47,7 +47,6 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
             ops.setScan(undefined);
             ops.setRun(undefined);
             ops.setEvents([]);
-            ops.setReport(undefined);
           }}
         >
           <option value="">{t('ops.context.selectProjectPlaceholder')}</option>

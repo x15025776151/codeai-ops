@@ -4,7 +4,6 @@ import {
   type AgentEngineId,
   type DiagnosticEvent,
   type Project,
-  type Report,
   type Resource,
   type Run,
   type RunMode,
@@ -42,7 +41,6 @@ export function useOpsApp() {
   const [symptom, setSymptom] = useState('');
   const [modelConsent, setModelConsent] = useState(false);
   const [events, setEvents] = useState<DiagnosticEvent[]>([]);
-  const [report, setReport] = useState<Report>();
   const [run, setRun] = useState<Run>();
   const [scan, setScan] = useState<RepositoryScan>();
   const [busy, setBusy] = useState(false);
@@ -117,7 +115,6 @@ export function useOpsApp() {
               const event = JSON.parse(payload) as DiagnosticEvent;
               lastEvent = event.seq;
               setEvents(previous => previous.some(entry => entry.seq === event.seq) ? previous : [...previous, event]);
-              if (event.type === 'report') setReport(event.report);
               if (event.type === 'turn') setRun(previous => previous && !(previous.turns ?? []).some(turn => turn.id === event.turn.id) ? { ...previous, turns: [...(previous.turns ?? []), event.turn] } : previous);
               if (event.type === 'error') setError(event.message);
               if (event.type === 'state') {
@@ -152,11 +149,11 @@ export function useOpsApp() {
     } catch (reason) { setError(String(reason)); }
   }
   async function startDiagnosis(event: React.FormEvent) {
-    event.preventDefault(); setBusy(true); setError(''); setEvents([]); setReport(undefined);
+    event.preventDefault(); setBusy(true); setError(''); setEvents([]);
     try {
       const input = runInput.parse({ projectId: selected, symptom, modelConsent, engine, mode });
       const created = await request<Run>('/api/v1/runs', { method: 'POST', body: JSON.stringify(input) });
-      setRun(created); setSymptom(''); setModelConsent(false); setReport(undefined); setEvents(created.events); setFollowup('');
+      setRun(created); setSymptom(''); setModelConsent(false); setEvents(created.events); setFollowup('');
     } catch (reason) { setError(String(reason)); setBusy(false); }
   }
   function openRepositoryManagement() {
@@ -246,7 +243,7 @@ export function useOpsApp() {
   async function removeProject(projectId: string) {
     try {
       await request(`/api/v1/projects/${projectId}`, { method: 'DELETE' });
-      if (selected === projectId) { setSelected(''); setScan(undefined); setRun(undefined); setEvents([]); setReport(undefined); }
+      if (selected === projectId) { setSelected(''); setScan(undefined); setRun(undefined); setEvents([]); }
       await refresh();
     } catch (reason) { setError(String(reason)); }
   }
@@ -284,13 +281,11 @@ export function useOpsApp() {
       setEngine(saved.engine === 'codeai' ? 'codeai' : 'claude');
       setMode(saved.mode ?? 'incident');
       setRun(saved); setEvents(saved.events); setFollowup(''); setError('');
-      const lastReport = [...saved.events].reverse().find(event => event.type === 'report');
-      setReport(lastReport?.type === 'report' ? lastReport.report : undefined);
       setBusy(saved.status === 'running');
     } catch (reason) { setError(String(reason)); }
   }
   function newConversation() {
-    setRun(undefined); setEvents([]); setReport(undefined); setFollowup(''); setError('');
+    setRun(undefined); setEvents([]); setFollowup(''); setError('');
   }
   async function removeSession(id: string) {
     try {
@@ -322,7 +317,7 @@ export function useOpsApp() {
     productionCommit, setProductionCommit,
     commitEditor, setCommitEditor,
     symptom, setSymptom, modelConsent, setModelConsent,
-    events, setEvents, report, setReport, run, setRun, scan, setScan, busy, error,
+    events, setEvents, run, setRun, scan, setScan, busy, error,
     resourceKind, setResourceKind,
     resourceProvider, setResourceProvider,
     resourceScheme, setResourceScheme,

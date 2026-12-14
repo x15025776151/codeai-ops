@@ -175,7 +175,7 @@ test('API creates and resumes one conversation, replays turn events and rejects 
   const second = await completed();
   assert.equal(second.id, first.id);
   assert.equal(second.turns?.length, 4);
-  assert.match(second.turns?.at(-1)?.content ?? '', /上一轮/);
+  assert.match(second.turns?.at(-1)?.content ?? '', /本轮诊断完成：1 项发现、0 个后续步骤/);
   assert.equal(second.events.filter(event => event.type === 'report').length, 2);
   const replay = await (await fetch(`${url}/api/v1/runs/${run.id}/events?after=${first.events.length}`, { headers })).text();
   assert.match(replay, /event: turn/);

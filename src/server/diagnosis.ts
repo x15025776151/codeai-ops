@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type Evidence, type Project, type Run, type RunStatus, type DiagnosticEvent, reportSchema, toolInput } from '../shared/contracts.js';
+import { type Evidence, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, reportSchema, toolInput } from '../shared/contracts.js';
 import { RUNTIME_PROVIDERS } from '../shared/runtime.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import { collectRemote, type SecretStore } from './connectors.js';
@@ -25,7 +25,12 @@ export function restoreConversation(run: Run) {
   }
   run.turns = [{ id: randomUUID(), role: 'user', content: run.symptom, at: run.createdAt }];
   const lastReport = [...run.events].reverse().find(event => event.type === 'report');
-  if (lastReport?.type === 'report') run.turns.push({ id: randomUUID(), role: 'assistant', content: lastReport.report.findings.map(finding => finding.cause).join('\n\n'), at: lastReport.at, report: lastReport.report });
+  if (lastReport?.type === 'report') run.turns.push({ id: randomUUID(), role: 'assistant', content: turnSummary(lastReport.report, run.mode ?? 'incident'), at: lastReport.at, report: lastReport.report });
+}
+
+/** assistant 轮次的正文摘要：findings 细节仅在 turn.report 的折叠报告中展示，避免三重重复。 */
+function turnSummary(report: Report, mode: RunMode): string {
+  return `本轮${mode === 'general' ? '分析' : '诊断'}完成：${report.findings.length} 项发现、${report.nextSteps.length} 个后续步骤`;
 }
 
 export async function diagnose(run: Run, project: Project, agent: DiagnosticAgentPort, secrets: SecretStore, signal: AbortSignal, emit: (event: EventFields) => void, userMessage = run.symptom, isFollowup = false): Promise<RunStatus> {
@@ -108,7 +113,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     report.nextSteps = report.nextSteps.map(value => excerpt(value));
     report.changeDrafts = report.changeDrafts.map(value => excerpt(value));
     emit({ type: 'report', report });
-    const assistantTurn = { id: randomUUID(), role: 'assistant' as const, content: report.findings.map(finding => finding.cause).join('\n\n'), at: eventTime(), report };
+    const assistantTurn = { id: randomUUID(), role: 'assistant' as const, content: turnSummary(report, mode), at: eventTime(), report };
     run.turns.push(assistantTurn);
     emit({ type: 'turn', turn: assistantTurn });
     return 'completed';

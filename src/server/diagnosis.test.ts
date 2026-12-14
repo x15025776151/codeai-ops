@@ -31,6 +31,8 @@ test('follow-up reconstructs prior conversation, full report and evidence for ei
   assert.match(prompts[1], /Threads_connected=100/);
   assert.deepEqual(run.turns?.map(turn => turn.role), ['user', 'assistant', 'user', 'assistant']);
   assert.equal(run.turns?.[3].report?.findings[0].confidence, 'high');
+  assert.match(run.turns?.[1]?.content ?? '', /1 项发现、1 个后续步骤/);
+  assert.match(run.turns?.[3]?.content ?? '', /1 项发现、1 个后续步骤/);
   assert.equal(run.events.filter(event => event.type === 'report').length, 2);
 });
 

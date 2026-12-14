@@ -141,22 +141,39 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                   {turn.report && (
                     <details className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
                       <summary className="cursor-pointer text-blue-600 dark:text-blue-400">{t('ops.diagnosis.viewTurnReport')}</summary>
-                      {turn.report.findings.map((finding, index) => (
-                        <p key={index} className="mt-1">{finding.cause} · {confidenceLabel(finding.confidence)} · {t('ops.diagnosis.evidenceCount', { count: finding.evidenceIds.length })}</p>
-                      ))}
+                      <div className="mt-2 space-y-2">
+                        {turn.report.findings.map((finding, index) => (
+                          <article key={index} className={`${cardMuted} p-3`}>
+                            <span className={`inline-flex rounded-md border px-1.5 py-0.5 font-mono text-[9px] ${CONFIDENCE_STYLE[finding.confidence]}`}>
+                              {confidenceLabel(finding.confidence)}
+                            </span>
+                            <p className="mt-1.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">{finding.cause}</p>
+                            <small className="mt-1 block font-mono text-[10px] text-slate-400 dark:text-slate-500">{t('ops.diagnosis.evidenceCount', { count: finding.evidenceIds.length })}</small>
+                          </article>
+                        ))}
+                      </div>
                       {turn.report.gaps.length > 0 && (
-                        <>
-                          <h3 className="mt-3 text-xs font-semibold text-slate-700 dark:text-slate-200">{general ? t('ops.diagnosis.gapsGeneral') : t('ops.diagnosis.gaps')}</h3>
-                          {turn.report.gaps.map((text, index) => <p key={index} className="mt-1">{text}</p>)}
-                        </>
+                        <div className={`${cardMuted} mt-2 p-3`}>
+                          <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{general ? t('ops.diagnosis.gapsGeneral') : t('ops.diagnosis.gaps')}</h3>
+                          {turn.report.gaps.map((text, index) => <p key={index} className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">{text}</p>)}
+                        </div>
                       )}
-                      <h3 className="mt-3 text-xs font-semibold text-slate-700 dark:text-slate-200">{t('ops.diagnosis.nextSteps')}</h3>
-                      {turn.report.nextSteps.map((text, index) => <p key={index} className="mt-1">{text}</p>)}
+                      <div className={`${cardMuted} mt-2 p-3`}>
+                        <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t('ops.diagnosis.nextSteps')}</h3>
+                        {turn.report.nextSteps.map((item, index) => (
+                          <p key={index} className="mt-1 flex gap-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                            <b className="font-mono text-[10px] text-blue-600 dark:text-blue-400">{String(index + 1).padStart(2, '0')}</b>
+                            <span>{item}</span>
+                          </p>
+                        ))}
+                      </div>
                       {turn.report.changeDrafts.length > 0 && (
-                        <>
-                          <h3 className="mt-3 text-xs font-semibold text-slate-700 dark:text-slate-200">{general ? t('ops.diagnosis.draftsGeneral') : t('ops.diagnosis.drafts')}</h3>
-                          {turn.report.changeDrafts.map((text, index) => <pre key={index} className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-white p-2 font-mono text-[10px] leading-relaxed text-slate-600 dark:bg-obsidian-800 dark:text-slate-300">{text}</pre>)}
-                        </>
+                        <div className={`${cardMuted} mt-2 p-3`}>
+                          <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{general ? t('ops.diagnosis.draftsGeneral') : t('ops.diagnosis.drafts')}</h3>
+                          {turn.report.changeDrafts.map((item, index) => (
+                            <pre key={index} className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-white p-2 font-mono text-[10px] leading-relaxed text-slate-600 dark:border-slate-700/40 dark:bg-obsidian-800 dark:text-slate-300">{item}</pre>
+                          ))}
+                        </div>
                       )}
                     </details>
                   )}
@@ -184,60 +201,6 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
             )}
           </section>
         ) : null}
-
-        {ops.report && (
-          <section className={`${card} p-4`}>
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <span className={eyebrow}>{general ? t('ops.diagnosis.reportGeneralEyebrow') : t('ops.diagnosis.reportEyebrow')}</span>
-                <h2 className={`${sectionTitle} mt-0.5`}>{general ? t('ops.diagnosis.reportTitleGeneral') : t('ops.diagnosis.reportTitle')}</h2>
-              </div>
-              <span className="rounded-md border border-emerald-200 px-2 py-1 font-mono text-[10px] text-emerald-600 dark:border-emerald-500/30 dark:text-emerald-400">
-                {running ? t('ops.diagnosis.previousReport') : t('ops.diagnosis.latestReport')}
-              </span>
-            </div>
-
-            <div className="mt-3 space-y-2">
-              {ops.report.findings.map((finding, index) => (
-                <article key={`${finding.cause}-${index}`} className={`${cardMuted} p-3`}>
-                  <span className={`inline-flex rounded-md border px-1.5 py-0.5 font-mono text-[9px] ${CONFIDENCE_STYLE[finding.confidence]}`}>
-                    {confidenceLabel(finding.confidence)}
-                  </span>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">{finding.cause}</p>
-                  <small className="mt-1 block font-mono text-[10px] text-slate-400 dark:text-slate-500">{t('ops.diagnosis.evidenceCount', { count: finding.evidenceIds.length })}</small>
-                </article>
-              ))}
-            </div>
-
-            {ops.report.gaps.length > 0 && (
-              <div className={`${cardMuted} mt-3 p-3`}>
-                <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{general ? t('ops.diagnosis.gapsGeneral') : t('ops.diagnosis.gaps')}</h3>
-                {ops.report.gaps.map((item, index) => (
-                  <p key={index} className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">{item}</p>
-                ))}
-              </div>
-            )}
-
-            <div className={`${cardMuted} mt-3 p-3`}>
-              <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t('ops.diagnosis.nextSteps')}</h3>
-              {ops.report.nextSteps.map((item, index) => (
-                <p key={index} className="mt-1 flex gap-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                  <b className="font-mono text-[10px] text-blue-600 dark:text-blue-400">{String(index + 1).padStart(2, '0')}</b>
-                  <span>{item}</span>
-                </p>
-              ))}
-            </div>
-
-            {ops.report.changeDrafts.length > 0 && (
-              <div className={`${cardMuted} mt-3 p-3`}>
-                <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{general ? t('ops.diagnosis.draftsGeneral') : t('ops.diagnosis.drafts')}</h3>
-                {ops.report.changeDrafts.map((item, index) => (
-                  <pre key={index} className="mt-2 whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-white p-2 font-mono text-[10px] leading-relaxed text-slate-600 dark:border-slate-700/40 dark:bg-obsidian-800 dark:text-slate-300">{item}</pre>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
 
         <CollectionTrace events={ops.events} resources={ops.project?.resources ?? []} running={running} general={general} />
       </div>
