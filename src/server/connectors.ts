@@ -316,7 +316,7 @@ function boundRows(rows: unknown) {
 export async function collectRemote(project: Project, input: ToolInput, secrets: SecretStore, parent: AbortSignal) {
   const resource = project.resources.find(entry => entry.id === input.resourceId);
   if (!resource) throw new Error('Resource does not belong to this project');
-  const signal = AbortSignal.any([parent, AbortSignal.timeout(10_000)]);
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(25_000)]);
   if (resource.kind === 'ssh') {
     const command = hostCommand(resource, input);
     const ssh = await openSsh(resource, await secrets.get(resource.id), signal);
@@ -351,15 +351,15 @@ export async function collectRemote(project: Project, input: ToolInput, secrets:
     if (resource.kind === 'mysql') {
       const db = await createConnection({ host: connection.host, port: connection.port, user: resource.username, password, database: resource.database, connectTimeout: 5000, multipleStatements: false });
       try {
-        await db.query('SET SESSION MAX_EXECUTION_TIME = 3000');
+        await db.query('SET SESSION MAX_EXECUTION_TIME = 15000');
         await db.query(`SET SESSION sql_select_limit = ${MAX_ROWS}`);
         await db.query('START TRANSACTION READ ONLY');
-        const [rows] = await db.query({ sql: query ?? "SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected','Threads_running','Slow_queries','Connections','Aborted_connects','Uptime','Max_used_connections')", timeout: 3500 });
+        const [rows] = await db.query({ sql: query ?? "SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected','Threads_running','Slow_queries','Connections','Aborted_connects','Uptime','Max_used_connections')", timeout: 16000 });
         return boundRows(rows);
       } finally { db.destroy(); }
     }
     if (resource.kind === 'postgresql') {
-      const db = new pg.Client({ host: connection.host, port: connection.port, user: resource.username, password, database: resource.database, connectionTimeoutMillis: 5000, statement_timeout: 3000, lock_timeout: 1000, query_timeout: 3500 });
+      const db = new pg.Client({ host: connection.host, port: connection.port, user: resource.username, password, database: resource.database, connectionTimeoutMillis: 5000, statement_timeout: 15000, lock_timeout: 1000, query_timeout: 16000 });
       db.on('error', () => undefined);
       try {
         await db.connect();
