@@ -74,6 +74,12 @@ test('remote failures report the exit code and stderr', () => {
   assert.equal(formatRemoteFailure(null, ''), 'Remote command exited unknown');
 });
 
+test('log guard hints at list_logs when path is not a regular file', () => {
+  assert.match(command('log_tail', '/var/log/opsdemo/app.log'), /not a regular file: \$f\. Use host_read list_logs to see configured log files that exist, then retry with a concrete existing file path/);
+  assert.match(command('log_tail', '/var/log/app-2024.log'), /Use host_read list_logs to see configured log files that exist/);
+  assert.match(command('log_tail', '/var/log/nginx/access.log'), /Use host_read list_logs to see configured log files that exist/);
+});
+
 test('log configuration accepts files, directories and globs only', () => {
   const config = { kind: 'ssh', name: 'host', host: 'example.com', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}` };
   assert.ok(resourceInput.parse({ ...config, logs: ['/var/log/nginx/*.log', '/var/log/app/'] }));

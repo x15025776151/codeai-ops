@@ -62,7 +62,11 @@ export function formatRemoteFailure(code: number | null | undefined, stderr: str
 }
 function readCommand(ssh: Client, command: string, signal: AbortSignal) {
   return new Promise<string>((resolve, reject) => {
-    const abort = () => reject(new Error('SSH collection timed out or was cancelled'));
+    const abort = () => reject(new Error(
+      signal.reason?.name === 'TimeoutError'
+        ? 'SSH collection timed out after 60s. Retry with a lighter recipe (e.g. host_read processes/load instead of docker_stats or journal, or a narrower grep_log pattern).'
+        : 'SSH collection was cancelled'
+    ));
     signal.addEventListener('abort', abort, { once: true });
     ssh.exec(command, (err, stream) => {
       if (err) { signal.removeEventListener('abort', abort); reject(err); return; }
@@ -228,16 +232,17 @@ function requireLogEntry(host: Host, candidate: string) {
   if (!entry) throw new Error(`Log path not allowed. Configured log entries: ${host.logs.join(', ') || '(none)'}. Use host_read list_logs to discover files.`);
   return entry;
 }
+const LOG_NOT_REGULAR_FILE_HINT = '. Use host_read list_logs to see configured log files that exist, then retry with a concrete existing file path';
 function logFilePrelude(entry: string, candidate: string) {
   const file = shellQuote(candidate);
   if (!GLOB.test(entry) && entry === candidate) {
-    return `f=${file}; [ -f "$f" ] || { echo "not a regular file: $f" >&2; exit 3; }; r="$f"; `;
+    return `f=${file}; [ -f "$f" ] || { echo "not a regular file: $f${LOG_NOT_REGULAR_FILE_HINT}" >&2; exit 3; }; r="$f"; `;
   }
   const root = logStaticRoot(entry);
   const guard = root === '/'
     ? 'case "$r" in /*) ;; *) echo "log path outside configured root /" >&2; exit 4;; esac'
     : `case "$r" in ${shellQuote(root)}|${shellQuote(root)}/*) ;; *) echo "log path outside configured root ${root}" >&2; exit 4;; esac`;
-  return `f=${file}; r=$(readlink -f -- "$f" 2>/dev/null || printf '%s' "$f"); ${guard}; [ -f "$r" ] || { echo "not a regular file: $f" >&2; exit 3; }; `;
+  return `f=${file}; r=$(readlink -f -- "$f" 2>/dev/null || printf '%s' "$f"); ${guard}; [ -f "$r" ] || { echo "not a regular file: $f${LOG_NOT_REGULAR_FILE_HINT}" >&2; exit 3; }; `;
 }
 function tailCommand(entry: string, candidate: string) {
   return `${logFilePrelude(entry, candidate)}tail -c 8192 -- "$r"`;
@@ -316,7 +321,7 @@ function boundRows(rows: unknown) {
 export async function collectRemote(project: Project, input: ToolInput, secrets: SecretStore, parent: AbortSignal) {
   const resource = project.resources.find(entry => entry.id === input.resourceId);
   if (!resource) throw new Error('Resource does not belong to this project');
-  const signal = AbortSignal.any([parent, AbortSignal.timeout(25_000)]);
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(60_000)]);
   if (resource.kind === 'ssh') {
     const command = hostCommand(resource, input);
     const ssh = await openSsh(resource, await secrets.get(resource.id), signal);
