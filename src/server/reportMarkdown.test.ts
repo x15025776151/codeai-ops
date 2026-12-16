@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Report, Run } from '../shared/contracts.js';
+import { runToMarkdown } from './reportMarkdown.js';
+
+const at = '2026-01-01T00:00:00.000Z';
+const report: Report = {
+  findings: [{ cause: '连接池耗尽', confidence: 'high', evidenceIds: ['11111111-1111-4111-8111-111111111111'] }],
+  gaps: ['影响范围待确认'],
+  nextSteps: ['检查连接泄漏'],
+  changeDrafts: [
+    { title: '调大连接池', target: 'datasource.yml', proposal: 'max: 20\nmin: 5', impact: '降低等待', verification: '观察 P95', rollback: '恢复原值' },
+    '旧版草案',
+  ],
+};
+const run: Run = {
+  id: 'r', projectId: 'p', symptom: '订单接口超时', engine: 'claude', mode: 'incident', createdAt: at, status: 'completed',
+  events: [{
+    seq: 1, at, type: 'evidence',
+    evidence: { id: '11111111-1111-4111-8111-111111111111', operation: 'database_status', at, excerpt: 'Threads_connected=100' },
+  }],
+  turns: [
+    { id: 'u', role: 'user', content: '订单接口超时', at },
+    { id: 'a', role: 'assistant', content: '本轮诊断完成：1 项发现、1 个后续步骤', at, report },
+  ],
+};
+
+test('runToMarkdown includes conversation, findings with evidence refs, gaps, next steps and drafts', () => {
+  const markdown = runToMarkdown(run);
+  assert.match(markdown, /# 运维诊断报告：订单接口超时/);
+  assert.match(markdown, /## 对话/);
+  assert.match(markdown, /### 发现/);
+  assert.match(markdown, /连接池耗尽/);
+  assert.match(markdown, /database_status/);
+  assert.match(markdown, /### 仍需确认/);
+  assert.match(markdown, /影响范围待确认/);
+  assert.match(markdown, /### 建议下一步/);
+  assert.match(markdown, /\*\*调大连接池\*\* · datasource\.yml/);
+  assert.match(markdown, /预期影响：降低等待/);
+  assert.match(markdown, /验证：观察 P95/);
+  assert.match(markdown, /回滚：恢复原值/);
+  assert.match(markdown, /旧版草案/);
+  assert.match(markdown, /Threads_connected=100/);
+});
+
+test('runToMarkdown falls back to the last report event when turns are absent', () => {
+  const legacy: Run = { ...run, turns: undefined, events: [...run.events, { seq: 2, at, type: 'report', report }] };
+  const markdown = runToMarkdown(legacy);
+  assert.match(markdown, /### 发现/);
+  assert.match(markdown, /连接池耗尽/);
+  assert.doesNotMatch(markdown, /## 对话/);
+});

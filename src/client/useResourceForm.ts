@@ -1,0 +1,114 @@
+import { useState } from 'react';
+import type { Project, Resource } from '../shared/contracts.js';
+import type { RuntimeProviderId } from '../shared/runtime.js';
+
+export type ApiRequest = <T>(url: string, init?: RequestInit) => Promise<T>;
+
+/** 环境管理表单的局部状态与动作；依赖 useOpsApp 的项目列表与请求函数，返回结构与 OpsState 兼容。 */
+export function useResourceForm({ projects, request, refresh, setBusy, setError }: {
+  projects: Project[];
+  request: ApiRequest;
+  refresh: () => Promise<void>;
+  setBusy: (busy: boolean) => void;
+  setError: (error: string) => void;
+}) {
+  const [resourceKind, setResourceKind] = useState<'ssh' | 'mysql' | 'postgresql' | 'redis' | 'runtime'>('ssh');
+  const [resourceProvider, setResourceProvider] = useState<RuntimeProviderId>('go-pprof');
+  const [resourceScheme, setResourceScheme] = useState<'http' | 'https'>('http');
+  const [resourceBasePath, setResourceBasePath] = useState('/debug/pprof');
+  const [resourceAuth, setResourceAuth] = useState<'none' | 'basic' | 'bearer'>('none');
+  const [resourceName, setResourceName] = useState('');
+  const [resourceHost, setResourceHost] = useState('');
+  const [resourcePort, setResourcePort] = useState(22);
+  const [resourceUser, setResourceUser] = useState('');
+  const [resourceSecret, setResourceSecret] = useState('');
+  const [fingerprint, setFingerprint] = useState('');
+  const [logs, setLogs] = useState('');
+  const [units, setUnits] = useState('');
+  const [via, setVia] = useState('');
+  const [database, setDatabase] = useState('');
+  const [resourceDb, setResourceDb] = useState(0);
+  const [resourceValidation, setResourceValidation] = useState('');
+  const [environmentFormProject, setEnvironmentFormProject] = useState('');
+  const [editingResource, setEditingResource] = useState<Resource>();
+
+  async function addResource(event: React.FormEvent) {
+    event.preventDefault();
+    const targetProject = projects.find(item => item.id === environmentFormProject);
+    if (!targetProject) return;
+    setBusy(true); setError('');
+    try {
+      const base = { kind: resourceKind, name: resourceName, host: resourceHost, port: resourcePort, username: resourceUser };
+      const config = resourceKind === 'ssh'
+        ? { ...base, fingerprint, logs: logs.split('\n').map(item => item.trim()).filter(Boolean), units: units.split(',').map(item => item.trim()).filter(Boolean) }
+        : resourceKind === 'runtime' ? { ...base, username: resourceUser.trim() || undefined, provider: resourceProvider, scheme: resourceScheme, basePath: resourceBasePath, auth: resourceAuth, ...(via ? { via } : {}) }
+        : resourceKind === 'redis' ? { ...base, username: resourceUser.trim() || undefined, db: resourceDb, ...(via ? { via } : {}) }
+        : { ...base, ...(via ? { via } : {}), database };
+      setResourceValidation('validating');
+      await request(`/api/v1/projects/${targetProject.id}/resources`, { method: 'POST', body: JSON.stringify({ config, ...(resourceSecret ? { secret: resourceSecret } : {}) }) });
+      await refresh(); resetResourceForm(); setEnvironmentFormProject('');
+    } catch (reason) { setError(String(reason)); setResourceValidation(String(reason)); } finally { setBusy(false); }
+  }
+  function resetResourceForm() {
+    setResourceKind('ssh'); setResourcePort(22); setEditingResource(undefined); setResourceName(''); setResourceHost(''); setResourceUser(''); setResourceSecret(''); setFingerprint(''); setLogs(''); setUnits(''); setVia(''); setDatabase(''); setResourceDb(0); setResourceValidation('');
+    setResourceProvider('go-pprof'); setResourceScheme('http'); setResourceBasePath('/debug/pprof'); setResourceAuth('none');
+  }
+  function editResource(resource: Resource) {
+    resetResourceForm();
+    setEditingResource(resource);
+    setResourceKind(resource.kind); setResourceName(resource.name); setResourceHost(resource.host); setResourcePort(resource.port); setResourceUser(resource.username ?? '');
+    setVia(resource.kind === 'ssh' ? '' : resource.via ?? '');
+    if (resource.kind === 'ssh') { setFingerprint(resource.fingerprint); setLogs(resource.logs.join('\n')); setUnits(resource.units.join(', ')); }
+    if (resource.kind === 'mysql' || resource.kind === 'postgresql') setDatabase(resource.database);
+    if (resource.kind === 'redis') setResourceDb(resource.db ?? 0);
+    if (resource.kind === 'runtime') { setResourceProvider(resource.provider); setResourceScheme(resource.scheme); setResourceBasePath(resource.basePath); setResourceAuth(resource.auth); }
+    setResourceSecret(''); setResourceValidation('');
+  }
+  async function updateResource(event: React.FormEvent) {
+    event.preventDefault();
+    const targetProject = projects.find(item => item.id === environmentFormProject);
+    if (!targetProject || !editingResource) return;
+    setBusy(true); setResourceValidation('validating-edit'); setError('');
+    try {
+      const base = { kind: resourceKind, name: resourceName, host: resourceHost, port: resourcePort, username: resourceUser };
+      const config = resourceKind === 'ssh'
+        ? { ...base, fingerprint, logs: logs.split('\n').map(item => item.trim()).filter(Boolean), units: units.split(',').map(item => item.trim()).filter(Boolean) }
+        : resourceKind === 'runtime' ? { ...base, username: resourceUser.trim() || undefined, provider: resourceProvider, scheme: resourceScheme, basePath: resourceBasePath, auth: resourceAuth, ...(via ? { via } : {}) }
+        : resourceKind === 'redis' ? { ...base, username: resourceUser.trim() || undefined, db: resourceDb, ...(via ? { via } : {}) }
+        : { ...base, ...(via ? { via } : {}), database };
+      await request(`/api/v1/projects/${targetProject.id}/resources/${editingResource.id}`, { method: 'PUT', body: JSON.stringify({ config, ...(resourceSecret ? { secret: resourceSecret } : {}) }) });
+      await refresh(); resetResourceForm(); setEnvironmentFormProject('');
+    } catch (reason) { setError(String(reason)); setResourceValidation(String(reason)); }
+    finally { setBusy(false); }
+  }
+  async function fetchSshFingerprint() {
+    setResourceValidation('fingerprint-progress');
+    try {
+      const result = await request<{ fingerprint: string }>('/api/v1/ssh/fingerprint', { method: 'POST', body: JSON.stringify({ host: resourceHost, port: resourcePort }) });
+      setFingerprint(result.fingerprint);
+      setResourceValidation('fingerprint-done');
+    } catch (reason) {
+      setResourceValidation(String(reason));
+    }
+  }
+
+  return {
+    resourceKind, setResourceKind,
+    resourceProvider, setResourceProvider,
+    resourceScheme, setResourceScheme,
+    resourceBasePath, setResourceBasePath,
+    resourceAuth, setResourceAuth,
+    resourceName, setResourceName,
+    resourceHost, setResourceHost,
+    resourcePort, setResourcePort,
+    resourceUser, setResourceUser,
+    resourceSecret, setResourceSecret,
+    fingerprint, setFingerprint,
+    logs, setLogs, units, setUnits, via, setVia,
+    database, setDatabase, resourceDb, setResourceDb,
+    resourceValidation, setResourceValidation,
+    environmentFormProject, setEnvironmentFormProject,
+    editingResource,
+    addResource, resetResourceForm, editResource, updateResource, fetchSshFingerprint,
+  };
+}

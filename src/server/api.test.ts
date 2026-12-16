@@ -227,9 +227,33 @@ test('diagnostic session can be deleted once finished but not while running', as
   assert.equal((await fetch(`${url}/api/v1/runs/${run.id}`)).status, 404);
   const list = (await (await fetch(`${url}/api/v1/runs`)).json() as { data: Array<Record<string, unknown>> }).data;
   assert.ok(list.every(item => item.id !== run.id));
-  assert.ok(list.every(item => !('events' in item) && typeof item.eventCount === 'number'));
+  assert.ok(list.every(item => !('events' in item) && typeof item.eventCount === 'number' && typeof item.usage === 'object'));
   const state = JSON.parse(await readFile(path.join(root, 'data/state.json'), 'utf8')) as { version?: number };
   assert.equal(state.version, 2);
+});
+
+test('diagnostic run can be exported as markdown', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
+  const created = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: projects[0].id, symptom: '导出测试', modelConsent: true }) });
+  assert.equal(created.status, 202);
+  const run = (await created.json() as { data: Run }).data;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const saved = (await (await fetch(`${url}/api/v1/runs/${run.id}`, { headers })).json() as { data: Run }).data;
+    if (saved.status !== 'running') { assert.equal(saved.status, 'completed'); break; }
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  const exported = await fetch(`${url}/api/v1/runs/${run.id}/export.md`);
+  assert.equal(exported.status, 200);
+  assert.match(exported.headers.get('content-type') ?? '', /text\/markdown/);
+  const text = await exported.text();
+  assert.match(text, /# 运维诊断报告：导出测试/);
+  assert.match(text, /首轮诊断/);
+  assert.equal((await fetch(`${url}/api/v1/runs/missing/export.md`)).status, 404);
+});
+
+test('fault-lab routes are not exposed unless explicitly enabled', async () => {
+  assert.equal((await fetch(`${url}/api/v1/test-environment/status`)).status, 404);
 });
 
 test('restart restores an interrupted legacy conversation for a new follow-up', async () => {

@@ -7,11 +7,13 @@ import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import express from 'express';
 import { AGENT_ENGINES, projectInput, projectUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Resource, type Run, type RunStatus, type RunSummary } from '../shared/contracts.js';
 import { modelConfigInput } from '../shared/modelConfig.js';
+import { sumUsage } from '../shared/usage.js';
 import { claudeAgent, type DiagnosticAgentPort } from './agent.js';
 import { CodeAIDiagnosticAgent } from './codeaiAgent.js';
 import { diagnose, appendEvent, eventTime, restoreConversation } from './diagnosis.js';
 import { log } from './log.js';
 import { excerpt } from './redaction.js';
+import { runToMarkdown } from './reportMarkdown.js';
 import { repoRoot } from './repository.js';
 import { osSecrets } from './secrets.js';
 import { publicResource, readSshHostFingerprint, validateResource } from './connectors.js';
@@ -228,43 +230,53 @@ app.delete('/api/v1/projects/:id/resources/:resourceId', async (req, res) => {
     res.status(204).end();
   } finally { resourceEdits.delete(project.id); }
 });
-app.get('/api/v1/test-environment/status', async (_req, res) => res.json({ data: await environment.status() }));
-app.get('/api/v1/test-environment/scenarios', async (_req, res) => res.json({ data: await environment.listScenarios() }));
-app.post('/api/v1/test-environment/start', async (_req, res) => {
-  try {
-    const status = await environment.start();
-    if (environment.projectId) await persist();
-    res.json({ data: status });
-  }
-  catch (error) { res.status(503).json({ error: error instanceof Error ? error.message : 'Test environment failed to start' }); }
-});
-app.post('/api/v1/test-environment/stop', async (req, res) => {
-  try { await environment.stop(req.body?.removeVolumes === true); await persist(); res.json({ data: { stopped: true } }); }
-  catch { res.status(500).json({ error: 'Test environment shutdown failed' }); }
-});
-app.post('/api/v1/test-environment/inject/:scenarioId', async (req, res) => {
-  try { res.json({ data: await environment.inject(req.params.scenarioId) }); }
-  catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Scenario injection failed' }); }
-});
-app.post('/api/v1/test-environment/trigger', async (req, res) => {
-  try { res.json({ data: await environment.triggers(String(req.body?.scenarioId ?? '')) }); }
-  catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Scenario trigger lookup failed' }); }
-});
-app.post('/api/v1/test-environment/probe/:route', async (req, res) => {
-  try { res.json({ data: await environment.probe(req.params.route) }); }
-  catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Scenario probe failed' }); }
-});
-app.post('/api/v1/test-environment/reset', async (_req, res) => {
-  try { res.json({ data: await environment.resetScenario() }); }
-  catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Scenario reset failed' }); }
-});
-app.get('/api/v1/test-environment/evaluations', (_req, res) => res.json({ data: [...evaluations.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) }));
+if (process.env.CODEAI_OPS_ENABLE_LAB === '1') {
+  app.get('/api/v1/test-environment/status', async (_req, res) => res.json({ data: await environment.status() }));
+  app.get('/api/v1/test-environment/scenarios', async (_req, res) => res.json({ data: await environment.listScenarios() }));
+  app.post('/api/v1/test-environment/start', async (_req, res) => {
+    try {
+      const status = await environment.start();
+      if (environment.projectId) await persist();
+      res.json({ data: status });
+    }
+    catch (error) { res.status(503).json({ error: error instanceof Error ? error.message : 'Test environment failed to start' }); }
+  });
+  app.post('/api/v1/test-environment/stop', async (req, res) => {
+    try { await environment.stop(req.body?.removeVolumes === true); await persist(); res.json({ data: { stopped: true } }); }
+    catch { res.status(500).json({ error: 'Test environment shutdown failed' }); }
+  });
+  app.post('/api/v1/test-environment/inject/:scenarioId', async (req, res) => {
+    try { res.json({ data: await environment.inject(req.params.scenarioId) }); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Scenario injection failed' }); }
+  });
+  app.post('/api/v1/test-environment/trigger', async (req, res) => {
+    try { res.json({ data: await environment.triggers(String(req.body?.scenarioId ?? '')) }); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Scenario trigger lookup failed' }); }
+  });
+  app.post('/api/v1/test-environment/probe/:route', async (req, res) => {
+    try { res.json({ data: await environment.probe(req.params.route) }); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Scenario probe failed' }); }
+  });
+  app.post('/api/v1/test-environment/reset', async (_req, res) => {
+    try { res.json({ data: await environment.resetScenario() }); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Scenario reset failed' }); }
+  });
+  app.get('/api/v1/test-environment/evaluations', (_req, res) => res.json({ data: [...evaluations.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) }));
+}
 app.get('/api/v1/runs', (_req, res) => res.json({ data: [...runs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100).map(runSummary) }));
 app.get('/api/v1/runs/:id', (req, res) => {
   const run = runs.get(req.params.id);
   if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
   restoreConversation(run);
   res.json({ data: run });
+});
+app.get('/api/v1/runs/:id/export.md', (req, res) => {
+  const run = runs.get(req.params.id);
+  if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
+  restoreConversation(run);
+  res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="run-${run.id}.md"`);
+  res.send(runToMarkdown(run));
 });
 app.delete('/api/v1/runs/:id', async (req, res) => {
   const run = runs.get(req.params.id);
@@ -374,7 +386,7 @@ const STATE_VERSION = 2;
 const MAX_PERSISTED_RUNS = 100;
 function runSummary(run: Run): RunSummary {
   const { events, ...rest } = run;
-  return { ...rest, eventCount: events.length };
+  return { ...rest, eventCount: events.length, usage: sumUsage(events) };
 }
 let persistQueue = Promise.resolve();
 async function persist() {

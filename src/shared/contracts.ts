@@ -38,7 +38,19 @@ export const TOOL_OPERATIONS = ['inventory', 'repo_search', 'repo_read', 'repo_d
 export const HOST_READ_RECIPES = ['processes', 'sockets', 'disk', 'memory', 'load', 'sysinfo', 'systemd_status', 'journal', 'docker_ps', 'docker_stats', 'docker_logs', 'http_probe', 'list_logs', 'tail_log', 'grep_log'] as const;
 export const DATABASE_READ_SECTIONS = ['slow_queries', 'locks', 'activity', 'tables'] as const;
 export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.uuid().optional(), argument: z.string().max(2048).optional() }).strict();
-export const reportSchema = z.object({ findings: z.array(z.object({ cause: z.string().max(1800), confidence: z.enum(['low', 'medium', 'high']), evidenceIds: z.array(z.uuid()).max(24) })).max(12), gaps: z.array(z.string().max(1000)).max(12), nextSteps: z.array(z.string().max(1600)).max(12), changeDrafts: z.array(z.string().max(1800)).max(8) });
+export const changeDraftSchema = z.union([
+  z.string().max(1800),
+  z.object({
+    title: z.string().max(200),
+    target: z.string().max(500),
+    proposal: z.string().max(1800),
+    impact: z.string().max(1000),
+    verification: z.string().max(1000),
+    rollback: z.string().max(1000),
+  }),
+]);
+export const reportSchema = z.object({ findings: z.array(z.object({ cause: z.string().max(1800), confidence: z.enum(['low', 'medium', 'high']), evidenceIds: z.array(z.uuid()).max(24) })).max(12), gaps: z.array(z.string().max(1000)).max(12), nextSteps: z.array(z.string().max(1600)).max(12), changeDrafts: z.array(changeDraftSchema).max(8) });
+export type ChangeDraft = z.infer<typeof changeDraftSchema>;
 export const TOOL_NAME = 'mcp__ops_diagnostic__collect';
 export type ToolInput = z.infer<typeof toolInput>;
 export type Resource = z.infer<typeof resourceInput> & { id: string };
@@ -46,6 +58,7 @@ export type Project = z.infer<typeof projectInput> & { id: string; resources: Re
 export type Report = z.infer<typeof reportSchema>;
 /** 一次模型调用的用量快照。上下文占用 = inputTokens + cacheReadTokens + cacheWriteTokens。 */
 export type UsageSnapshot = { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
+export type UsageTotals = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 export type ConversationTurn = { id: string; role: 'user' | 'assistant'; content: string; at: string; report?: Report };
 export type Evidence = { id: string; resourceId?: string; operation: ToolInput['operation']; at: string; excerpt: string };
 export type RunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
@@ -63,6 +76,6 @@ export type DiagnosticEvent = { seq: number; at: string } & (
 );
 export type Evaluation = { passed: boolean; rootCauseMatched: boolean; evidenceMatched: boolean; details: string[] };
 export type Run = { id: string; projectId: string; symptom: string; engine: string; mode?: RunMode; scenarioId?: string; evaluation?: Evaluation; createdAt: string; status: RunStatus; events: DiagnosticEvent[]; turns?: ConversationTurn[] };
-export type RunSummary = Omit<Run, 'events'> & { eventCount: number };
+export type RunSummary = Omit<Run, 'events'> & { eventCount: number; usage: UsageTotals };
 export type DiagnosticScenario = { id: string; title: string; description: string; symptoms: string[]; rootCauseTerms: string[][]; evidence: string[]; rootCause: string };
 export type TestEnvironmentStatus = { running: boolean; projectId?: string; resources: string[] };

@@ -120,6 +120,30 @@ test('repo_diff collects the diff between the production commit and HEAD', async
   } finally { await rm(repo, { recursive: true, force: true }); }
 });
 
+test('structured change drafts are kept as objects and redacted while legacy strings still parse', async () => {
+  const run = createRun();
+  const structured: Report = {
+    ...report,
+    changeDrafts: [
+      { title: '调大连接池', target: 'datasource.yml', proposal: 'password=secret-value', impact: '降低等待', verification: '观察 P95', rollback: '恢复原值' },
+      '调整前记录当前配置',
+    ],
+  };
+  const agent: DiagnosticAgentPort = { engine: 'test', run: async () => JSON.stringify(structured) };
+  assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); }), 'completed');
+  const reportEvent = run.events.find(event => event.type === 'report');
+  assert.ok(reportEvent?.type === 'report');
+  const drafts = reportEvent.report.changeDrafts;
+  assert.equal(drafts.length, 2);
+  assert.equal(typeof drafts[0], 'object');
+  if (typeof drafts[0] !== 'string') {
+    assert.equal(drafts[0].title, '调大连接池');
+    assert.equal(drafts[0].target, 'datasource.yml');
+    assert.match(drafts[0].proposal, /password=\[REDACTED\]/);
+  }
+  assert.equal(drafts[1], '调整前记录当前配置');
+});
+
 test('permission denials from the engine surface as events', async () => {
   const run = createRun();
   const agent: DiagnosticAgentPort = {

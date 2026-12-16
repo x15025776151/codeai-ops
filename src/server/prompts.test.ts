@@ -23,6 +23,12 @@ test('both modes keep the shared read-only tool policy', () => {
   assert.match(buildPrompt({ ...base, mode: 'incident' }), /root cause is corroborated/);
 });
 
+test('report schema requests structured change drafts', () => {
+  const prompt = buildPrompt({ mode: 'incident', symptom: '订单接口超时', productionRevision: null, userMessage: '订单接口超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [] });
+  assert.match(prompt, /"changeDrafts":\[\{"title"/);
+  assert.match(prompt, /"rollback"/);
+});
+
 test('tool description and policy guide are aggregated from registered collectors', () => {
   const description = toolDescription();
   for (const operation of ['inventory', 'repo_search', 'repo_read', 'repo_diff', 'host_status', 'host_read', 'log_tail', 'journal_tail', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read']) {

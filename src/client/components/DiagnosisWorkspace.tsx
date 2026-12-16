@@ -1,4 +1,4 @@
-import { ArrowUpRight, FolderGit2, Loader2, MessageSquare, Play, Sparkles, Square } from 'lucide-react';
+import { ArrowUpRight, Download, FolderGit2, Loader2, MessageSquare, Play, Sparkles, Square } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { RUN_MODES, type Report } from '../../shared/contracts.js';
 import { CollectionTrace } from '../CollectionTrace.js';
@@ -139,6 +139,16 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                     {t('ops.diagnosis.contextUsage', { used: formatTokens(usage.contextTokens), max: formatTokens(CONTEXT_WINDOW_TOKENS), pct: usagePct })}
                   </span>
                 )}
+                {ops.run?.id && (
+                  <a
+                    href={`/api/v1/runs/${ops.run.id}/export.md`}
+                    download
+                    className="ml-2 inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[10px] text-slate-500 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700/50 dark:text-slate-400 dark:hover:border-blue-500/40 dark:hover:text-blue-400"
+                  >
+                    <Download size={11} />
+                    {t('ops.diagnosis.exportMarkdown')}
+                  </a>
+                )}
               </div>
             </div>
             <div className="mt-3 space-y-3">
@@ -188,8 +198,17 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                       {turn.report.changeDrafts.length > 0 && (
                         <div className={`${cardMuted} mt-2 p-3`}>
                           <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{general ? t('ops.diagnosis.draftsGeneral') : t('ops.diagnosis.drafts')}</h3>
-                          {turn.report.changeDrafts.map((item, index) => (
+                          {turn.report.changeDrafts.map((item, index) => typeof item === 'string' ? (
                             <pre key={index} className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-white p-2 font-mono text-[10px] leading-relaxed text-slate-600 dark:border-slate-700/40 dark:bg-obsidian-800 dark:text-slate-300">{item}</pre>
+                          ) : (
+                            <div key={index} className="mt-1 space-y-1 rounded-lg border border-slate-200 bg-white p-2 text-[10px] leading-relaxed text-slate-600 dark:border-slate-700/40 dark:bg-obsidian-800 dark:text-slate-300">
+                              <b className="block text-slate-700 dark:text-slate-200">{item.title}</b>
+                              <p><b className="text-slate-700 dark:text-slate-200">{t('ops.diagnosis.draftTarget')}: </b>{item.target}</p>
+                              <pre className="whitespace-pre-wrap break-words rounded border border-slate-200 bg-slate-50 p-1.5 font-mono dark:border-slate-700/40 dark:bg-obsidian-900">{item.proposal}</pre>
+                              <p><b className="text-slate-700 dark:text-slate-200">{t('ops.diagnosis.draftImpact')}: </b>{item.impact}</p>
+                              <p><b className="text-slate-700 dark:text-slate-200">{t('ops.diagnosis.draftVerification')}: </b>{item.verification}</p>
+                              <p><b className="text-slate-700 dark:text-slate-200">{t('ops.diagnosis.draftRollback')}: </b>{item.rollback}</p>
+                            </div>
                           ))}
                         </div>
                       )}

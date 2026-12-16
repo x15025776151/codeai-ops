@@ -127,7 +127,10 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
         policy: { reasoning: 'medium', readOnly: true },
         outputSchema: { type: 'object', additionalProperties: false, properties: {
           findings: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { cause: { type: 'string' }, confidence: { type: 'string', enum: ['low', 'medium', 'high'] }, evidenceIds: { type: 'array', items: { type: 'string' } } }, required: ['cause', 'confidence', 'evidenceIds'] } },
-          gaps: { type: 'array', items: { type: 'string' } }, nextSteps: { type: 'array', items: { type: 'string' } }, changeDrafts: { type: 'array', items: { type: 'string' } },
+          gaps: { type: 'array', items: { type: 'string' } }, nextSteps: { type: 'array', items: { type: 'string' } },
+          changeDrafts: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
+            title: { type: 'string' }, target: { type: 'string' }, proposal: { type: 'string' }, impact: { type: 'string' }, verification: { type: 'string' }, rollback: { type: 'string' },
+          }, required: ['title', 'target', 'proposal', 'impact', 'verification', 'rollback'] } },
         }, required: ['findings', 'gaps', 'nextSteps', 'changeDrafts'] },
         systemPrompt: agentSystemPrompt(context?.mode ?? 'incident'),
       });

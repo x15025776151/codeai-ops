@@ -133,7 +133,14 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     }
     report.gaps = report.gaps.map(value => excerpt(value));
     report.nextSteps = report.nextSteps.map(value => excerpt(value));
-    report.changeDrafts = report.changeDrafts.map(value => excerpt(value));
+    report.changeDrafts = report.changeDrafts.map(value => typeof value === 'string' ? excerpt(value) : {
+      title: excerpt(value.title),
+      target: excerpt(value.target),
+      proposal: excerpt(value.proposal),
+      impact: excerpt(value.impact),
+      verification: excerpt(value.verification),
+      rollback: excerpt(value.rollback),
+    });
     emit({ type: 'report', report });
     const assistantTurn = { id: randomUUID(), role: 'assistant' as const, content: turnSummary(report, mode), at: eventTime(), report };
     run.turns.push(assistantTurn);
