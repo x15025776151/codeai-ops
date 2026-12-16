@@ -3,7 +3,8 @@ import { AgentHost, createDefaultHostDeps, type AgentEventName, type AgentEventM
 import type { AgentRunContext, DiagnosticAgentPort, ToolDenial } from './agent.js';
 import { agentSystemPrompt } from './prompts.js';
 import { parseReportJson } from './reportJson.js';
-import { TOOL_DESCRIPTION, TOOL_OPERATIONS, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
+import { TOOL_OPERATIONS, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
+import { toolDescription } from './collectors/index.js';
 
 /** 运行时 0.7.0 `host/structuredOutput.ts` 的终止工具名（包入口没有导出这个常量）。 */
 const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
@@ -58,7 +59,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       ...defaults,
       model,
       tools: [{ tools: async () => [{
-        name: 'ops_collect', description: TOOL_DESCRIPTION, inputSchema: schema, readOnly: true,
+        name: 'ops_collect', description: toolDescription(), inputSchema: schema, readOnly: true,
         execute: async (input: Record<string, unknown>, ctx: { sessionId: string }) => {
           try {
             const normalized: ToolInput = { operation: input.operation as ToolInput['operation'], ...(typeof input.resourceId === 'string' ? { resourceId: input.resourceId } : {}), ...(typeof input.argument === 'string' ? { argument: input.argument } : {}) };

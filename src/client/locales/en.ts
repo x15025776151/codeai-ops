@@ -266,6 +266,7 @@ const en = {
       opInventory: 'Scan repository & environment inventory',
       opRepoSearch: 'Search repository code',
       opRepoRead: 'Read repository file',
+      opRepoDiff: 'Diff production version',
       opHostStatus: 'Read host status',
       opHostRead: 'Read host information',
       opLogTail: 'Read logs',

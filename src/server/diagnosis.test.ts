@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { Project, Report, Run, Resource, ToolInput } from '../shared/contracts.js';
 import { appendEvent, classifyDiagnosisError, diagnose, restoreConversation } from './diagnosis.js';
 import type { DiagnosticAgentPort } from './agent.js';
@@ -88,6 +89,34 @@ test('diagnosis prompt and inventory expose the production revision', async () =
     await diagnose(run, promoted, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
     assert.match(prompts[0], /abcdef1234567/);
     assert.match(inventory, /abcdef1234567/);
+  } finally { await rm(repo, { recursive: true, force: true }); }
+});
+
+test('repo_diff collects the diff between the production commit and HEAD', async () => {
+  const repo = await mkdtemp(path.join(os.tmpdir(), 'ops-repodiff-'));
+  const git = (...args: string[]) => new Promise<void>((resolve, reject) => {
+    const child = spawn('git', ['-C', repo, ...args], { stdio: 'ignore' });
+    child.once('error', reject); child.once('close', code => code === 0 ? resolve() : reject(new Error('git failed')));
+  });
+  try {
+    await mkdir(path.join(repo, 'src'), { recursive: true });
+    await writeFile(path.join(repo, 'src', 'app.ts'), 'export const ok = false;\n');
+    await git('init'); await git('add', '.');
+    await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
+    const base = (await promisify(execFile)('git', ['-C', repo, 'rev-parse', 'HEAD'])).stdout.trim();
+    await writeFile(path.join(repo, 'src', 'app.ts'), 'export const ok = true;\n');
+    await git('add', '.');
+    await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'change');
+    const run = createRun();
+    const promoted: Project = { ...project, path: repo, productionCommit: base };
+    let evidenceText = '';
+    const agent: DiagnosticAgentPort = { engine: 'test', async run(_prompt, collect) { evidenceText = await collect({ operation: 'repo_diff' }); return JSON.stringify(report); } };
+    await diagnose(run, promoted, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+    assert.match(evidenceText, /src\/app\.ts/);
+    assert.match(evidenceText, /\+export const ok = true;/);
+    const evidence = run.events.find(event => event.type === 'evidence');
+    assert.ok(evidence?.type === 'evidence');
+    assert.equal(evidence.evidence.operation, 'repo_diff');
   } finally { await rm(repo, { recursive: true, force: true }); }
 });
 

@@ -266,6 +266,7 @@ const zh = {
       opInventory: '扫描仓库与环境清单',
       opRepoSearch: '搜索仓库代码',
       opRepoRead: '读取仓库文件',
+      opRepoDiff: '对比生产版本差异',
       opHostStatus: '读取主机状态',
       opHostRead: '读取主机信息',
       opLogTail: '读取日志',

@@ -14,7 +14,7 @@ import { log } from './log.js';
 import { excerpt } from './redaction.js';
 import { repoRoot } from './repository.js';
 import { osSecrets } from './secrets.js';
-import { readSshHostFingerprint, validateResource } from './connectors.js';
+import { publicResource, readSshHostFingerprint, validateResource } from './connectors.js';
 import { TestEnvironmentService } from './testEnvironment.js';
 import { ModelConfigService } from './modelConfig.js';
 import { saveResource } from './resourceService.js';
@@ -78,13 +78,6 @@ app.post('/api/v1/model-config/test', async (req, res) => {
 function publish(run: Run, fields: Parameters<typeof appendEvent>[1]) {
   const event = appendEvent(run, fields);
   for (const client of subscribers.get(run.id) ?? []) client.write(`id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-}
-function publicResource(resource: Resource) {
-  const { id, kind, name, host, port, username } = resource;
-  if (kind === 'ssh') return { id, kind, name, host, port, username, fingerprint: resource.fingerprint, logs: resource.logs, units: resource.units };
-  if (kind === 'runtime') return { id, kind, name, host, port, username, provider: resource.provider, scheme: resource.scheme, basePath: resource.basePath, auth: resource.auth, via: resource.via };
-  if (kind === 'redis') return { id, kind, name, host, port, username, via: resource.via, db: resource.db };
-  return { id, kind, name, host, port, username, via: resource.via, database: resource.database };
 }
 function publicProject(project: Project) {
   return { ...project, resources: project.resources.map(publicResource) };

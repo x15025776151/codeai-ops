@@ -8,6 +8,7 @@ export const OPERATION_META: Record<Operation, { label: string; category: TraceC
   inventory: { label: '扫描仓库与环境清单', category: 'repo', short: 'LIST' },
   repo_search: { label: '搜索仓库代码', category: 'repo', short: 'SEARCH' },
   repo_read: { label: '读取仓库文件', category: 'repo', short: 'READ' },
+  repo_diff: { label: '对比生产版本差异', category: 'repo', short: 'DIFF' },
   host_status: { label: '读取主机状态', category: 'host', short: 'STATUS' },
   host_read: { label: '读取主机信息', category: 'host', short: 'HOST' },
   log_tail: { label: '读取日志', category: 'host', short: 'LOG' },

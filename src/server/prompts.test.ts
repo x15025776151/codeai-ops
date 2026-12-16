@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { toolDescription, toolPolicyGuide } from './collectors/index.js';
 import { agentSystemPrompt, buildPrompt } from './prompts.js';
 
 test('agent system prompt follows the run mode', () => {
@@ -20,4 +21,13 @@ test('both modes keep the shared read-only tool policy', () => {
   assert.match(buildPrompt({ ...base, mode: 'general' }), /Do not assume an incident or a fault/);
   assert.doesNotMatch(buildPrompt({ ...base, mode: 'general' }), /root cause is corroborated/i);
   assert.match(buildPrompt({ ...base, mode: 'incident' }), /root cause is corroborated/);
+});
+
+test('tool description and policy guide are aggregated from registered collectors', () => {
+  const description = toolDescription();
+  for (const operation of ['inventory', 'repo_search', 'repo_read', 'repo_diff', 'host_status', 'host_read', 'log_tail', 'journal_tail', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read']) {
+    assert.match(description, new RegExp(operation), operation);
+  }
+  const guide = toolPolicyGuide();
+  for (const marker of ['host_read', 'sql_query', 'redis_read', 'runtime_read', 'list_logs']) assert.match(guide, new RegExp(marker), marker);
 });

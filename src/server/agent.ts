@@ -2,7 +2,8 @@ import { query, createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { TOOL_DESCRIPTION, TOOL_NAME, toolInput, type RunMode, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
+import { TOOL_NAME, toolInput, type RunMode, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
+import { toolDescription } from './collectors/index.js';
 import type { ModelConfigService } from './modelConfig.js';
 
 /** 引擎层共享的会话上下文；Claude 引擎由 user prompt 承担角色，CodeAI 引擎用它选 system prompt。 */
@@ -43,7 +44,7 @@ export function claudeAgent(cwd: string, modelConfig?: ModelConfigService): Diag
       signal.throwIfAborted();
       signal.addEventListener('abort', abort, { once: true });
       try {
-        const server = createSdkMcpServer({ name: 'ops_diagnostic', tools: [tool('collect', TOOL_DESCRIPTION, toolInput.shape, async input => ({ content: [{ type: 'text', text: await collect(input) }] }))] });
+        const server = createSdkMcpServer({ name: 'ops_diagnostic', tools: [tool('collect', toolDescription(), toolInput.shape, async input => ({ content: [{ type: 'text', text: await collect(input) }] }))] });
         for await (const event of query({ prompt, options: {
           cwd: workingDirectory, abortController, tools: [], allowedTools: [TOOL_NAME], settingSources: [], strictMcpConfig: true,
           persistSession: false,

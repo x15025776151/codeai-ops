@@ -32,6 +32,7 @@ const OPERATION_KEYS: Record<string, string> = {
   inventory: 'opInventory',
   repo_search: 'opRepoSearch',
   repo_read: 'opRepoRead',
+  repo_diff: 'opRepoDiff',
   host_status: 'opHostStatus',
   host_read: 'opHostRead',
   log_tail: 'opLogTail',

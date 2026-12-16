@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, reportSchema, toolInput } from '../shared/contracts.js';
 import { RUNTIME_PROVIDERS } from '../shared/runtime.js';
 import type { DiagnosticAgentPort } from './agent.js';
+import { repoCollector } from './collectors/repo.js';
 import { collectRemote, type SecretStore } from './connectors.js';
 import { log } from './log.js';
 import { excerpt } from './redaction.js';
 import { buildPrompt } from './prompts.js';
 import { parseReportJson } from './reportJson.js';
-import { readSource, scanRepo, searchSource } from './repository.js';
+import { scanRepo } from './repository.js';
 
 /** 把诊断异常归类给前端展示；只按错误文案与异常名判断，不依赖具体 SDK 类型。 */
 export function classifyDiagnosisError(error: unknown): ErrorCategory {
@@ -98,8 +99,9 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       try {
         switch (input.operation) {
           case 'inventory': value = { productionCommit: productionRevision, resources: inventory, repository: await scanRepo(project.path, signal) }; break;
-          case 'repo_read': value = await readSource(project.path, input.argument ?? '', signal); break;
-          case 'repo_search': value = await searchSource(project.path, input.argument ?? '', signal); break;
+          case 'repo_read':
+          case 'repo_search':
+          case 'repo_diff': value = await repoCollector.collect(project, input, secrets, signal); break;
           default: value = await collectRemote(project, input, secrets, signal);
         }
       } catch (error) {
