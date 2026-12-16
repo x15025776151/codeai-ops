@@ -277,6 +277,14 @@ const en = {
       opRedisRead: 'Run read-only Redis command',
       opRuntimeStatus: 'Read runtime overview',
       opRuntimeRead: 'Read runtime profile',
+      errorCategory: {
+        auth: 'Authentication failed',
+        network: 'Network error',
+        timeout: 'Timed out',
+        parse: 'Malformed report',
+        engine: 'Engine error',
+        unknown: 'Unknown error',
+      },
     },
   },
 } satisfies Dict;

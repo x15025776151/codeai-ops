@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { Project, Report, Run, Resource, ToolInput } from '../shared/contracts.js';
-import { appendEvent, diagnose, restoreConversation } from './diagnosis.js';
+import { appendEvent, classifyDiagnosisError, diagnose, restoreConversation } from './diagnosis.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import type { SecretStore } from './connectors.js';
 
@@ -106,6 +106,23 @@ test('permission denials from the engine surface as events', async () => {
   assert.equal(denied.toolName, 'Bash');
   assert.match(denied.toolInput ?? '', /ls .etc/);
   assert.equal(denied.reason, 'Tool unavailable');
+});
+
+test('diagnosis failures surface the real reason with a category', async () => {
+  assert.equal(classifyDiagnosisError(new Error('HTTP 401 Unauthorized: invalid api key')), 'auth');
+  assert.equal(classifyDiagnosisError(Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' })), 'timeout');
+  assert.equal(classifyDiagnosisError(new Error('fetch failed: ECONNREFUSED')), 'network');
+  assert.equal(classifyDiagnosisError(new Error('报告不是合法的 JSON')), 'parse');
+  assert.equal(classifyDiagnosisError(new Error('model unavailable')), 'engine');
+  assert.equal(classifyDiagnosisError('unexpected string'), 'unknown');
+  const run = createRun();
+  const agent: DiagnosticAgentPort = { engine: 'test', run: async () => { throw new Error('HTTP 401 Unauthorized: invalid api key'); } };
+  const status = await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  assert.equal(status, 'failed');
+  const error = run.events.find(event => event.type === 'error');
+  assert.ok(error?.type === 'error');
+  assert.equal(error.category, 'auth');
+  assert.match(error.message, /401/);
 });
 
 test('failed or cancelled turn keeps previous report and user follow-up', async () => {

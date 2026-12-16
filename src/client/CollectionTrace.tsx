@@ -93,6 +93,7 @@ export function CollectionTrace({ events, resources, running, general }: {
 
   const evidenceCount = events.filter(event => event.type === 'evidence').length;
   const failureCount = events.filter(event => event.type === 'tool_error').length;
+  const lastError = [...events].reverse().find((event): event is Extract<DiagnosticEvent, { type: 'error' }> => event.type === 'error');
 
   return <section className="min-w-0 space-y-3">
     <div className="flex items-center justify-between gap-3">
@@ -106,6 +107,14 @@ export function CollectionTrace({ events, resources, running, general }: {
         {failureCount ? ` · ${t('ops.trace.failures', { count: failureCount })}` : ''}
       </span>
     </div>
+    {lastError && (
+      <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] leading-relaxed text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-400">
+        <span className="mt-0.5 shrink-0 rounded-md border border-rose-300/70 px-1.5 py-0.5 font-mono text-[9px] dark:border-rose-500/40">
+          {t(`ops.trace.errorCategory.${lastError.category ?? 'unknown'}`)}
+        </span>
+        <span className="min-w-0 break-words">{lastError.message}</span>
+      </div>
+    )}
     {!rows.length
       ? <div className={`${card} border-dashed px-4 py-6 text-center text-[11px] text-slate-400 dark:text-slate-500`}>
           {general ? t('ops.trace.emptyGeneral') : t('ops.trace.empty')}

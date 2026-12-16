@@ -76,6 +76,61 @@ test('codeai engine rejects a turn without a JSON report', async () => {
   });
 });
 
+test('concurrent runs keep their own collector mapped by session', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'ops-codeai-'));
+  const calls: string[] = [];
+  const seenCount = new Map<string, number>();
+  let releaseA: (() => void) | undefined;
+  const gateA = new Promise<void>(resolve => { releaseA = resolve; });
+  let aStreamReady: (() => void) | undefined;
+  const aReady = new Promise<void>(resolve => { aStreamReady = resolve; });
+  let bCollected: (() => void) | undefined;
+  const bCollectDone = new Promise<void>(resolve => { bCollected = resolve; });
+  const provider: ModelProvider = {
+    api: 'faux',
+    async *stream(req) {
+      const prompt = JSON.stringify(req.messages);
+      const tag = prompt.includes('RUN-A') ? 'A' : 'B';
+      const call = seenCount.get(tag) ?? 0;
+      seenCount.set(tag, call + 1);
+      yield { type: 'message_start', id: `m-${tag}-${call}`, model: req.model };
+      if (tag === 'A' && call === 0) { aStreamReady?.(); await gateA; }
+      if (call === 0) {
+        yield { type: 'tool_use_start', index: 0, id: `tu-${tag}`, name: 'ops_collect' };
+        yield { type: 'tool_input_delta', index: 0, partialJson: JSON.stringify({ operation: 'inventory' }) };
+        yield { type: 'block_stop', index: 0 };
+        yield { type: 'message_stop', stopReason: 'tool_use', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+      } else {
+        yield { type: 'tool_use_start', index: 0, id: `so-${tag}`, name: 'StructuredOutput' };
+        yield { type: 'tool_input_delta', index: 0, partialJson: JSON.stringify(report) };
+        yield { type: 'block_stop', index: 0 };
+        yield { type: 'message_stop', stopReason: 'tool_use', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+      }
+    },
+  };
+  try {
+    const agent = new CodeAIDiagnosticAgent(home, unusedSettings, {
+      async resolve() {
+        return { ref: { provider, model: 'test-model', contextWindow: 200_000, maxOutputTokens: 32_000 }, tier: null, compactThreshold: 0.95 };
+      },
+    });
+    const collect = (tag: string) => async (input: ToolInput) => {
+      calls.push(`${tag}:${input.operation}`);
+      if (tag === 'B') bCollected?.();
+      return `evidence-${tag}`;
+    };
+    const runA = agent.run('RUN-A first session', collect('A'), new AbortController().signal, home);
+    await aReady;
+    const runB = agent.run('RUN-B second session', collect('B'), new AbortController().signal, home);
+    await bCollectDone;
+    releaseA?.();
+    const [resultA, resultB] = await Promise.all([runA, runB]);
+    assert.deepEqual(JSON.parse(resultA), report);
+    assert.deepEqual(JSON.parse(resultB), report);
+    assert.deepEqual(calls.sort(), ['A:inventory', 'B:inventory']);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('codeai engine reports denied tool calls with the requested operation', async () => {
   await withAgent([
     { toolCalls: [{ name: 'Bash', input: { command: 'ls /etc' } }] },

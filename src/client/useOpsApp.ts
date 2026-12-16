@@ -7,6 +7,7 @@ import {
   type Resource,
   type Run,
   type RunMode,
+  type RunSummary,
 } from '../shared/contracts.js';
 import type { PublicModelConfig } from '../shared/modelConfig.js';
 import type { RuntimeProviderId } from '../shared/runtime.js';
@@ -65,7 +66,7 @@ export function useOpsApp() {
   const [environmentFormProject, setEnvironmentFormProject] = useState('');
   const [editingResource, setEditingResource] = useState<Resource>();
   const [followup, setFollowup] = useState('');
-  const [sessions, setSessions] = useState<Run[]>([]);
+  const [sessions, setSessions] = useState<RunSummary[]>([]);
   const [showModelSettings, setShowModelSettings] = useState(false);
   const [section, setSection] = useState<'diagnosis' | 'repositories' | 'environments'>('diagnosis');
   const [modelConfig, setModelConfig] = useState<PublicModelConfig>({ provider: '', baseUrl: 'https://api.anthropic.com', model: '', keyConfigured: false, source: 'missing' });
@@ -87,7 +88,7 @@ export function useOpsApp() {
   async function refresh() { setProjects(await request<Project[]>('/api/v1/projects')); }
   useEffect(() => { void refresh().catch(reason => setError(reason.message)); }, []);
   useEffect(() => { setSessionPage(1); }, [selected]);
-  useEffect(() => { void request<Run[]>('/api/v1/runs').then(setSessions).catch(reason => setError(reason.message)); }, [run?.id, run?.status]);
+  useEffect(() => { void request<RunSummary[]>('/api/v1/runs').then(setSessions).catch(reason => setError(reason.message)); }, [run?.id, run?.status]);
   useEffect(() => { void request<PublicModelConfig>('/api/v1/model-config').then(setModelConfig).catch(reason => setError(reason.message)); }, []);
   useEffect(() => { void request<{ default: AgentEngineId }>('/api/v1/agent-engine').then(result => { setEngineDefault(result.default); setEngine(result.default); }).catch(reason => setError(reason.message)); }, []);
   useEffect(() => {

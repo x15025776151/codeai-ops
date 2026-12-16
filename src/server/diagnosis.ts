@@ -1,12 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import { type Evidence, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, reportSchema, toolInput } from '../shared/contracts.js';
+import { type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, reportSchema, toolInput } from '../shared/contracts.js';
 import { RUNTIME_PROVIDERS } from '../shared/runtime.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import { collectRemote, type SecretStore } from './connectors.js';
+import { log } from './log.js';
 import { excerpt } from './redaction.js';
 import { buildPrompt } from './prompts.js';
 import { parseReportJson } from './reportJson.js';
 import { readSource, scanRepo, searchSource } from './repository.js';
+
+/** 把诊断异常归类给前端展示；只按错误文案与异常名判断，不依赖具体 SDK 类型。 */
+export function classifyDiagnosisError(error: unknown): ErrorCategory {
+  const name = error instanceof Error ? error.name : '';
+  const message = error instanceof Error ? error.message : String(error);
+  if (name === 'TimeoutError' || name === 'AbortError' || /\btimed? ?out\b|超时/i.test(message)) return 'timeout';
+  if (/\b(401|403)\b|invalid api key|unauthori[sz]ed|forbidden|authentication/i.test(message)) return 'auth';
+  if (/\b429\b|\b5\d\d\b|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|fetch failed|socket hang up|network/i.test(message)) return 'network';
+  if (/报告不是|JSON|ZodError|invalid_type|invalid report/i.test(message)) return 'parse';
+  if (error instanceof Error) return 'engine';
+  return 'unknown';
+}
 
 type EventFields<E = DiagnosticEvent> = E extends DiagnosticEvent ? Omit<E, 'at' | 'seq'> : never;
 export const eventTime = () => new Date().toISOString();
@@ -66,6 +79,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     pendingText += text;
     if (pendingText.includes('\n')) flushText();
   };
+  log('info', 'diagnose.turn.start', { runId: run.id, engine: agent.engine, mode, followup: isFollowup });
   try {
     const result = await agent.run(prompt, async raw => {
       signal.throwIfAborted();
@@ -91,6 +105,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       } catch (error) {
         signal.throwIfAborted();
         const message = excerpt(error instanceof Error ? error.message : String(error), 1500);
+        log('warn', 'collect.failed', { runId: run.id, operation: input.operation, message });
         emit({ type: 'tool_error', callId, operation: input.operation, ...(input.resourceId ? { resourceId: input.resourceId } : {}), message });
         return `Collection failed for ${input.operation}: ${message}`;
       }
@@ -121,10 +136,18 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     const assistantTurn = { id: randomUUID(), role: 'assistant' as const, content: turnSummary(report, mode), at: eventTime(), report };
     run.turns.push(assistantTurn);
     emit({ type: 'turn', turn: assistantTurn });
+    log('info', 'diagnose.turn.complete', { runId: run.id, findings: report.findings.length });
     return 'completed';
-  } catch {
-    if (signal.aborted) return 'cancelled';
-    emit({ type: 'error', message: mode === 'general' ? '分析失败。请检查引擎认证、网络及报告格式。' : '诊断失败。请检查引擎认证、网络及报告格式。' });
+  } catch (error) {
+    if (signal.aborted) {
+      log('info', 'diagnose.turn.cancelled', { runId: run.id });
+      return 'cancelled';
+    }
+    const category = classifyDiagnosisError(error);
+    const detail = error instanceof Error ? error.message : String(error);
+    log('error', 'diagnose.turn.failed', { runId: run.id, category, detail });
+    const fallback = mode === 'general' ? '分析失败。请检查引擎认证、网络及报告格式。' : '诊断失败。请检查引擎认证、网络及报告格式。';
+    emit({ type: 'error', message: detail ? excerpt(detail, 1500) : fallback, category });
     return 'failed';
   }
 }

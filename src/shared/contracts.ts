@@ -55,11 +55,13 @@ export type UsageSnapshot = { inputTokens: number; outputTokens: number; cacheRe
 export type ConversationTurn = { id: string; role: 'user' | 'assistant'; content: string; at: string; report?: Report };
 export type Evidence = { id: string; resourceId?: string; operation: ToolInput['operation']; at: string; excerpt: string };
 export type RunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
+export const ERROR_CATEGORIES = ['auth', 'network', 'timeout', 'parse', 'engine', 'unknown'] as const;
+export type ErrorCategory = typeof ERROR_CATEGORIES[number];
 export type DiagnosticEvent = { seq: number; at: string } & (
   { type: 'state'; status: RunStatus } |
   { type: 'tool_start'; callId: string; operation: ToolInput['operation']; resourceId?: string; argument?: string } |
   { type: 'evidence'; callId?: string; evidence: Evidence } |
-  { type: 'text'; text: string } | { type: 'error'; message: string } |
+  { type: 'text'; text: string } | { type: 'error'; message: string; category?: ErrorCategory } |
   { type: 'tool_error'; callId?: string; operation: string; resourceId?: string; message: string } |
   { type: 'permission_denied'; toolName: string; toolInput?: string; reason: string } |
   { type: 'report'; report: Report } | { type: 'turn'; turn: ConversationTurn } |
@@ -67,5 +69,6 @@ export type DiagnosticEvent = { seq: number; at: string } & (
 );
 export type Evaluation = { passed: boolean; rootCauseMatched: boolean; evidenceMatched: boolean; details: string[] };
 export type Run = { id: string; projectId: string; symptom: string; engine: string; mode?: RunMode; scenarioId?: string; evaluation?: Evaluation; createdAt: string; status: RunStatus; events: DiagnosticEvent[]; turns?: ConversationTurn[] };
+export type RunSummary = Omit<Run, 'events'> & { eventCount: number };
 export type DiagnosticScenario = { id: string; title: string; description: string; symptoms: string[]; rootCauseTerms: string[][]; evidence: string[]; rootCause: string };
 export type TestEnvironmentStatus = { running: boolean; projectId?: string; resources: string[] };

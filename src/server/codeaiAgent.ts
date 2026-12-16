@@ -42,8 +42,8 @@ export function opsModelResolver(settings: OpsModelSettings): ModelProviderResol
 export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
   readonly engine = 'codeai';
   private readonly host: AgentHost;
-  private collector?: (input: ToolInput, signal: AbortSignal) => Promise<string>;
-  private sessions = new Set<string>();
+  /** 按会话 id 路由采集器：同一实例并发运行时各轮互不覆盖。 */
+  private readonly collectors = new Map<string, (input: ToolInput) => Promise<string>>();
 
   constructor(home: string, settings: OpsModelSettings, model: ModelProviderResolver = opsModelResolver(settings)) {
     const defaults = createDefaultHostDeps({ home });
@@ -59,11 +59,12 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       model,
       tools: [{ tools: async () => [{
         name: 'ops_collect', description: TOOL_DESCRIPTION, inputSchema: schema, readOnly: true,
-        execute: async (input: Record<string, unknown>, ctx: { signal: AbortSignal }) => {
+        execute: async (input: Record<string, unknown>, ctx: { sessionId: string }) => {
           try {
             const normalized: ToolInput = { operation: input.operation as ToolInput['operation'], ...(typeof input.resourceId === 'string' ? { resourceId: input.resourceId } : {}), ...(typeof input.argument === 'string' ? { argument: input.argument } : {}) };
-            if (!this.collector) return { content: 'Diagnostic collector unavailable', isError: true };
-            return { content: await this.collector(normalized, ctx.signal) };
+            const collector = this.collectors.get(ctx.sessionId);
+            if (!collector) return { content: 'Diagnostic collector unavailable', isError: true };
+            return { content: await collector(normalized) };
           } catch (error) { return { content: `Collection failed: ${error instanceof Error ? error.message : 'unknown error'}`, isError: true }; }
         },
       }] }],
@@ -77,14 +78,13 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
   }
 
   async run(prompt: string, collect: (input: ToolInput) => Promise<string>, signal: AbortSignal, cwd?: string, onText?: (text: string) => void, context?: AgentRunContext, onUsage?: (usage: UsageSnapshot) => void, onDenied?: (denial: ToolDenial) => void): Promise<string> {
-    this.collector = async input => collect(input);
-    this.sessions = new Set();
-    const abort = () => { for (const sessionId of this.sessions) this.host.abort(sessionId); };
+    const sessions = new Set<string>();
+    const abort = () => { for (const sessionId of sessions) this.host.abort(sessionId); };
     signal.throwIfAborted();
     signal.addEventListener('abort', abort, { once: true });
     // 只认自己会话的 context_usage（host 事件会广播到所有监听器），含 cache 的当轮上下文用量。
     const onContextUsage = (event: AgentEventMap['context_usage']) => {
-      if (!this.sessions.has(event.sessionId)) return;
+      if (!sessions.has(event.sessionId)) return;
       onUsage?.({
         inputTokens: event.usage.input_tokens ?? 0,
         outputTokens: event.usage.output_tokens ?? 0,
@@ -96,15 +96,15 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
     // isError 的 tool_use_result），把模型请求的工具名与入参上报给前端时间线。
     const toolCalls = new Map<string, { name: string; input?: Record<string, unknown> }>();
     const onToolStart = (event: AgentEventMap['tool_use_start']) => {
-      if (!this.sessions.has(event.sessionId)) return;
+      if (!sessions.has(event.sessionId)) return;
       toolCalls.set(event.toolCallId, { name: event.toolName });
     };
     const onToolInput = (event: AgentEventMap['tool_input_complete']) => {
-      if (!this.sessions.has(event.sessionId) || !toolCalls.has(event.toolCallId)) return;
+      if (!sessions.has(event.sessionId) || !toolCalls.has(event.toolCallId)) return;
       toolCalls.set(event.toolCallId, { name: event.toolName, ...(event.toolInput ? { input: event.toolInput } : {}) });
     };
     const onToolResult = (event: AgentEventMap['tool_use_result']) => {
-      if (!this.sessions.has(event.sessionId) || !event.isError) return;
+      if (!sessions.has(event.sessionId) || !event.isError) return;
       const call = toolCalls.get(event.toolCallId);
       toolCalls.delete(event.toolCallId);
       // ops_collect / StructuredOutput 的失败已由 collect 回调或 headlessRun 错误路径上报。
@@ -115,9 +115,10 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
     this.host.on('tool_use_start', onToolStart);
     this.host.on('tool_input_complete', onToolInput);
     this.host.on('tool_use_result', onToolResult);
+    const registerSession = (id: string) => { sessions.add(id); this.collectors.set(id, collect); };
     try {
       const result = await this.host.headlessRun({
-        prompt, projectPath: cwd || process.cwd(), abortSignal: signal, onSessionId: id => this.sessions.add(id), onText,
+        prompt, projectPath: cwd || process.cwd(), abortSignal: signal, onSessionId: registerSession, onText,
         allowedTools: ['ops_collect'], readOnly: true,
         // StructuredOutput 是运行时按 outputSchema 装配的交付通道，也走同一个工具闸：
         // 不放行的话模型永远交不回结构化报告，只会一直撞「工具不可用」。
@@ -136,8 +137,9 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       this.host.off('tool_use_start', onToolStart);
       this.host.off('tool_input_complete', onToolInput);
       this.host.off('tool_use_result', onToolResult);
-      this.collector = undefined;
-      await Promise.all([...this.sessions].map(id => this.host.dispose(id).catch(() => undefined)));
+      const created = [...sessions];
+      for (const id of created) this.collectors.delete(id);
+      await Promise.all(created.map(id => this.host.dispose(id).catch(() => undefined)));
     }
   }
 }

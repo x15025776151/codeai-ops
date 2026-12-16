@@ -277,6 +277,14 @@ const zh = {
       opRedisRead: '执行 Redis 只读命令',
       opRuntimeStatus: '读取运行时概览',
       opRuntimeRead: '读取运行时 profile',
+      errorCategory: {
+        auth: '认证失败',
+        network: '网络异常',
+        timeout: '请求超时',
+        parse: '报告格式异常',
+        engine: '引擎错误',
+        unknown: '未知错误',
+      },
     },
   },
 };

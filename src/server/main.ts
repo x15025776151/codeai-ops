@@ -5,11 +5,13 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import express from 'express';
-import { AGENT_ENGINES, projectInput, projectUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Resource, type Run, type RunStatus } from '../shared/contracts.js';
+import { AGENT_ENGINES, projectInput, projectUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Resource, type Run, type RunStatus, type RunSummary } from '../shared/contracts.js';
 import { modelConfigInput } from '../shared/modelConfig.js';
 import { claudeAgent, type DiagnosticAgentPort } from './agent.js';
 import { CodeAIDiagnosticAgent } from './codeaiAgent.js';
 import { diagnose, appendEvent, eventTime, restoreConversation } from './diagnosis.js';
+import { log } from './log.js';
+import { excerpt } from './redaction.js';
 import { repoRoot } from './repository.js';
 import { osSecrets } from './secrets.js';
 import { readSshHostFingerprint, validateResource } from './connectors.js';
@@ -97,8 +99,10 @@ function launchDiagnosis(run: Run, project: Project, controller: AbortController
     if (status === 'completed' && run.scenarioId) run.evaluation = await environment.evaluate(run);
     finish(run, status);
     if (run.scenarioId) evaluations.set(run.id, run);
-  }).catch(() => {
-    publish(run, { type: 'error', message: '诊断处理失败，请重试本轮对话' });
+  }).catch(error => {
+    const detail = error instanceof Error ? error.message : String(error);
+    log('error', 'diagnose.crashed', { runId: run.id, detail });
+    publish(run, { type: 'error', message: detail ? excerpt(detail, 1500) : '诊断处理失败，请重试本轮对话', category: 'unknown' });
     finish(run, 'failed');
   }).finally(() => {
     controllers.delete(run.id);
@@ -262,7 +266,7 @@ app.post('/api/v1/test-environment/reset', async (_req, res) => {
   catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Scenario reset failed' }); }
 });
 app.get('/api/v1/test-environment/evaluations', (_req, res) => res.json({ data: [...evaluations.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) }));
-app.get('/api/v1/runs', (_req, res) => res.json({ data: [...runs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100) }));
+app.get('/api/v1/runs', (_req, res) => res.json({ data: [...runs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100).map(runSummary) }));
 app.get('/api/v1/runs/:id', (req, res) => {
   const run = runs.get(req.params.id);
   if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
@@ -373,9 +377,18 @@ app.get('/', async (_req, res) => {
 });
 app.use('/src', express.static(path.join(here, '../client')));
 app.use('/assets', express.static(path.join(here, '../../public-build/assets')));
+const STATE_VERSION = 2;
+const MAX_PERSISTED_RUNS = 100;
+function runSummary(run: Run): RunSummary {
+  const { events, ...rest } = run;
+  return { ...rest, eventCount: events.length };
+}
 let persistQueue = Promise.resolve();
 async function persist() {
-  const payload = JSON.stringify({ projects: [...projects.values()].filter(project => !environment.isTestProject(project.id)), runs: [...runs.values()].filter(run => !environment.isTestProject(run.projectId)).slice(-100), evaluations: [...evaluations.values()].slice(0, 100) });
+  const persisted = [...runs.values()].filter(run => !environment.isTestProject(run.projectId));
+  const kept = persisted.slice(-MAX_PERSISTED_RUNS);
+  if (persisted.length > kept.length) log('warn', 'persist.trim', { dropped: persisted.length - kept.length, kept: kept.length });
+  const payload = JSON.stringify({ version: STATE_VERSION, projects: [...projects.values()].filter(project => !environment.isTestProject(project.id)), runs: kept, evaluations: [...evaluations.values()].slice(0, 100) });
   const write = async () => {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
     const temp = path.join(dataDir, `state.${randomUUID()}.tmp`);
@@ -384,12 +397,16 @@ async function persist() {
     await rename(temp, path.join(dataDir, 'state.json'));
   };
   persistQueue = persistQueue.then(write, write);
-  await persistQueue;
+  try { await persistQueue; }
+  catch (error) {
+    log('error', 'persist.failed', { detail: error instanceof Error ? error.message : String(error) });
+    throw error;
+  }
 }
 async function restore() {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   try {
-    const state = JSON.parse(await readFile(path.join(dataDir, 'state.json'), 'utf8')) as { projects: Project[]; runs: Run[]; evaluations?: Run[] };
+    const state = JSON.parse(await readFile(path.join(dataDir, 'state.json'), 'utf8')) as { version?: number; projects: Project[]; runs: Run[]; evaluations?: Run[] };
     for (const project of state.projects) {
       if (await repoRoot(project.path).then(root => root === project.path, () => false)) projects.set(project.id, project);
     }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -225,8 +225,11 @@ test('diagnostic session can be deleted once finished but not while running', as
   const removed = await fetch(`${url}/api/v1/runs/${run.id}`, { method: 'DELETE' });
   assert.equal(removed.status, 204);
   assert.equal((await fetch(`${url}/api/v1/runs/${run.id}`)).status, 404);
-  const list = (await (await fetch(`${url}/api/v1/runs`)).json() as { data: Run[] }).data;
+  const list = (await (await fetch(`${url}/api/v1/runs`)).json() as { data: Array<Record<string, unknown>> }).data;
   assert.ok(list.every(item => item.id !== run.id));
+  assert.ok(list.every(item => !('events' in item) && typeof item.eventCount === 'number'));
+  const state = JSON.parse(await readFile(path.join(root, 'data/state.json'), 'utf8')) as { version?: number };
+  assert.equal(state.version, 2);
 });
 
 test('restart restores an interrupted legacy conversation for a new follow-up', async () => {
