@@ -140,3 +140,19 @@ test('import returns 409 while a diagnostic is running and accepts remapped repo
   assert.equal(merged.data.applied.repositories, 1);
   assert.equal(merged.data.warnings.length, 0);
 });
+
+test('env export can be scoped to selected projects', async () => {
+  const projects = await request<Project[]>('GET', '/api/v1/projects');
+  const first = projects.data.find(project => project.name === 'first');
+  assert.ok(first);
+  const exported = await request<EnvBundle>('POST', '/api/v1/env/export', { projectIds: [first.id], includeModelConfig: true, includeSecrets: true, passphrase: 'pass-123456' });
+  assert.equal(exported.status, 200);
+  assert.deepEqual(exported.data.projects.map(project => project.name), ['first']);
+
+  const missing = await request('POST', '/api/v1/env/export', { projectIds: ['00000000-0000-0000-0000-000000000000'] });
+  assert.equal(missing.status, 400);
+  assert.match(missing.error ?? '', /项目不存在/);
+
+  const empty = await request('POST', '/api/v1/env/export', { projectIds: [] });
+  assert.equal(empty.status, 400);
+});

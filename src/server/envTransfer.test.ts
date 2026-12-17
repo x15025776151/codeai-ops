@@ -48,6 +48,16 @@ test('env export input requires a passphrase to include secrets', () => {
   assert.throws(() => envExportInput.parse({ includeSecrets: true }));
   assert.throws(() => envExportInput.parse({ includeSecrets: true, passphrase: '123' }));
   assert.equal(envExportInput.parse({ includeSecrets: true, passphrase: '123456' }).includeSecrets, true);
+  assert.throws(() => envExportInput.parse({ projectIds: [] }));
+  assert.deepEqual(envExportInput.parse({ projectIds: ['p1'] }).projectIds, ['p1']);
+});
+
+test('buildEnvBundle only includes secrets for provided projects', async () => {
+  const { store } = memoryStore({ 'res-a': 'pw-a', 'res-b': 'pw-b', [MODEL_SECRET_ID]: 'model-key' });
+  const projects = [project('pa', { resources: [runtimeResource('res-a')] }), project('pb', { resources: [runtimeResource('res-b')] })];
+  const bundle = await buildEnvBundle({ projects: [projects[0]], secrets: store, modelConfig: fakeModelConfig, includeModelConfig: true, includeSecrets: true, passphrase: 'secret-pass' });
+  assert.deepEqual(bundle.projects.map(item => item.id), ['pa']);
+  assert.deepEqual(decryptSecrets(bundle.secrets!.data, 'secret-pass'), { 'res-a': 'pw-a', [MODEL_SECRET_ID]: 'model-key' });
 });
 
 test('buildEnvBundle includes model config and encrypted secrets only when requested', async () => {

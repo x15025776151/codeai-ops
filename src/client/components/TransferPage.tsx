@@ -14,6 +14,10 @@ export function TransferPage({ ops }: { ops: OpsState }) {
   const [exportPassphrase, setExportPassphrase] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
   const [exportStatus, setExportStatus] = useState('');
+  const [projectSelection, setProjectSelection] = useState<string[] | null>(null);
+  const allProjectIds = ops.projects.map(project => project.id);
+  const selectedProjectIds = projectSelection ?? allProjectIds;
+  const allSelected = allProjectIds.length > 0 && allProjectIds.every(id => selectedProjectIds.includes(id));
 
   const fileInput = useRef<HTMLInputElement>(null);
   const [fileLabel, setFileLabel] = useState('');
@@ -28,7 +32,7 @@ export function TransferPage({ ops }: { ops: OpsState }) {
   const [importError, setImportError] = useState('');
   const [result, setResult] = useState<EnvImportResult>();
 
-  const exportDisabled = exportBusy || (includeSecrets && exportPassphrase.length < 6);
+  const exportDisabled = exportBusy || selectedProjectIds.length === 0 || (includeSecrets && exportPassphrase.length < 6);
   const importDisabled = importing || !summary || (mode === 'replace' && !confirmReplace);
   const missingRepositories = (summary?.projects ?? []).flatMap(project =>
     project.repositories.filter(repository => !repository.exists).map(repository => ({ project: project.name, ...repository })));
@@ -37,13 +41,17 @@ export function TransferPage({ ops }: { ops: OpsState }) {
     setExportBusy(true);
     setExportStatus('');
     try {
-      const payload = { includeModelConfig: includeModel, includeSecrets, ...(includeSecrets ? { passphrase: exportPassphrase } : {}) };
+      const projectIds = selectedProjectIds.filter(id => allProjectIds.includes(id));
+      const payload = { projectIds, includeModelConfig: includeModel, includeSecrets, ...(includeSecrets ? { passphrase: exportPassphrase } : {}) };
       const data = await request<EnvBundle>('/api/v1/env/export', { method: 'POST', body: JSON.stringify(payload) });
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `ops-env-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}.json`;
+      const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const onlyProject = projectIds.length === 1 ? ops.projects.find(project => project.id === projectIds[0]) : undefined;
+      const safeName = onlyProject?.name.replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 40);
+      link.download = safeName ? `ops-env-${safeName}-${date}.json` : `ops-env-${date}.json`;
       link.click();
       URL.revokeObjectURL(url);
       setExportStatus(t('ops.transfer.exportDone'));
@@ -117,6 +125,54 @@ export function TransferPage({ ops }: { ops: OpsState }) {
         <h2 className={`${sectionTitle} mt-1`}>{t('ops.transfer.exportTitle')}</h2>
         <p className={`${hint} mt-1`}>{t('ops.transfer.exportDescription')}</p>
         <div className="mt-4 space-y-3">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700/40 dark:bg-obsidian-900">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className={eyebrow}>{t('ops.transfer.selectProjects')}</span>
+                <p className={`${hint} mt-0.5`}>
+                  {t('ops.transfer.projectsSelected', { count: selectedProjectIds.length, total: allProjectIds.length })}
+                </p>
+              </div>
+              {allProjectIds.length > 0 && (
+                <button
+                  type="button"
+                  className={`${btnSecondary} shrink-0`}
+                  onClick={() => setProjectSelection(allSelected ? [] : null)}
+                >
+                  {allSelected ? t('ops.transfer.clearAll') : t('ops.transfer.selectAll')}
+                </button>
+              )}
+            </div>
+            {allProjectIds.length === 0 ? (
+              <p className={`${hint} mt-2`}>{t('ops.transfer.noExportableProjects')}</p>
+            ) : (
+              <ul className="mt-2 space-y-1.5">
+                {ops.projects.map(project => {
+                  const checked = selectedProjectIds.includes(project.id);
+                  return (
+                    <li key={project.id}>
+                      <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
+                        <input
+                          type="checkbox"
+                          className={checkbox}
+                          checked={checked}
+                          onChange={event => setProjectSelection(
+                            event.target.checked
+                              ? [...selectedProjectIds, project.id]
+                              : selectedProjectIds.filter(id => id !== project.id),
+                          )}
+                        />
+                        <span className="truncate font-medium">{project.name}</span>
+                        <span className={`${hint} shrink-0`}>
+                          {t('ops.transfer.projectMeta', { repositories: project.repositories.length, resources: project.resources.length })}
+                        </span>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
           <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
             <input type="checkbox" className={checkbox} checked={includeModel} onChange={event => setIncludeModel(event.target.checked)} />
             {t('ops.transfer.includeModelConfig')}

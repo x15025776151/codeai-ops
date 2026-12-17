@@ -5,6 +5,7 @@ export const ENV_BUNDLE_VERSION = 1;
 export const MODEL_SECRET_ID = 'ops-prototype:model-api-key';
 
 export const envExportInput = z.object({
+  projectIds: z.array(z.string().min(1).max(120)).min(1).max(200).optional(),
   includeModelConfig: z.boolean().default(true),
   includeSecrets: z.boolean().default(false),
   passphrase: z.string().min(6).max(200).optional(),

@@ -141,8 +141,16 @@ app.post('/api/v1/model-config/test', async (req, res) => {
 app.post('/api/v1/env/export', async (req, res) => {
   try {
     const input = envExportInput.parse(req.body ?? {});
+    const exportable = [...projects.values()].filter(project => !environment.isTestProject(project.id));
+    let selected = exportable;
+    if (input.projectIds) {
+      const wanted = new Set(input.projectIds);
+      const missing = [...wanted].filter(id => !exportable.some(project => project.id === id));
+      if (missing.length) throw new Error(`项目不存在: ${missing.join(', ')}`);
+      selected = exportable.filter(project => wanted.has(project.id));
+    }
     const bundle = await buildEnvBundle({
-      projects: [...projects.values()].filter(project => !environment.isTestProject(project.id)),
+      projects: selected,
       secrets, modelConfig,
       includeModelConfig: input.includeModelConfig, includeSecrets: input.includeSecrets, passphrase: input.passphrase,
     });
