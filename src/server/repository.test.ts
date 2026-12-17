@@ -51,6 +51,24 @@ test('repository read supports line ranges with clear bounds errors', async () =
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('repository read allows untracked working-tree source files and still rejects out-of-scope paths', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-repo-untracked-'));
+  try {
+    await mkdir(path.join(root, 'charts'), { recursive: true });
+    await mkdir(path.join(root, '.hidden'), { recursive: true });
+    await writeFile(path.join(root, 'charts', 'values-yellow-dev.yaml'), `${Array.from({ length: 260 }, (_, index) => `line-${index + 1}: v`).join('\n')}\n`);
+    await writeFile(path.join(root, '.hidden', 'a.yaml'), 'x: 1\n');
+    await git(root, 'init'); await git(root, 'add', '.gitignore').catch(() => {});
+    const signal = new AbortController().signal;
+    const range = await readSource(root, 'charts/values-yellow-dev.yaml:205-207', signal);
+    assert.match(range, /charts\/values-yellow-dev\.yaml \(lines 205-207\)/);
+    assert.match(range, /line-205: v\nline-206: v\nline-207: v/);
+    await assert.rejects(readSource(root, '.hidden/a.yaml', signal), /不在可读取的源码范围/);
+    await assert.rejects(readSource(root, 'charts/missing.yaml', signal), /文件不存在/);
+    await assert.rejects(readSource(root, '../outside.yaml', signal), /不在可读取的源码范围/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('repository diff compares the production commit with HEAD and supports a path filter', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'ops-diff-'));
   try {

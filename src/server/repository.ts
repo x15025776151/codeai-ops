@@ -38,11 +38,14 @@ async function tracked(root: string, signal?: AbortSignal) {
   return (await git(root, ['ls-files', '-z', '--cached'], signal)).split('\0').filter(isSource);
 }
 async function resolveSource(root: string, relative: string) {
+  if (!isSource(relative)) throw new Error(`路径不在可读取的源码范围内: ${relative}`);
   const canonicalRoot = await realpath(root);
   const candidate = path.join(canonicalRoot, relative);
-  const resolved = await realpath(candidate);
+  let resolved: string;
+  try { resolved = await realpath(candidate); }
+  catch { throw new Error(`文件不存在: ${relative}`); }
   const local = path.relative(canonicalRoot, resolved);
-  if (local.split(path.sep).join('/') !== relative || !isSource(relative) || !(await lstat(resolved)).isFile()) throw new Error('文件不在仓库读取范围内');
+  if (local.split(path.sep).join('/') !== relative || !(await lstat(resolved)).isFile()) throw new Error('文件不在仓库读取范围内');
   return resolved;
 }
 async function readFile(root: string, relative: string) {
@@ -99,7 +102,6 @@ async function readLines(resolved: string, range: { start: number; end: number }
 }
 export async function readSource(root: string, argument: string, signal: AbortSignal) {
   const { relative, range } = parseSourceArgument(argument);
-  if (!(await tracked(root, signal)).includes(relative)) throw new Error('只允许读取仓库内已跟踪的源码');
   const resolved = await resolveSource(root, relative);
   if (range) return `${relative} (lines ${range.start}-${range.end})\n${await readLines(resolved, range)}`;
   return `${relative}\n${await readBounded(resolved, SOURCE_LIMIT)}`;

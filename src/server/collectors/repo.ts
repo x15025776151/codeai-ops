@@ -26,8 +26,8 @@ export const repoCollector: Collector = {
   id: 'repo',
   operations: ['repo_search', 'repo_read', 'repo_diff'],
   supports: () => true,
-  describe: () => 'Use repo_search and repo_read to inspect tracked repository source; repo_read accepts a path or path:start-end lines. Use repo_diff to compare the operator-provided production commit with HEAD when one is configured. When multiple repositories are configured, pass repoId (repository id or unique name from inventory) to each repository operation.',
-  describeTool: () => 'inventory; repo_search (argument=literal string); repo_read (argument=tracked repo path, or path:start-end to read specific lines); repo_diff (argument=optional tracked path filter, compares the configured production commit with HEAD). Pass repoId (repository id or unique name) when multiple repositories are configured.',
+  describe: () => 'Use repo_search and repo_read to inspect repository source; repo_read accepts a path or path:start-end lines (working-tree source files, tracked or not). Use repo_diff to compare the operator-provided production commit with HEAD when one is configured. When multiple repositories are configured, pass repoId (repository id or unique name from inventory) to each repository operation.',
+  describeTool: () => 'inventory; repo_search (argument=literal string); repo_read (argument=repo path, or path:start-end to read specific lines); repo_diff (argument=optional tracked path filter, compares the configured production commit with HEAD). Pass repoId (repository id or unique name) when multiple repositories are configured.',
   async collect(project, input, _secrets, signal) {
     const resolution = resolveRepository(project, input.repoId);
     if (!resolution.ok) throw new Error(resolution.message);
