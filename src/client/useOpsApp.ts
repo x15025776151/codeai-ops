@@ -36,13 +36,16 @@ export function useOpsApp() {
   const [selected, setSelected] = useState('');
   const [path, setPath] = useState('');
   const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
   const [productionCommit, setProductionCommit] = useState('');
-  const [commitEditor, setCommitEditor] = useState<{ id: string; value: string }>();
+  const [projectName, setProjectName] = useState('');
+  const [targetProject, setTargetProject] = useState('');
+  const [repoEditor, setRepoEditor] = useState<{ projectId: string; repoId: string; description: string; productionCommit: string }>();
   const [symptom, setSymptom] = useState('');
   const [modelConsent, setModelConsent] = useState(false);
   const [events, setEvents] = useState<DiagnosticEvent[]>([]);
   const [run, setRun] = useState<Run>();
-  const [scan, setScan] = useState<RepositoryScan>();
+  const [scans, setScans] = useState<Record<string, RepositoryScan>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const form = useResourceForm({ projects, request, refresh, setBusy, setError });
@@ -119,9 +122,19 @@ export function useOpsApp() {
     void consume();
     return () => controller.abort();
   }, [run?.id, run?.status]);
-  async function addProject(event: React.FormEvent) {
+  async function addRepository(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError('');
-    try { const created = await request<Project>('/api/v1/projects', { method: 'POST', body: JSON.stringify({ name, path, ...(productionCommit.trim() ? { productionCommit: productionCommit.trim() } : {}) }) }); await refresh(); setSelected(created.id); setName(''); setPath(''); setProductionCommit(''); }
+    try {
+      const repository = { name, path, ...(description.trim() ? { description: description.trim() } : {}), ...(productionCommit.trim() ? { productionCommit: productionCommit.trim() } : {}) };
+      let projectId = targetProject;
+      if (projectId) {
+        await request(`/api/v1/projects/${projectId}/repositories`, { method: 'POST', body: JSON.stringify(repository) });
+      } else {
+        const created = await request<Project>('/api/v1/projects', { method: 'POST', body: JSON.stringify({ name: projectName.trim() || name, repositories: [repository] }) });
+        projectId = created.id;
+      }
+      await refresh(); setSelected(projectId); setName(''); setPath(''); setDescription(''); setProductionCommit(''); setProjectName(''); setTargetProject('');
+    }
     catch (reason) { setError(String(reason)); } finally { setBusy(false); }
   }
   async function pickRepositoryDirectory() {
@@ -142,12 +155,12 @@ export function useOpsApp() {
     setShowModelSettings(false);
     setSection('repositories');
   }
-  async function inspectProject(projectId: string) {
+  async function inspectRepository(projectId: string, repoId: string) {
     try {
-      const result = await request<RepositoryScan>(`/api/v1/projects/${projectId}/scan`, { method: 'POST' });
+      const result = await request<RepositoryScan>(`/api/v1/projects/${projectId}/repositories/${repoId}/scan`, { method: 'POST' });
       if (!result) throw new Error('仓库扫描没有返回结果');
       setSelected(projectId);
-      setScan(result);
+      setScans(previous => ({ ...previous, [repoId]: result }));
       if (result?.suggestions.length) {
         const suggestion = result.suggestions.find(item => item.kind === form.resourceKind) ?? result.suggestions[0];
         form.setResourceKind(suggestion.kind);
@@ -166,17 +179,24 @@ export function useOpsApp() {
   async function removeProject(projectId: string) {
     try {
       await request(`/api/v1/projects/${projectId}`, { method: 'DELETE' });
-      if (selected === projectId) { setSelected(''); setScan(undefined); setRun(undefined); setEvents([]); }
+      if (selected === projectId) { setSelected(''); setScans({}); setRun(undefined); setEvents([]); }
       await refresh();
     } catch (reason) { setError(String(reason)); }
   }
-  async function updateProjectCommit(event: React.FormEvent) {
+  async function removeRepository(projectId: string, repoId: string) {
+    try {
+      await request(`/api/v1/projects/${projectId}/repositories/${repoId}`, { method: 'DELETE' });
+      setScans(previous => { const next = { ...previous }; delete next[repoId]; return next; });
+      await refresh();
+    } catch (reason) { setError(String(reason)); }
+  }
+  async function updateRepository(event: React.FormEvent) {
     event.preventDefault();
-    if (!commitEditor) return;
+    if (!repoEditor) return;
     setBusy(true); setError('');
     try {
-      await request(`/api/v1/projects/${commitEditor.id}`, { method: 'PATCH', body: JSON.stringify({ productionCommit: commitEditor.value.trim() }) });
-      await refresh(); setCommitEditor(undefined);
+      await request(`/api/v1/projects/${repoEditor.projectId}/repositories/${repoEditor.repoId}`, { method: 'PATCH', body: JSON.stringify({ description: repoEditor.description.trim(), productionCommit: repoEditor.productionCommit.trim() }) });
+      await refresh(); setRepoEditor(undefined);
     } catch (reason) { setError(String(reason)); } finally { setBusy(false); }
   }
   function applySuggestion(projectId: string, suggestion: RepositoryScan['suggestions'][number]) {
@@ -237,10 +257,12 @@ export function useOpsApp() {
   return {
     projects, selected, setSelected,
     path, setPath, name, setName,
+    description, setDescription,
     productionCommit, setProductionCommit,
-    commitEditor, setCommitEditor,
+    projectName, setProjectName, targetProject, setTargetProject,
+    repoEditor, setRepoEditor,
     symptom, setSymptom, modelConsent, setModelConsent,
-    events, setEvents, run, setRun, scan, setScan, busy, error,
+    events, setEvents, run, setRun, scans, setScans, busy, error,
     ...form, followup, setFollowup,
     sessions, showModelSettings, setShowModelSettings,
     section, setSection, modelConfig, setModelConfig,
@@ -249,9 +271,9 @@ export function useOpsApp() {
     setModelMessage, sessionPage, setSessionPage,
     project, activeMode, general,
     projectSessions, sessionPageCount, currentSessionPage, sessionItems,
-    addProject, pickRepositoryDirectory, startDiagnosis,
-    openRepositoryManagement, inspectProject, removeResource, removeProject,
-    updateProjectCommit, applySuggestion, cancel,
+    addRepository, pickRepositoryDirectory, startDiagnosis,
+    openRepositoryManagement, inspectRepository, removeResource, removeProject,
+    removeRepository, updateRepository, applySuggestion, cancel,
     sendFollowup, openConversation, newConversation,
     removeSession, saveModelConfig, testModelConfig,
   };

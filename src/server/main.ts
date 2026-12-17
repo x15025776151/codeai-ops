@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import express from 'express';
-import { AGENT_ENGINES, projectInput, projectUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Resource, type Run, type RunStatus, type RunSummary } from '../shared/contracts.js';
+import { AGENT_ENGINES, projectInput, repositoryInput, repositoryUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Repository, type Resource, type Run, type RunStatus, type RunSummary } from '../shared/contracts.js';
 import { modelConfigInput } from '../shared/modelConfig.js';
 import { sumUsage } from '../shared/usage.js';
 import { claudeAgent, type DiagnosticAgentPort } from './agent.js';
@@ -84,8 +84,15 @@ function publish(run: Run, fields: Parameters<typeof appendEvent>[1]) {
 function publicProject(project: Project) {
   return { ...project, resources: project.resources.map(publicResource) };
 }
+function makeRepository(input: { name: string; description?: string; productionCommit?: string }, root: string): Repository {
+  return {
+    id: randomUUID(), name: input.name, path: root,
+    ...(input.description ? { description: input.description } : {}),
+    ...(input.productionCommit ? { productionCommit: input.productionCommit } : {}),
+  };
+}
 function launchDiagnosis(run: Run, project: Project, controller: AbortController, userMessage: string, followup: boolean) {
-  const agent = configuredAgent ?? (run.engine === 'codeai' ? new CodeAIDiagnosticAgent(agentHome, modelConfig) : claudeAgent(project.path, modelConfig));
+  const agent = configuredAgent ?? (run.engine === 'codeai' ? new CodeAIDiagnosticAgent(agentHome, modelConfig) : claudeAgent(project.repositories[0]?.path ?? process.cwd(), modelConfig));
   void diagnose(run, project, agent, secrets, controller.signal, event => {
     publish(run, event);
     if (event.type === 'turn') void persist().catch(() => undefined);
@@ -124,9 +131,17 @@ app.get('/api/v1/projects', (_req, res) => res.json({ data: [...projects.values(
 app.post('/api/v1/projects', async (req, res) => {
   try {
     const input = projectInput.parse(req.body);
-    const root = await repoRoot(validatePath(input.path));
-    if ([...projects.values()].some(project => project.path === root)) { res.status(409).json({ error: 'Repository already exists' }); return; }
-    const project: Project = { id: randomUUID(), ...input, path: root, resources: [] };
+    const repositories: Repository[] = [];
+    const seenPaths = new Set<string>();
+    const seenNames = new Set<string>();
+    for (const item of input.repositories) {
+      const root = await repoRoot(validatePath(item.path));
+      if (seenPaths.has(root) || seenNames.has(item.name)) { res.status(409).json({ error: '同一项目内仓库路径和名称不能重复' }); return; }
+      seenPaths.add(root);
+      seenNames.add(item.name);
+      repositories.push(makeRepository(item, root));
+    }
+    const project: Project = { id: randomUUID(), name: input.name, repositories, resources: [] };
     projects.set(project.id, project);
     await persist();
     res.status(201).json({ data: publicProject(project) });
@@ -144,24 +159,63 @@ app.delete('/api/v1/projects/:id', async (req, res) => {
     res.status(204).end();
   } finally { resourceEdits.delete(project.id); }
 });
-app.patch('/api/v1/projects/:id', async (req, res) => {
+app.post('/api/v1/projects/:id/repositories', async (req, res) => {
   const project = projects.get(req.params.id);
   if (!project || environment.isTestProject(project.id)) { res.status(404).json({ error: 'Project not found' }); return; }
   if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
-  let productionCommit: string;
-  try { ({ productionCommit } = projectUpdateInput.parse(req.body)); }
-  catch { res.status(400).json({ error: '生产 commit 必须是 7–40 位十六进制 SHA' }); return; }
-  const previous = project.productionCommit;
-  project.productionCommit = productionCommit || undefined;
-  try { await persist(); } catch (error) { project.productionCommit = previous; throw error; }
-  res.json({ data: publicProject(project) });
+  let input: ReturnType<typeof repositoryInput.parse>;
+  try { input = repositoryInput.parse(req.body); }
+  catch { res.status(400).json({ error: '请填写仓库名称与有效的仓库目录' }); return; }
+  let root: string;
+  try { root = await repoRoot(validatePath(input.path)); }
+  catch { res.status(400).json({ error: 'Select a readable local Git repository' }); return; }
+  if (project.repositories.some(repository => repository.path === root || repository.name === input.name)) { res.status(409).json({ error: '同一项目内仓库路径和名称不能重复' }); return; }
+  resourceEdits.add(project.id);
+  const previous = project.repositories;
+  try {
+    const repository = makeRepository(input, root);
+    project.repositories = [...previous, repository];
+    try { await persist(); } catch (error) { project.repositories = previous; throw error; }
+    res.status(201).json({ data: repository });
+  } finally { resourceEdits.delete(project.id); }
 });
-app.post('/api/v1/projects/:id/scan', async (req, res) => {
+app.patch('/api/v1/projects/:id/repositories/:repoId', async (req, res) => {
   const project = projects.get(req.params.id);
-  if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
+  const repository = project?.repositories.find(item => item.id === req.params.repoId);
+  if (!project || !repository || environment.isTestProject(project.id)) { res.status(404).json({ error: 'Repository not found' }); return; }
+  if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
+  let input: ReturnType<typeof repositoryUpdateInput.parse>;
+  try { input = repositoryUpdateInput.parse(req.body); }
+  catch { res.status(400).json({ error: '生产 commit 必须是 7–40 位十六进制 SHA，描述不超过 500 字' }); return; }
+  const previous = project.repositories;
+  const next: Repository = { ...repository };
+  if (input.description !== undefined) { if (input.description) next.description = input.description; else delete next.description; }
+  if (input.productionCommit !== undefined) { if (input.productionCommit) next.productionCommit = input.productionCommit; else delete next.productionCommit; }
+  project.repositories = previous.map(item => item.id === next.id ? next : item);
+  try { await persist(); } catch (error) { project.repositories = previous; throw error; }
+  res.json({ data: next });
+});
+app.delete('/api/v1/projects/:id/repositories/:repoId', async (req, res) => {
+  const project = projects.get(req.params.id);
+  const repository = project?.repositories.find(item => item.id === req.params.repoId);
+  if (!project || !repository || environment.isTestProject(project.id)) { res.status(404).json({ error: 'Repository not found' }); return; }
+  if (project.repositories.length <= 1) { res.status(409).json({ error: '项目至少保留一个代码仓' }); return; }
+  if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
+  resourceEdits.add(project.id);
+  const previous = project.repositories;
+  try {
+    project.repositories = previous.filter(item => item.id !== repository.id);
+    try { await persist(); } catch (error) { project.repositories = previous; throw error; }
+    res.status(204).end();
+  } finally { resourceEdits.delete(project.id); }
+});
+app.post('/api/v1/projects/:id/repositories/:repoId/scan', async (req, res) => {
+  const project = projects.get(req.params.id);
+  const repository = project?.repositories.find(item => item.id === req.params.repoId);
+  if (!project || !repository) { res.status(404).json({ error: 'Repository not found' }); return; }
   try {
     const { scanRepo } = await import('./repository.js');
-    res.json({ data: await scanRepo(project.path, AbortSignal.timeout(10_000)) });
+    res.json({ data: await scanRepo(repository.path, AbortSignal.timeout(10_000)) });
   } catch { res.status(400).json({ error: 'Repository scan failed' }); }
 });
 app.post('/api/v1/projects/:id/resources/validate', async (req, res) => {
@@ -169,7 +223,7 @@ app.post('/api/v1/projects/:id/resources/validate', async (req, res) => {
   if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
   try {
     const { config, secret } = resourceValidationRequest.parse(req.body);
-    if (config.kind !== 'ssh' && config.via && !project.resources.some(resource => resource.kind === 'ssh' && resource.id === config.via)) throw new Error('The selected SSH jump host does not belong to this project');
+    if (config.kind !== 'ssh' && 'via' in config && config.via && !project.resources.some(resource => resource.kind === 'ssh' && resource.id === config.via)) throw new Error('The selected SSH jump host does not belong to this project');
     const candidate = { ...config, id: randomUUID() } as Resource;
     const result = await validateResource(project, candidate, secret ?? '', secrets, AbortSignal.timeout(12_000));
     res.json({ data: result });
@@ -219,7 +273,7 @@ app.delete('/api/v1/projects/:id/resources/:resourceId', async (req, res) => {
   if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
   const resource = project.resources.find(item => item.id === req.params.resourceId);
   if (!resource) { res.status(404).json({ error: 'Resource not found' }); return; }
-  if (resource.kind === 'ssh' && project.resources.some(item => item.kind !== 'ssh' && item.via === resource.id)) { res.status(409).json({ error: 'Remove dependent resources first' }); return; }
+  if (resource.kind === 'ssh' && project.resources.some(item => item.kind !== 'ssh' && 'via' in item && item.via === resource.id)) { res.status(409).json({ error: 'Remove dependent resources first' }); return; }
   if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
   resourceEdits.add(project.id);
   const previous = project.resources;
@@ -382,8 +436,17 @@ app.get('/', async (_req, res) => {
 });
 app.use('/src', express.static(path.join(here, '../client')));
 app.use('/assets', express.static(path.join(here, '../../public-build/assets')));
-const STATE_VERSION = 2;
+const STATE_VERSION = 3;
 const MAX_PERSISTED_RUNS = 100;
+type LegacyProject = Omit<Project, 'repositories'> & { path?: string; productionCommit?: string; repositories?: Repository[] };
+/** 旧版单仓库项目（顶层 path / productionCommit）迁移为 repositories 数组；其余结构不变。 */
+function migrateProject(raw: LegacyProject): Project | undefined {
+  const { path: legacyPath, productionCommit: legacyCommit, repositories: rawRepositories, ...rest } = raw;
+  const repositories = Array.isArray(rawRepositories)
+    ? rawRepositories
+    : legacyPath ? [makeRepository({ name: raw.name, ...(legacyCommit ? { productionCommit: legacyCommit } : {}) }, legacyPath)] : [];
+  return { ...rest, repositories };
+}
 function runSummary(run: Run): RunSummary {
   const { events, ...rest } = run;
   return { ...rest, eventCount: events.length, usage: sumUsage(events) };
@@ -411,9 +474,16 @@ async function persist() {
 async function restore() {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   try {
-    const state = JSON.parse(await readFile(path.join(dataDir, 'state.json'), 'utf8')) as { version?: number; projects: Project[]; runs: Run[]; evaluations?: Run[] };
-    for (const project of state.projects) {
-      if (await repoRoot(project.path).then(root => root === project.path, () => false)) projects.set(project.id, project);
+    const state = JSON.parse(await readFile(path.join(dataDir, 'state.json'), 'utf8')) as { version?: number; projects: LegacyProject[]; runs: Run[]; evaluations?: Run[] };
+    for (const raw of state.projects) {
+      const project = migrateProject(raw);
+      if (!project) continue;
+      const reachable: Repository[] = [];
+      for (const repository of project.repositories) {
+        if (await repoRoot(repository.path).then(root => root === repository.path, () => false)) reachable.push(repository);
+        else log('warn', 'restore.repository.dropped', { projectId: project.id, repositoryId: repository.id, path: repository.path });
+      }
+      if (reachable.length) projects.set(project.id, { ...project, repositories: reachable });
     }
     for (const run of state.runs) if (projects.has(run.projectId)) {
       restoreConversation(run);

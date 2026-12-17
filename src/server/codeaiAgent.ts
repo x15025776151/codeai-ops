@@ -52,7 +52,8 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       type: 'object', additionalProperties: false,
       properties: {
         operation: { type: 'string', enum: [...TOOL_OPERATIONS] },
-        resourceId: { type: 'string', description: 'Resource id (UUID) copied exactly from the inventory list. Omit for repository operations.' }, argument: { type: 'string', maxLength: 2048 },
+        resourceId: { type: 'string', description: 'Resource id (UUID) copied exactly from the inventory list. Omit for repository operations.' },
+        repoId: { type: 'string', description: 'Repository id or unique repository name from inventory; omit when only one repository is configured.' }, argument: { type: 'string', maxLength: 2048 },
       }, required: ['operation'],
     };
     this.host = new AgentHost({
@@ -62,7 +63,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
         name: 'ops_collect', description: toolDescription(), inputSchema: schema, readOnly: true,
         execute: async (input: Record<string, unknown>, ctx: { sessionId: string }) => {
           try {
-            const normalized: ToolInput = { operation: input.operation as ToolInput['operation'], ...(typeof input.resourceId === 'string' ? { resourceId: input.resourceId } : {}), ...(typeof input.argument === 'string' ? { argument: input.argument } : {}) };
+            const normalized: ToolInput = { operation: input.operation as ToolInput['operation'], ...(typeof input.resourceId === 'string' ? { resourceId: input.resourceId } : {}), ...(typeof input.repoId === 'string' ? { repoId: input.repoId } : {}), ...(typeof input.argument === 'string' ? { argument: input.argument } : {}) };
             const collector = this.collectors.get(ctx.sessionId);
             if (!collector) return { content: 'Diagnostic collector unavailable', isError: true };
             return { content: await collector(normalized) };

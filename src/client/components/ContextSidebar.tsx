@@ -45,7 +45,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
           value={ops.selected}
           onChange={event => {
             ops.setSelected(event.target.value);
-            ops.setScan(undefined);
+            ops.setScans({});
             ops.setRun(undefined);
             ops.setEvents([]);
           }}
@@ -55,18 +55,24 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
         </select>
 
         {ops.project ? (
-          <>
-            <p className="mt-2 break-all font-mono text-[9px] leading-relaxed text-slate-400 dark:text-slate-500">{ops.project.path}</p>
-            <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
-              {t('ops.context.productionVersion', { commit: ops.project.productionCommit ?? t('ops.common.notRecorded') })}
-            </p>
-            {ops.scan && (
-              <div className="mt-2 rounded-lg bg-slate-50 p-2.5 text-[10px] leading-relaxed text-slate-500 dark:bg-obsidian-900 dark:text-slate-400">
-                <b className="block font-mono text-[10px] text-blue-600 dark:text-blue-400">{t('ops.context.scanHead', { commit: ops.scan.commit.slice(0, 8) })}</b>
-                <p className="mt-1">{ops.scan.stacks.join(' · ') || t('ops.repositories.techStackEmpty')} · {t('ops.repositories.clues', { count: ops.scan.candidates.length })}</p>
+          <div className="mt-2 space-y-2">
+            {ops.project.repositories.map(repository => (
+              <div key={repository.id} className="rounded-lg border border-slate-100 p-2 dark:border-slate-700/40">
+                <b className="block truncate text-[11px] font-medium text-slate-700 dark:text-slate-200">{repository.name}</b>
+                {repository.description && <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">{repository.description}</p>}
+                <p className="mt-0.5 break-all font-mono text-[9px] leading-relaxed text-slate-400 dark:text-slate-500">{repository.path}</p>
+                <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                  {t('ops.repositories.productionCommitValue', { commit: repository.productionCommit ?? t('ops.common.notRecorded') })}
+                </p>
+                {ops.scans[repository.id] && (
+                  <div className="mt-1.5 rounded-md bg-slate-50 p-2 text-[10px] leading-relaxed text-slate-500 dark:bg-obsidian-900 dark:text-slate-400">
+                    <b className="block font-mono text-[10px] text-blue-600 dark:text-blue-400">{t('ops.repositories.head', { commit: ops.scans[repository.id].commit.slice(0, 8) })}</b>
+                    <p className="mt-1">{ops.scans[repository.id].stacks.join(' · ') || t('ops.repositories.techStackEmpty')} · {t('ops.repositories.clues', { count: ops.scans[repository.id].candidates.length })}</p>
+                  </div>
+                )}
               </div>
-            )}
-          </>
+            ))}
+          </div>
         ) : (
           <p className="mt-2 rounded-lg border border-dashed border-slate-200 px-3 py-2.5 text-[10px] leading-relaxed text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
             {general ? t('ops.context.repositoryGeneralEmpty') : t('ops.context.repositoryEmpty')}

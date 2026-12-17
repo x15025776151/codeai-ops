@@ -14,7 +14,7 @@ import { resolveResourceId } from './collectors/index.js';
 
 const report: Report = { findings: [{ cause: '数据库连接池耗尽', confidence: 'high', evidenceIds: [] }], gaps: ['待确认影响范围'], nextSteps: ['检查连接泄漏'], changeDrafts: ['调整前记录当前配置'] };
 const secrets: SecretStore = { get: async () => '', set: async () => undefined, delete: async () => undefined };
-const project: Project = { id: 'p', path: '/repo', name: 'project', resources: [] };
+const project: Project = { id: 'p', name: 'project', repositories: [{ id: 'repo-1', name: 'repo', path: '/repo' }], resources: [] };
 const createRun = (): Run => ({ id: 'r', projectId: 'p', engine: 'claude', symptom: '订单接口超时', createdAt: new Date().toISOString(), status: 'running', events: [], turns: [] });
 
 test('follow-up reconstructs prior conversation, full report and evidence for either engine', async () => {
@@ -84,7 +84,7 @@ test('diagnosis prompt and inventory expose the production revision', async () =
     await git('init'); await git('add', '.');
     await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
     const run = createRun();
-    const promoted: Project = { ...project, path: repo, productionCommit: 'abcdef1234567' };
+    const promoted: Project = { ...project, repositories: [{ id: 'repo-1', name: 'repo', path: repo, productionCommit: 'abcdef1234567' }] };
     const prompts: string[] = [];
     let inventory = '';
     const agent: DiagnosticAgentPort = { engine: 'test', async run(prompt, collect) { prompts.push(prompt); inventory = await collect({ operation: 'inventory' }); return JSON.stringify(report); } };
@@ -110,7 +110,7 @@ test('repo_diff collects the diff between the production commit and HEAD', async
     await git('add', '.');
     await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'change');
     const run = createRun();
-    const promoted: Project = { ...project, path: repo, productionCommit: base };
+    const promoted: Project = { ...project, repositories: [{ id: 'repo-1', name: 'repo', path: repo, productionCommit: base }] };
     let evidenceText = '';
     const agent: DiagnosticAgentPort = { engine: 'test', async run(_prompt, collect) { evidenceText = await collect({ operation: 'repo_diff' }); return JSON.stringify(report); } };
     await diagnose(run, promoted, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
@@ -120,6 +120,104 @@ test('repo_diff collects the diff between the production commit and HEAD', async
     assert.ok(evidence?.type === 'evidence');
     assert.equal(evidence.evidence.operation, 'repo_diff');
   } finally { await rm(repo, { recursive: true, force: true }); }
+});
+
+test('multiple repositories are exposed in prompt and inventory and addressed by repoId', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-multi-'));
+  const git = (cwd: string, ...args: string[]) => new Promise<void>((resolve, reject) => {
+    const child = spawn('git', ['-C', cwd, ...args], { stdio: 'ignore' });
+    child.once('error', reject); child.once('close', code => code === 0 ? resolve() : reject(new Error('git failed')));
+  });
+  try {
+    const first = path.join(root, 'order');
+    const second = path.join(root, 'payment');
+    for (const [dir, file, content] of [[first, 'order.ts', 'export const order = true;'], [second, 'payment.ts', 'export const payment = true;']] as const) {
+      await mkdir(path.join(dir, 'src'), { recursive: true });
+      await writeFile(path.join(dir, 'src', file), content);
+      await git(dir, 'init'); await git(dir, 'add', '.');
+      await git(dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
+    }
+    const multi: Project = {
+      id: 'p', name: 'shop', resources: [],
+      repositories: [
+        { id: 'repo-order', name: 'order-service', path: first, description: '订单履约' },
+        { id: 'repo-pay', name: 'payment-service', path: second, description: '支付回调', productionCommit: 'abcdef1' },
+      ],
+    };
+    const run = createRun();
+    const prompts: string[] = [];
+    const outputs: string[] = [];
+    let inventory = '';
+    const agent: DiagnosticAgentPort = {
+      engine: 'test',
+      async run(prompt, collect) {
+        prompts.push(prompt);
+        inventory = await collect({ operation: 'inventory' });
+        outputs.push(await collect({ operation: 'repo_read', repoId: 'repo-order', argument: 'src/order.ts' }));
+        outputs.push(await collect({ operation: 'repo_read', repoId: 'repo-pay', argument: 'src/payment.ts' }));
+        outputs.push(await collect({ operation: 'repo_search', argument: 'payment' }));
+        return JSON.stringify(report);
+      },
+    };
+    const status = await diagnose(run, multi, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+    assert.equal(status, 'completed');
+    assert.match(prompts[0], /order-service/);
+    assert.match(prompts[0], /订单履约/);
+    assert.match(prompts[0], /payment-service/);
+    assert.match(prompts[0], /abcdef1/);
+    assert.match(prompts[0], /repoId/);
+    const summary = JSON.parse((JSON.parse(inventory) as { excerpt: string }).excerpt) as { resources: unknown[]; repositories: Array<{ id: string; name: string; description?: string; productionCommit: string | null; scan: { commit?: string; error?: string } }> };
+    assert.equal(summary.repositories.length, 2);
+    assert.equal(summary.repositories[0].description, '订单履约');
+    assert.equal(summary.repositories[1].productionCommit, 'abcdef1');
+    assert.ok(summary.repositories.every(repository => typeof repository.scan.commit === 'string'));
+    assert.match(outputs[0], /export const order = true;/);
+    assert.match(outputs[1], /export const payment = true;/);
+    assert.match(outputs[2], /Collection failed for repo_search: repoId is required/);
+    assert.match(outputs[2], /repo-order \(order-service\)/);
+    assert.match(outputs[2], /repo-pay \(payment-service\)/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('repo_diff uses the selected repository production commit', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-multidiff-'));
+  const git = (cwd: string, ...args: string[]) => new Promise<void>((resolve, reject) => {
+    const child = spawn('git', ['-C', cwd, ...args], { stdio: 'ignore' });
+    child.once('error', reject); child.once('close', code => code === 0 ? resolve() : reject(new Error('git failed')));
+  });
+  try {
+    const first = path.join(root, 'order');
+    const second = path.join(root, 'payment');
+    await mkdir(path.join(first, 'src'), { recursive: true });
+    await writeFile(path.join(first, 'src', 'order.ts'), 'export const ok = false;\n');
+    await git(first, 'init'); await git(first, 'add', '.');
+    await git(first, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
+    const base = (await promisify(execFile)('git', ['-C', first, 'rev-parse', 'HEAD'])).stdout.trim();
+    await mkdir(path.join(second), { recursive: true });
+    await writeFile(path.join(second, 'app.ts'), 'export const ok = true;\n');
+    await git(second, 'init'); await git(second, 'add', '.');
+    await git(second, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
+    const multi: Project = {
+      ...project,
+      repositories: [
+        { id: 'repo-order', name: 'order-service', path: first, productionCommit: base },
+        { id: 'repo-pay', name: 'payment-service', path: second },
+      ],
+    };
+    const outputs: Record<string, string> = {};
+    const agent: DiagnosticAgentPort = {
+      engine: 'test',
+      async run(_prompt, collect) {
+        outputs.order = await collect({ operation: 'repo_diff', repoId: 'repo-order' });
+        outputs.pay = await collect({ operation: 'repo_diff', repoId: 'payment-service' });
+        return JSON.stringify(report);
+      },
+    };
+    const run = createRun();
+    assert.equal(await diagnose(run, multi, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); }), 'completed');
+    assert.match(outputs.order, /生产 commit 与 HEAD 之间没有差异/);
+    assert.match(outputs.pay, /Collection failed for repo_diff: 仓库「payment-service」未配置生产 commit/);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('structured change drafts are kept as objects and redacted while legacy strings still parse', async () => {

@@ -62,7 +62,11 @@ function sanitizeEvidenceIds(candidate: unknown, evidenceIds: Set<string>): unkn
 
 export async function diagnose(run: Run, project: Project, agent: DiagnosticAgentPort, secrets: SecretStore, signal: AbortSignal, emit: (event: EventFields) => void, userMessage = run.symptom, isFollowup = false): Promise<RunStatus> {
   const evidenceIds = new Set(run.events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').map(event => event.evidence.id));
-  const productionRevision = project.productionCommit ?? null;
+  const repositories = project.repositories.map(repository => ({
+    id: repository.id, name: repository.name,
+    ...(repository.description ? { description: repository.description } : {}),
+    ...(repository.productionCommit ? { productionCommit: repository.productionCommit } : {}),
+  }));
   const inventory = project.resources.map(resource => {
     const base = { id: resource.id, kind: resource.kind, name: resource.name, host: resource.host, port: resource.port };
     if (resource.kind === 'ssh') return { ...base, logs: resource.logs, units: resource.units };
@@ -76,7 +80,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   const lastReport = [...run.events].reverse().find(event => event.type === 'report');
   const previousEvidence = run.events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').slice(-30).map(event => ({ ...event.evidence, excerpt: event.evidence.excerpt.slice(0, 2000) }));
   const prompt = buildPrompt({
-    mode, symptom: run.symptom, productionRevision, userMessage, isFollowup, history,
+    mode, symptom: run.symptom, repositories, userMessage, isFollowup, history,
     lastReport: lastReport?.type === 'report' ? lastReport.report : null, previousEvidence,
   });
   if (!run.turns) run.turns = [];
@@ -122,7 +126,14 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       let value: unknown;
       try {
         switch (input.operation) {
-          case 'inventory': value = { productionCommit: productionRevision, resources: inventory, repository: await scanRepo(project.path, signal) }; break;
+          case 'inventory': value = { resources: inventory, repositories: await Promise.all(project.repositories.map(async repository => {
+            const summary = { id: repository.id, name: repository.name, ...(repository.description ? { description: repository.description } : {}), productionCommit: repository.productionCommit ?? null };
+            try { return { ...summary, scan: await scanRepo(repository.path, signal) }; }
+            catch (error) {
+              signal.throwIfAborted();
+              return { ...summary, scan: { error: excerpt(error instanceof Error ? error.message : String(error), 500) } };
+            }
+          })) }; break;
           case 'repo_read':
           case 'repo_search':
           case 'repo_diff': value = await repoCollector.collect(project, input, secrets, signal); break;
@@ -140,7 +151,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       evidenceIds.add(evidence.id);
       emit({ type: 'evidence', callId, evidence });
       return JSON.stringify(evidence);
-    }, signal, project.path, onText, { mode }, usage => emit({ type: 'usage', usage }), denial => emit({
+    }, signal, project.repositories[0]?.path, onText, { mode }, usage => emit({ type: 'usage', usage }), denial => emit({
       type: 'permission_denied',
       toolName: excerpt(denial.toolName, 120),
       ...(denial.toolInput !== undefined ? { toolInput: excerpt(JSON.stringify(denial.toolInput), 600) } : {}),

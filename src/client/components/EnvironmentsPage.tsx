@@ -43,7 +43,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
           return (
             <article key={item.id} className={`${card} min-w-0 p-4`}>
               <h3 className="truncate text-sm font-semibold text-slate-800 dark:text-slate-200">{item.name}</h3>
-              <p className="mt-1 break-all font-mono text-[10px] text-slate-400 dark:text-slate-500">{item.path}</p>
+              <p className="mt-1 break-all font-mono text-[10px] text-slate-400 dark:text-slate-500">{item.repositories.map(repository => repository.name).join(' · ')}</p>
 
               <div className="mt-3 space-y-2">
                 {item.resources.map(resource => (

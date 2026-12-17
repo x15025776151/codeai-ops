@@ -8,8 +8,14 @@ const logEntry = z.string().max(1024)
   .regex(/^\/[a-zA-Z0-9_./*?-]+$/)
   .refine(path => !path.split('/').includes('..'));
 const commitId = z.string().trim().regex(/^[0-9a-fA-F]{7,40}$/, '生产 commit 必须是 7–40 位十六进制 SHA');
-export const projectInput = z.object({ name, path: z.string().min(1).max(4096), productionCommit: commitId.optional() }).strict();
-export const projectUpdateInput = z.object({ productionCommit: z.union([commitId, z.literal('')]) }).strict();
+export const repositoryInput = z.object({
+  name, path: z.string().min(1).max(4096), description: z.string().trim().max(500).optional(), productionCommit: commitId.optional(),
+}).strict();
+export const repositoryUpdateInput = z.object({
+  description: z.union([z.string().trim().max(500), z.literal('')]).optional(),
+  productionCommit: z.union([commitId, z.literal('')]).optional(),
+}).strict().refine(value => value.description !== undefined || value.productionCommit !== undefined, { message: '至少修改描述或生产 commit 一项' });
+export const projectInput = z.object({ name, repositories: z.array(repositoryInput).min(1).max(20) }).strict();
 const target = { name, host, port, username: name };
 const sqlTarget = { ...target, via: z.uuid().optional(), database: name };
 const redisTarget = { name, host, port, username: name.optional(), db: z.number().int().min(0).max(9999).optional(), via: z.uuid().optional() };
@@ -37,7 +43,7 @@ export const REDIS_READ_COMMANDS = ['SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'GET', 'M
 export const TOOL_OPERATIONS = ['inventory', 'repo_search', 'repo_read', 'repo_diff', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read'] as const;
 export const HOST_READ_RECIPES = ['processes', 'sockets', 'disk', 'memory', 'load', 'sysinfo', 'systemd_status', 'journal', 'docker_ps', 'docker_stats', 'docker_logs', 'http_probe', 'list_logs', 'tail_log', 'grep_log'] as const;
 export const DATABASE_READ_SECTIONS = ['slow_queries', 'locks', 'activity', 'tables'] as const;
-export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(), argument: z.string().max(2048).optional() }).strict();
+export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(), repoId: z.string().trim().min(1).max(120).describe('Repository id or unique repository name from inventory; omit when only one repository is configured').optional(), argument: z.string().max(2048).optional() }).strict();
 export const changeDraftSchema = z.union([
   z.string().max(1800),
   z.object({
@@ -54,7 +60,8 @@ export type ChangeDraft = z.infer<typeof changeDraftSchema>;
 export const TOOL_NAME = 'mcp__ops_diagnostic__collect';
 export type ToolInput = z.infer<typeof toolInput>;
 export type Resource = z.infer<typeof resourceInput> & { id: string };
-export type Project = z.infer<typeof projectInput> & { id: string; resources: Resource[] };
+export type Repository = z.infer<typeof repositoryInput> & { id: string };
+export type Project = { id: string; name: string; repositories: Repository[]; resources: Resource[] };
 export type Report = z.infer<typeof reportSchema>;
 /** 一次模型调用的用量快照。上下文占用 = inputTokens + cacheReadTokens + cacheWriteTokens。 */
 export type UsageSnapshot = { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };

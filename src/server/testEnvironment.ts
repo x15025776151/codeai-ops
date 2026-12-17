@@ -52,7 +52,7 @@ export class TestEnvironmentService {
   async restore() {
     try {
       const project = JSON.parse(await readFile(path.join(this.home, 'environment.json'), 'utf8')) as Project;
-      if (project.name !== 'Ops Desk Fault Lab' || !project.id || project.resources.length !== 4) return;
+      if (project.name !== 'Ops Desk Fault Lab' || !project.id || project.resources.length !== 4 || !Array.isArray(project.repositories)) return;
       this.persistedProject = project;
       this.labProjectIds.add(project.id);
       this.configs = {
@@ -105,7 +105,7 @@ export class TestEnvironmentService {
       const mysql: Extract<Resource, { kind: 'mysql' }> = { id: randomUUID(), kind: 'mysql', name: 'opsdemo-mysql', host: 'mysql', port: 3306, username: 'ops_readonly', database: 'opsdemo', via: ssh.id };
       const postgres: Extract<Resource, { kind: 'postgresql' }> = { id: randomUUID(), kind: 'postgresql', name: 'opsdemo-postgres', host: 'postgres', port: 5432, username: 'ops_readonly', database: 'opsdemo', via: ssh.id };
       const redis: Extract<Resource, { kind: 'redis' }> = { id: randomUUID(), kind: 'redis', name: 'opsdemo-redis', host: 'redis', port: 6379, username: 'default', via: ssh.id };
-      const project: Project = { id: randomUUID(), name: 'Ops Desk Fault Lab', path: seedPath, resources: [ssh, mysql, postgres, redis] };
+      const project: Project = { id: randomUUID(), name: 'Ops Desk Fault Lab', repositories: [{ id: randomUUID(), name: 'seed-project', path: seedPath }], resources: [ssh, mysql, postgres, redis] };
       const credentials: Array<[Resource, string]> = [[ssh, secrets.SSH_PASSWORD], [mysql, 'opsdemo-readonly-test'], [postgres, 'opsdemo-readonly-test'], [redis, secrets.REDIS_PASSWORD]];
       await Promise.all(credentials.map(([resource, secret]) => this.secretStore.set(resource.id, secret)));
       await writeFile(path.join(this.home, 'ssh-host-public-key.txt'), publicKey, { mode: 0o600 });
