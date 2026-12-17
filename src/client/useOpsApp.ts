@@ -10,6 +10,7 @@ import {
   type RunSummary,
 } from '../shared/contracts.js';
 import type { PublicModelConfig } from '../shared/modelConfig.js';
+import { authHeaders, requireReauth } from './auth.js';
 import { useResourceForm } from './useResourceForm.js';
 
 export const SESSION_PAGE_SIZE = 5;
@@ -23,7 +24,8 @@ export type RepositoryScan = {
 };
 
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { ...init, headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers } });
+  const response = await fetch(url, { ...init, headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...authHeaders(), ...init?.headers } });
+  if (response.status === 401) { requireReauth(); throw new Error('访问令牌无效或已失效，请重新输入'); }
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `Request failed (${response.status})`);
   return response.status === 204 ? undefined as T : (await response.json()).data as T;
 }
@@ -90,7 +92,8 @@ export function useOpsApp() {
     const consume = async () => {
       while (!controller.signal.aborted) {
         try {
-          const response = await fetch(`/api/v1/runs/${run.id}/events?after=${lastEvent}`, { headers: { Accept: 'text/event-stream' }, signal: controller.signal });
+          const response = await fetch(`/api/v1/runs/${run.id}/events?after=${lastEvent}`, { headers: { Accept: 'text/event-stream', ...authHeaders() }, signal: controller.signal });
+          if (response.status === 401) { requireReauth(); return; }
           if (!response.ok || !response.body) throw new Error('诊断事件连接失败');
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
@@ -262,6 +265,22 @@ export function useOpsApp() {
     } catch (reason) { setModelMessage(String(reason)); }
     finally { setModelBusy(false); }
   }
+  async function exportMarkdown() {
+    if (!run) return;
+    try {
+      const response = await fetch(`/api/v1/runs/${run.id}/export.md`, { headers: authHeaders() });
+      if (response.status === 401) { requireReauth(); return; }
+      if (!response.ok) throw new Error(`导出失败 (${response.status})`);
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = `run-${run.id}.md`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+  }
 
   return {
     refresh,
@@ -286,7 +305,7 @@ export function useOpsApp() {
     openRepositoryManagement, inspectRepository, removeResource, removeProject,
     removeRepository, updateRepository, applySuggestion, cancel,
     sendFollowup, openConversation, newConversation,
-    removeSession, saveModelConfig, testModelConfig,
+    removeSession, saveModelConfig, testModelConfig, exportMarkdown,
   };
 }
 

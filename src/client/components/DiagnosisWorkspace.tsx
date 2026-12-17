@@ -157,14 +157,14 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                   </span>
                 )}
                 {ops.run?.id && (
-                  <a
-                    href={`/api/v1/runs/${ops.run.id}/export.md`}
-                    download
+                  <button
+                    type="button"
+                    onClick={() => void ops.exportMarkdown()}
                     className="ml-2 inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[10px] text-slate-500 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700/50 dark:text-slate-400 dark:hover:border-blue-500/40 dark:hover:text-blue-400"
                   >
                     <Download size={11} />
                     {t('ops.diagnosis.exportMarkdown')}
-                  </a>
+                  </button>
                 )}
               </div>
             </div>

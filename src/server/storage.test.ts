@@ -58,7 +58,7 @@ before(async () => {
   await mkdir(defaultDir, { recursive: true });
   await writeFile(path.join(defaultDir, 'state.json'), JSON.stringify({ version: 4, projects: [], runs: [], evaluations: [] }));
   ({ startServer } = await import('./main.js'));
-  const runtime = await startServer({ agent });
+  const runtime = await startServer({ agent, token: false });
   appServer = runtime.app.listen(0, '127.0.0.1');
   await new Promise<void>(resolve => appServer.once('listening', resolve));
   const address = appServer.address();

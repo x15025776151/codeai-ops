@@ -3,6 +3,17 @@ import type { Dict } from './zh.js';
 const en = {
   ops: {
     app: { name: 'Ops Diagnostics' },
+    auth: {
+      title: 'Enter access token',
+      hint: 'The Access token is printed in the terminal when the server starts. Copy and paste it here. It is stored in this browser only and attached to later requests automatically.',
+      label: 'Access token',
+      placeholder: 'Paste the token from the terminal',
+      submit: 'Continue',
+      verifying: 'Verifying…',
+      invalid: 'Invalid access token, please try again',
+      empty: 'Enter an access token',
+      network: 'Cannot reach the service, please retry later',
+    },
     nav: {
       diagnosis: 'Analysis & Diagnosis',
       repositories: 'Repositories',

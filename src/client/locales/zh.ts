@@ -3,6 +3,17 @@ type DictShape<T> = { readonly [K in keyof T]: T[K] extends string ? string : Di
 const zh = {
   ops: {
     app: { name: '运维诊断' },
+    auth: {
+      title: '输入访问令牌',
+      hint: '服务启动时会在终端打印 Access token，请复制粘贴到这里。令牌只保存在本机浏览器，后续请求会自动携带。',
+      label: '访问令牌',
+      placeholder: '粘贴启动终端中的令牌',
+      submit: '进入',
+      verifying: '正在验证…',
+      invalid: '访问令牌无效，请检查后重试',
+      empty: '请输入访问令牌',
+      network: '无法连接服务，请稍后重试',
+    },
     nav: {
       diagnosis: '分析与诊断',
       repositories: '仓库管理',

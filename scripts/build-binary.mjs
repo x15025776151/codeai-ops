@@ -33,6 +33,8 @@ await build({
   target: 'node20',
   outfile: bundlePath,
   external: ['cpu-features'],
+  banner: { js: 'globalThis.__opsImportMetaUrl = require("node:url").pathToFileURL(process.execPath).href;' },
+  define: { 'import.meta.url': '__opsImportMetaUrl' },
   logLevel: 'warning',
 });
 
@@ -85,10 +87,11 @@ copyFileSync(nodeBin, binPath);
 if (process.platform === 'darwin') {
   try { execFileSync('codesign', ['--remove-signature', binPath], { stdio: 'ignore' }); } catch { /* unsigned node builds */ }
 }
-execFileSync(process.execPath, [
+execFileSync(nodeBin, [
   path.join(root, 'node_modules/postject/dist/cli.js'),
   binPath, 'NODE_SEA_BLOB', path.join(distSea, 'sea-prep.blob'),
   '--sentinel-fuse', SENTINEL,
+  ...(process.platform === 'darwin' ? ['--macho-segment-name', 'NODE_SEA'] : []),
 ], { stdio: 'inherit' });
 if (process.platform === 'darwin') {
   try { execFileSync('codesign', ['--sign', '-', binPath], { stdio: 'inherit' }); } catch { /* ad-hoc signing is best effort */ }

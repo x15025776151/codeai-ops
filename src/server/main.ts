@@ -19,6 +19,7 @@ import { runToMarkdown } from './reportMarkdown.js';
 import { repoRoot } from './repository.js';
 import { createSecrets } from './secrets.js';
 import { assetBuffer, isSeaMode } from './assets.js';
+import { createApiToken, isAuthorized } from './auth.js';
 import { applyEnvBundle, analyzeEnvBundle, buildEnvBundle } from './envTransfer.js';
 import { publicResource, readSshHostFingerprint, validateResource, type SecretStore } from './connectors.js';
 import { TestEnvironmentService } from './testEnvironment.js';
@@ -62,8 +63,15 @@ function bindDataDir(dir: string) {
 }
 bindDataDir(dataDir);
 app.disable('x-powered-by');
+let apiToken: string | false = createApiToken();
+app.use('/api', (req, res, next) => {
+  if (apiToken === false || isAuthorized(req.headers.authorization, apiToken)) { next(); return; }
+  res.setHeader('WWW-Authenticate', 'Bearer');
+  res.status(401).json({ error: '未授权：请携带有效的访问令牌（启动终端打印的 Access token）' });
+});
 app.use(express.json({ limit: '2mb' }));
 app.get('/api/v1/health', (_req, res) => res.json({ status: 'ok', version: '1.0.0' }));
+app.get('/api/v1/auth/verify', (_req, res) => res.json({ data: { ok: true } }));
 app.post('/api/v1/projects/pick-directory', async (_req, res) => {
   try {
     const selectedPath = await pickDirectory('选择 Git 仓库目录');
@@ -632,7 +640,8 @@ function listenWithFallback(host: string, startPort: number, allowIncrement: boo
     attemptListen(startPort);
   });
 }
-export async function startServer(options: { listen?: boolean; restoreState?: boolean; agent?: DiagnosticAgentPort; secrets?: SecretStore } = {}) {
+export async function startServer(options: { listen?: boolean; restoreState?: boolean; agent?: DiagnosticAgentPort; secrets?: SecretStore; token?: string | false } = {}) {
+  if (options.token !== undefined) apiToken = options.token; // undefined 保持当前值，避免重复调用 startServer 的测试被重置
   configuredAgent = options.agent;
   if (options.secrets) { secrets = options.secrets; providedSecrets = true; }
   if (options.restoreState !== false) await restore();
@@ -645,6 +654,7 @@ export async function startServer(options: { listen?: boolean; restoreState?: bo
   if (host !== '127.0.0.1' && host !== 'localhost') {
     for (const ip of lanAddresses()) console.log(`  LAN: http://${ip}:${actualPort}`);
   }
+  if (apiToken !== false) console.log(`Access token: ${apiToken}`);
   openBrowser(`http://127.0.0.1:${actualPort}`);
   return { app, port: actualPort, server, projects, runs, secrets };
 }

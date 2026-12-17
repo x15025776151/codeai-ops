@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { AUTH_REQUIRED_EVENT, clearToken, readToken, verifyToken } from './auth.js';
 import { ActivityRail } from './components/ActivityRail.js';
+import { AuthGate } from './components/AuthGate.js';
 import { DiagnosisWorkspace } from './components/DiagnosisWorkspace.js';
 import { EnvironmentsPage } from './components/EnvironmentsPage.js';
 import { ModelSettingsPage } from './components/ModelSettingsPage.js';
@@ -13,6 +15,32 @@ import { useOpsApp } from './useOpsApp.js';
 import { useTheme } from './useTheme.js';
 
 export function App() {
+  const [auth, setAuth] = useState<'checking' | 'required' | 'ok'>(() => readToken() ? 'checking' : 'required');
+
+  useEffect(() => {
+    if (auth !== 'checking') return;
+    let cancelled = false;
+    void verifyToken(readToken())
+      .then(ok => {
+        if (cancelled) return;
+        if (ok) setAuth('ok');
+        else { clearToken(); setAuth('required'); }
+      })
+      .catch(() => { if (!cancelled) setAuth('required'); });
+    return () => { cancelled = true; };
+  }, [auth]);
+
+  useEffect(() => {
+    const handler = () => setAuth('required');
+    window.addEventListener(AUTH_REQUIRED_EVENT, handler);
+    return () => window.removeEventListener(AUTH_REQUIRED_EVENT, handler);
+  }, []);
+
+  if (auth !== 'ok') return <AuthGate verifying={auth === 'checking'} onAuthenticated={() => setAuth('ok')} />;
+  return <Workspace />;
+}
+
+function Workspace() {
   const ops = useOpsApp();
   const { theme, toggle: toggleTheme } = useTheme();
   const { t } = useTranslation();
