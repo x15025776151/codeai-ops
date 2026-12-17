@@ -1,6 +1,7 @@
 import { AnthropicMessagesProvider } from '@codeai/agent-core';
 import { AgentHost, createDefaultHostDeps, type AgentEventName, type AgentEventMap, type ModelProviderResolver } from '@codeai/agent-runtime';
 import type { AgentRunContext, DiagnosticAgentPort, ToolDenial } from './agent.js';
+import { log } from './log.js';
 import { agentSystemPrompt } from './prompts.js';
 import { parseReportJson } from './reportJson.js';
 import { TOOL_OPERATIONS, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
@@ -8,6 +9,8 @@ import { toolDescription } from './collectors/index.js';
 
 /** 运行时 0.7.0 `host/structuredOutput.ts` 的终止工具名（包入口没有导出这个常量）。 */
 const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
+/** 模型只吐文本没收尾时，同会话续跑要求补交结构化报告。 */
+const REPORT_REPAIR_PROMPT = '你刚才没有调用 StructuredOutput 工具，只输出了文本。请立即调用 StructuredOutput 工具一次，按它的 input schema 提交完整的最终报告对象（findings / gaps / nextSteps / changeDrafts），不要输出其他文本。';
 /** 这些工具的失败已走各自上报路径（collect 回调 / headlessRun 错误），不作为权限拒绝上报。 */
 const ALLOWED_TOOL_NAMES = new Set(['ops_collect', STRUCTURED_OUTPUT_TOOL]);
 /** 与运行时默认解析器（`defaults/modelResolver.ts`）相同的保守值：这里没有 providers.json 可读。 */
@@ -113,35 +116,69 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       if (!call || ALLOWED_TOOL_NAMES.has(call.name)) return;
       onDenied?.({ toolName: call.name, ...(call.input ? { toolInput: call.input } : {}), reason: event.result });
     };
+    // 会话收尾事件（close）在 task_complete 之后异步到达；同会话续跑前必须等本轮 close 落地，
+    // 否则上一轮的 close 会被新 headlessRun 当成「本轮提前退出」。续跑复用同一 sessionId，
+    // 所以按 close 计数而不是按 sessionId 是否出现过判断。
+    const closeCounts = new Map<string, number>();
+    let closeWaiters: Array<() => void> = [];
+    const onSessionClose = (event: AgentEventMap['close']) => {
+      if (!sessions.has(event.sessionId)) return;
+      closeCounts.set(event.sessionId, (closeCounts.get(event.sessionId) ?? 0) + 1);
+      const waiters = closeWaiters;
+      closeWaiters = [];
+      for (const resolve of waiters) resolve();
+    };
+    const waitForClose = async (id: string, expected: number) => {
+      while ((closeCounts.get(id) ?? 0) < expected) await new Promise<void>(resolve => closeWaiters.push(resolve));
+    };
     this.host.on('context_usage', onContextUsage);
     this.host.on('tool_use_start', onToolStart);
     this.host.on('tool_input_complete', onToolInput);
     this.host.on('tool_use_result', onToolResult);
-    const registerSession = (id: string) => { sessions.add(id); this.collectors.set(id, collect); };
+    this.host.on('close', onSessionClose);
+    let activeSession: string | undefined;
+    const registerSession = (id: string) => { activeSession = id; sessions.add(id); this.collectors.set(id, collect); };
+    const startSession = (nextPrompt: string) => this.host.headlessRun({
+      prompt: nextPrompt, projectPath: cwd || process.cwd(), abortSignal: signal, onSessionId: registerSession, onText,
+      ...(activeSession ? { sessionId: activeSession } : {}),
+      allowedTools: ['ops_collect'], readOnly: true,
+      // StructuredOutput 是运行时按 outputSchema 装配的交付通道，也走同一个工具闸：
+      // 不放行的话模型永远交不回结构化报告，只会一直撞「工具不可用」。
+      toolGate: name => name === 'ops_collect' || name === STRUCTURED_OUTPUT_TOOL ? { behavior: 'allow' } : { behavior: 'deny', message: 'Only the read-only diagnostic tool is available' },
+      policy: { reasoning: 'medium', readOnly: true },
+      outputSchema: { type: 'object', additionalProperties: false, properties: {
+        findings: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { cause: { type: 'string' }, confidence: { type: 'string', enum: ['low', 'medium', 'high'] }, evidenceIds: { type: 'array', items: { type: 'string' } } }, required: ['cause', 'confidence', 'evidenceIds'] } },
+        gaps: { type: 'array', items: { type: 'string' } }, nextSteps: { type: 'array', items: { type: 'string' } },
+        changeDrafts: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
+          title: { type: 'string' }, target: { type: 'string' }, proposal: { type: 'string' }, impact: { type: 'string' }, verification: { type: 'string' }, rollback: { type: 'string' },
+        }, required: ['title', 'target', 'proposal', 'impact', 'verification', 'rollback'] } },
+      }, required: ['findings', 'gaps', 'nextSteps', 'changeDrafts'] },
+      systemPrompt: agentSystemPrompt(context?.mode ?? 'incident'),
+    });
     try {
-      const result = await this.host.headlessRun({
-        prompt, projectPath: cwd || process.cwd(), abortSignal: signal, onSessionId: registerSession, onText,
-        allowedTools: ['ops_collect'], readOnly: true,
-        // StructuredOutput 是运行时按 outputSchema 装配的交付通道，也走同一个工具闸：
-        // 不放行的话模型永远交不回结构化报告，只会一直撞「工具不可用」。
-        toolGate: name => name === 'ops_collect' || name === STRUCTURED_OUTPUT_TOOL ? { behavior: 'allow' } : { behavior: 'deny', message: 'Only the read-only diagnostic tool is available' },
-        policy: { reasoning: 'medium', readOnly: true },
-        outputSchema: { type: 'object', additionalProperties: false, properties: {
-          findings: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { cause: { type: 'string' }, confidence: { type: 'string', enum: ['low', 'medium', 'high'] }, evidenceIds: { type: 'array', items: { type: 'string' } } }, required: ['cause', 'confidence', 'evidenceIds'] } },
-          gaps: { type: 'array', items: { type: 'string' } }, nextSteps: { type: 'array', items: { type: 'string' } },
-          changeDrafts: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
-            title: { type: 'string' }, target: { type: 'string' }, proposal: { type: 'string' }, impact: { type: 'string' }, verification: { type: 'string' }, rollback: { type: 'string' },
-          }, required: ['title', 'target', 'proposal', 'impact', 'verification', 'rollback'] } },
-        }, required: ['findings', 'gaps', 'nextSteps', 'changeDrafts'] },
-        systemPrompt: agentSystemPrompt(context?.mode ?? 'incident'),
-      });
-      return JSON.stringify(result.structured ?? parseReportJson(result.text));
+      let rounds = 0;
+      let result = await startSession(prompt);
+      for (;;) {
+        rounds++;
+        // 会话在没收尾（无 task_complete）前被关闭：引擎提前退出，不能当报告格式错误处理。
+        if (result.incomplete) {
+          log('warn', 'codeai.run.incomplete', { sessionId: activeSession });
+          throw new Error('引擎在采集过程中提前退出（未收到结构化报告）');
+        }
+        if (result.structured !== undefined) return JSON.stringify(result.structured);
+        try { return JSON.stringify(parseReportJson(result.text)); }
+        catch { log('warn', 'codeai.run.repair', { sessionId: activeSession, subtype: result.subtype, textLength: result.text.length }); }
+        signal.throwIfAborted();
+        if (activeSession) await waitForClose(activeSession, rounds);
+        result = await startSession(REPORT_REPAIR_PROMPT);
+      }
     } finally {
       signal.removeEventListener('abort', abort);
       this.host.off('context_usage', onContextUsage);
       this.host.off('tool_use_start', onToolStart);
       this.host.off('tool_input_complete', onToolInput);
       this.host.off('tool_use_result', onToolResult);
+      this.host.off('close', onSessionClose);
       const created = [...sessions];
       for (const id of created) this.collectors.delete(id);
       await Promise.all(created.map(id => this.host.dispose(id).catch(() => undefined)));

@@ -13,11 +13,15 @@ import type { ToolInput } from '../shared/contracts.js';
 const report = { findings: [{ cause: '连接池耗尽', confidence: 'high', evidenceIds: [] }], gaps: [], nextSteps: [], changeDrafts: [] };
 /** 注入模型解析器的测试不读「模型设置」，读了就说明装配顺序错了。 */
 const unusedSettings: OpsModelSettings = { resolveModel: async () => { throw new Error('model settings should not be read'); } };
-const scriptedModel = (script: ScriptStep[]): ModelProviderResolver => ({
-  async resolve() {
-    return { ref: { provider: createScriptedProvider(script, { api: 'faux' }), model: 'test-model', contextWindow: 200_000, maxOutputTokens: 32_000 }, tier: null, compactThreshold: 0.95 };
-  },
-});
+const scriptedModel = (script: ScriptStep[]): ModelProviderResolver => {
+  // 同一 agent 的多轮（含补交报告的续跑）共享同一份脚本进度。
+  const provider = createScriptedProvider(script, { api: 'faux' });
+  return {
+    async resolve() {
+      return { ref: { provider, model: 'test-model', contextWindow: 200_000, maxOutputTokens: 32_000 }, tier: null, compactThreshold: 0.95 };
+    },
+  };
+};
 async function withAgent(script: ScriptStep[], body: (agent: CodeAIDiagnosticAgent, home: string) => Promise<void>) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'ops-codeai-'));
   try { await body(new CodeAIDiagnosticAgent(home, unusedSettings, scriptedModel(script)), home); }
@@ -70,10 +74,45 @@ test('codeai engine reports per-request context usage including cache', async ()
   });
 });
 
-test('codeai engine rejects a turn without a JSON report', async () => {
-  await withAgent([{ text: '无法完成诊断' }], async (agent, home) => {
-    await assert.rejects(agent.run('订单接口超时', async () => '', new AbortController().signal, home), /报告不是 JSON 对象/);
+test('codeai engine asks the model to submit the structured report when the turn ends with plain text', async () => {
+  await withAgent([
+    { text: '无法直接给出结构化报告，先说明思路' },
+    { toolCalls: [{ name: 'StructuredOutput', input: report }] },
+  ], async (agent, home) => {
+    const result = await agent.run('订单接口超时', async () => '', new AbortController().signal, home);
+    assert.deepEqual(JSON.parse(result), report);
   });
+});
+
+test('codeai engine reports early session close as an engine failure', async () => {
+  await withAgent([], async (agent, home) => {
+    (agent as unknown as { host: { headlessRun: () => Promise<{ sessionId: string; text: string; incomplete: boolean }> } }).host.headlessRun = async () => ({ sessionId: 's-early', text: '采集中断', incomplete: true });
+    await assert.rejects(agent.run('订单接口超时', async () => '', new AbortController().signal, home), /引擎在采集过程中提前退出/);
+  });
+});
+
+test('codeai engine keeps asking for the report until the run is aborted', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'ops-codeai-'));
+  try {
+    const controller = new AbortController();
+    let requests = 0;
+    const provider: ModelProvider = {
+      api: 'faux',
+      async *stream(req) {
+        requests++;
+        if (requests >= 3) controller.abort();
+        yield { type: 'message_start', id: `m-${requests}`, model: req.model };
+        yield { type: 'text_delta', index: 0, text: '只是一段说明文字' };
+        yield { type: 'block_stop', index: 0 };
+        yield { type: 'message_stop', stopReason: 'end_turn', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+      },
+    };
+    const agent = new CodeAIDiagnosticAgent(home, unusedSettings, {
+      async resolve() { return { ref: { provider, model: 'test-model', contextWindow: 200_000, maxOutputTokens: 32_000 }, tier: null, compactThreshold: 0.95 }; },
+    });
+    await assert.rejects(agent.run('订单接口超时', async () => '', controller.signal, home), /Aborted|abort/i);
+    assert.equal(requests, 3);
+  } finally { await rm(home, { recursive: true, force: true }); }
 });
 
 test('concurrent runs keep their own collector mapped by session', async () => {
@@ -174,6 +213,8 @@ test('report JSON is read from fenced or annotated replies', () => {
   assert.deepEqual(parseReportJson('{"a":1}'), { a: 1 });
   assert.deepEqual(parseReportJson('```json\n{"a":1}\n```'), { a: 1 });
   assert.deepEqual(parseReportJson('报告如下：\n{"a":{"b":2}}\n以上。'), { a: { b: 2 } });
+  assert.deepEqual(parseReportJson('说明 {不是json} 结尾\n{"a":1}'), { a: 1 });
+  assert.deepEqual(parseReportJson('第一段 {"x":1} 报告 {"a":{"b":2}}'), { a: { b: 2 } });
   assert.throws(() => parseReportJson('没有报告'), /报告不是 JSON 对象/);
   assert.throws(() => parseReportJson('{"a":}'), /报告不是合法的 JSON/);
 });

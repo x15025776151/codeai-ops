@@ -266,6 +266,7 @@ test('diagnosis failures surface the real reason with a category', async () => {
   assert.equal(classifyDiagnosisError(Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' })), 'timeout');
   assert.equal(classifyDiagnosisError(new Error('fetch failed: ECONNREFUSED')), 'network');
   assert.equal(classifyDiagnosisError(new Error('报告不是合法的 JSON')), 'parse');
+  assert.equal(classifyDiagnosisError(new Error('引擎在采集过程中提前退出（未收到结构化报告）')), 'engine');
   assert.equal(classifyDiagnosisError(new Error('model unavailable')), 'engine');
   assert.equal(classifyDiagnosisError('unexpected string'), 'unknown');
   const run = createRun();
