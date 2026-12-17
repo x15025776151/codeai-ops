@@ -11,6 +11,7 @@ const KIND_BADGE: Record<Resource['kind'], string> = {
   postgresql: 'bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-400',
   redis: 'bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400',
   runtime: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400',
+  kubernetes: 'bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400',
 };
 
 const VALIDATION_KEYS: Record<string, string> = {
@@ -40,52 +41,67 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
       <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
         {ops.projects.map(item => {
           const formOpen = ops.environmentFormProject === item.id;
+          const groups = ['default', ...Array.from(new Set(item.resources.map(resource => resource.environment ?? 'default'))).filter(group => group !== 'default').sort()];
+          const selectedGroup = ops.resourceGroup.trim() || 'default';
           return (
             <article key={item.id} className={`${card} min-w-0 p-4`}>
               <h3 className="truncate text-sm font-semibold text-slate-800 dark:text-slate-200">{item.name}</h3>
               <p className="mt-1 break-all font-mono text-[10px] text-slate-400 dark:text-slate-500">{item.repositories.map(repository => repository.name).join(' · ')}</p>
 
-              <div className="mt-3 space-y-2">
-                {item.resources.map(resource => (
-                  <div key={resource.id} className="flex items-center gap-2.5 rounded-lg border border-slate-100 px-2.5 py-2 dark:border-slate-700/40">
-                    <span className={`flex h-7 w-16 shrink-0 items-center justify-center rounded-md font-mono text-[9px] font-medium ${KIND_BADGE[resource.kind]}`}>
-                      {resource.kind === 'runtime' ? 'RUNTIME' : resource.kind.toUpperCase()}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <b className="block truncate text-xs font-medium text-slate-700 dark:text-slate-200">{resource.name}</b>
-                      <small className="block truncate font-mono text-[10px] text-slate-400 dark:text-slate-500">
-                        {resource.host}:{resource.port} · {t('ops.common.connected')}
-                      </small>
+              <div className="mt-3 space-y-3">
+                {groups.map(group => {
+                  const resources = item.resources.filter(resource => (resource.environment ?? 'default') === group);
+                  return (
+                    <div key={group} className="space-y-2">
+                      <div className="flex items-center justify-between px-0.5">
+                        <span className="font-mono text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          {group === 'default' ? t('ops.environments.defaultGroup') : group}
+                        </span>
+                        <span className="font-mono text-[9px] text-slate-400 dark:text-slate-500">{resources.length}</span>
+                      </div>
+                      {resources.map(resource => (
+                        <div key={resource.id} className="flex items-center gap-2.5 rounded-lg border border-slate-100 px-2.5 py-2 dark:border-slate-700/40">
+                          <span className={`flex h-7 w-16 shrink-0 items-center justify-center rounded-md font-mono text-[9px] font-medium ${KIND_BADGE[resource.kind]}`}>
+                            {resource.kind === 'runtime' ? 'RUNTIME' : resource.kind.toUpperCase()}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <b className="block truncate text-xs font-medium text-slate-700 dark:text-slate-200">{resource.name}</b>
+                            <small className="block truncate font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                              {resource.host}:{resource.port} · {t('ops.common.connected')}
+                            </small>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              title={t('ops.environments.edit')}
+                              aria-label={t('ops.environments.edit')}
+                              disabled={ops.busy}
+                              className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:text-slate-500 dark:hover:bg-slate-700/50 dark:hover:text-slate-300"
+                              onClick={() => { ops.setEnvironmentFormProject(item.id); ops.editResource(resource); }}
+                            >
+                              <Pencil size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              title={t('ops.environments.deleteResource')}
+                              aria-label={t('ops.environments.deleteResource')}
+                              disabled={ops.busy}
+                              className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-slate-500 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                              onClick={() => void ops.removeResource(item.id, resource.id)}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                      {!resources.length && group === 'default' && (
+                        <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-[11px] leading-relaxed text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
+                          {t('ops.environments.emptyProject')}
+                        </div>
+                      )}
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        title={t('ops.environments.edit')}
-                        aria-label={t('ops.environments.edit')}
-                        disabled={ops.busy}
-                        className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:text-slate-500 dark:hover:bg-slate-700/50 dark:hover:text-slate-300"
-                        onClick={() => { ops.setEnvironmentFormProject(item.id); ops.editResource(resource); }}
-                      >
-                        <Pencil size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        title={t('ops.environments.deleteResource')}
-                        aria-label={t('ops.environments.deleteResource')}
-                        disabled={ops.busy}
-                        className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-slate-500 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
-                        onClick={() => void ops.removeResource(item.id, resource.id)}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-                {!item.resources.length && (
-                  <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-[11px] leading-relaxed text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
-                    {t('ops.environments.emptyProject')}
-                  </div>
-                )}
+                  );
+                })}
               </div>
 
               <button
@@ -117,7 +133,8 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       onChange={event => {
                         const next = event.target.value as typeof ops.resourceKind;
                         ops.setResourceKind(next);
-                        ops.setResourcePort(next === 'mysql' ? 3306 : next === 'postgresql' ? 5432 : next === 'redis' ? 6379 : next === 'runtime' ? 6060 : 22);
+                        ops.setResourcePort(next === 'mysql' ? 3306 : next === 'postgresql' ? 5432 : next === 'redis' ? 6379 : next === 'runtime' ? 6060 : next === 'kubernetes' ? 443 : 22);
+                        if (next === 'kubernetes') { ops.setResourceScheme('https'); ops.setResourceBasePath(''); }
                         ops.setVia('');
                         ops.setResourceValidation('');
                       }}
@@ -127,20 +144,38 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       <option value="postgresql">{t('ops.environments.kindPostgresql')}</option>
                       <option value="redis">{t('ops.environments.kindRedis')}</option>
                       <option value="runtime">{t('ops.environments.kindRuntime')}</option>
+                      <option value="kubernetes">{t('ops.environments.kindKubernetes')}</option>
                     </select>
+
+                    <div className="md:col-span-2">
+                      <input
+                        aria-label={t('ops.environments.environment')}
+                        className={input}
+                        list={`env-${item.id}`}
+                        placeholder={t('ops.environments.environmentPlaceholder')}
+                        value={ops.resourceGroup}
+                        onChange={event => ops.setResourceGroup(event.target.value)}
+                      />
+                      <datalist id={`env-${item.id}`}>
+                        {groups.map(group => <option key={group} value={group} />)}
+                      </datalist>
+                      <p className={`${hint} mt-1`}>{t('ops.environments.environmentHelp')}</p>
+                    </div>
 
                     <input aria-label={t('ops.environments.name')} className={input} placeholder={t('ops.environments.name')} value={ops.resourceName} onChange={event => ops.setResourceName(event.target.value)} required />
                     <input aria-label={t('ops.environments.host')} className={input} placeholder={t('ops.environments.host')} value={ops.resourceHost} onChange={event => ops.setResourceHost(event.target.value)} required />
                     <div className="grid grid-cols-[92px_minmax(0,1fr)] gap-2.5">
                       <input aria-label={t('ops.environments.port')} className={input} type="number" min="1" max="65535" value={ops.resourcePort} onChange={event => ops.setResourcePort(Number(event.target.value))} required />
-                      <input
-                        aria-label={t('ops.environments.username')}
-                        className={input}
-                        placeholder={ops.resourceKind === 'redis' ? t('ops.environments.usernameRedis') : ops.resourceKind === 'runtime' ? t('ops.environments.usernameRuntime') : t('ops.environments.username')}
-                        value={ops.resourceUser}
-                        onChange={event => ops.setResourceUser(event.target.value)}
-                        required={ops.resourceKind !== 'redis' && !(ops.resourceKind === 'runtime' && ops.resourceAuth !== 'basic')}
-                      />
+                      {ops.resourceKind !== 'kubernetes' && (
+                        <input
+                          aria-label={t('ops.environments.username')}
+                          className={input}
+                          placeholder={ops.resourceKind === 'redis' ? t('ops.environments.usernameRedis') : ops.resourceKind === 'runtime' ? t('ops.environments.usernameRuntime') : t('ops.environments.username')}
+                          value={ops.resourceUser}
+                          onChange={event => ops.setResourceUser(event.target.value)}
+                          required={ops.resourceKind !== 'redis' && !(ops.resourceKind === 'runtime' && ops.resourceAuth !== 'basic')}
+                        />
+                      )}
                     </div>
 
                     {ops.resourceKind === 'redis' && (
@@ -156,7 +191,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                         autoComplete="new-password"
                         className={`${input} md:col-span-2`}
                         type="password"
-                        placeholder={ops.editingResource ? t('ops.environments.secretKeep') : ops.resourceKind === 'runtime' ? t('ops.environments.secretRuntime') : t('ops.environments.secretDefault')}
+                        placeholder={ops.editingResource ? t('ops.environments.secretKeep') : ops.resourceKind === 'kubernetes' ? t('ops.environments.secretKubernetes') : ops.resourceKind === 'runtime' ? t('ops.environments.secretRuntime') : t('ops.environments.secretDefault')}
                         value={ops.resourceSecret}
                         onChange={event => ops.setResourceSecret(event.target.value)}
                         required={!ops.editingResource}
@@ -177,6 +212,21 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                         <p className={`${hint} md:col-span-2`}>{t('ops.environments.logsHelp')}</p>
                         <input className={`${input} md:col-span-2`} placeholder={t('ops.environments.units')} value={ops.units} onChange={event => ops.setUnits(event.target.value)} />
                       </>
+                    ) : ops.resourceKind === 'kubernetes' ? (
+                      <>
+                        <select aria-label={t('ops.environments.scheme')} className={input} value={ops.resourceScheme} onChange={event => ops.setResourceScheme(event.target.value as 'http' | 'https')}>
+                          <option value="http">http</option>
+                          <option value="https">https</option>
+                        </select>
+                        <input aria-label={t('ops.environments.kubernetesBasePath')} className={input} placeholder={t('ops.environments.kubernetesBasePath')} value={ops.resourceBasePath} onChange={event => ops.setResourceBasePath(event.target.value)} />
+                        <input aria-label={t('ops.environments.kubernetesNamespace')} className={input} placeholder={t('ops.environments.kubernetesNamespace')} value={ops.resourceNamespace} onChange={event => ops.setResourceNamespace(event.target.value)} required />
+                        <input aria-label={t('ops.environments.kubernetesWorkloads')} className={input} placeholder={t('ops.environments.kubernetesWorkloads')} value={ops.resourceWorkloads} onChange={event => ops.setResourceWorkloads(event.target.value)} />
+                        <p className={`${hint} md:col-span-2`}>{t('ops.environments.kubernetesWorkloadsHelp')}</p>
+                        <input aria-label={t('ops.environments.kubernetesTlsServerName')} className={input} placeholder={t('ops.environments.kubernetesTlsServerName')} value={ops.resourceTlsServerName} onChange={event => ops.setResourceTlsServerName(event.target.value)} />
+                        <p className={`${hint} md:col-span-2`}>{t('ops.environments.kubernetesHelp')}</p>
+                        <textarea aria-label={t('ops.environments.kubernetesCaCert')} className={`${textarea} min-h-20 font-mono md:col-span-2`} placeholder={t('ops.environments.kubernetesCaCert')} value={ops.resourceCaCert} onChange={event => ops.setResourceCaCert(event.target.value)} />
+                        <p className={`${hint} md:col-span-2`}>{t('ops.environments.kubernetesCaCertHelp')}</p>
+                      </>
                     ) : (
                       <>
                         <label className={`${label} space-y-1.5 md:col-span-2`}>
@@ -187,7 +237,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                             onChange={event => ops.setVia(event.target.value === 'direct' ? '' : event.target.value.slice(4))}
                           >
                             <option value="direct">{t('ops.environments.direct')}</option>
-                            {item.resources.filter(resource => resource.kind === 'ssh').map(resource => (
+                            {item.resources.filter(resource => resource.kind === 'ssh' && (resource.environment ?? 'default') === selectedGroup).map(resource => (
                               <option key={resource.id} value={`ssh:${resource.id}`}>{t('ops.environments.viaSsh', { name: resource.name })}</option>
                             ))}
                           </select>

@@ -16,6 +16,7 @@ const CATEGORY_STYLE: Record<TraceCategory, string> = {
   database: 'border-amber-200 text-amber-600 dark:border-amber-500/30 dark:text-amber-400',
   redis: 'border-rose-200 text-rose-600 dark:border-rose-500/30 dark:text-rose-400',
   runtime: 'border-violet-200 text-violet-600 dark:border-violet-500/30 dark:text-violet-400',
+  k8s: 'border-blue-200 text-blue-600 dark:border-blue-500/30 dark:text-blue-400',
   other: 'border-slate-200 text-slate-500 dark:border-slate-700/50 dark:text-slate-400',
 };
 
@@ -25,6 +26,7 @@ const CATEGORY_KEYS: Record<TraceCategory, string> = {
   database: 'categoryDatabase',
   redis: 'categoryRedis',
   runtime: 'categoryRuntime',
+  k8s: 'categoryKubernetes',
   other: 'categoryOther',
 };
 
@@ -44,6 +46,8 @@ const OPERATION_KEYS: Record<string, string> = {
   redis_read: 'opRedisRead',
   runtime_status: 'opRuntimeStatus',
   runtime_read: 'opRuntimeRead',
+  k8s_status: 'opK8sStatus',
+  k8s_read: 'opK8sRead',
 };
 
 const ROW = 'flex min-h-[34px] items-center gap-2.5 border-b border-slate-100 px-2.5 py-1.5 text-[11px] last:border-b-0 dark:border-slate-700/40';

@@ -5,7 +5,7 @@ import { CollectionTrace } from '../CollectionTrace.js';
 import { CONTEXT_WINDOW_TOKENS, contextUsage, formatTokens } from '../trace.js';
 import { ContextSidebar } from './ContextSidebar.js';
 import type { OpsState } from '../useOpsApp.js';
-import { btnPrimary, card, cardMuted, eyebrow, sectionTitle, textarea } from '../styles.js';
+import { btnPrimary, card, cardMuted, eyebrow, hint, input, sectionTitle, textarea } from '../styles.js';
 
 const CONFIDENCE_STYLE: Record<Report['findings'][number]['confidence'], string> = {
   high: 'border-emerald-200 text-emerald-600 dark:border-emerald-500/30 dark:text-emerald-400',
@@ -47,23 +47,37 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
 
         {!ops.run && (
           <form className={`${card} p-4`} onSubmit={ops.startDiagnosis}>
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700/50 dark:bg-obsidian-900">
-              {RUN_MODES.map(item => (
-                <button
-                  key={item}
-                  type="button"
-                  aria-pressed={ops.mode === item}
-                  onClick={() => ops.setMode(item)}
-                  className={`rounded-md px-3 py-1 text-[11px] font-medium transition-colors ${
-                    ops.mode === item
-                      ? 'bg-white text-blue-600 shadow-sm dark:bg-obsidian-700 dark:text-blue-400'
-                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700/50 dark:bg-obsidian-900">
+                {RUN_MODES.map(item => (
+                  <button
+                    key={item}
+                    type="button"
+                    aria-pressed={ops.mode === item}
+                    onClick={() => ops.setMode(item)}
+                    className={`rounded-md px-3 py-1 text-[11px] font-medium transition-colors ${
+                      ops.mode === item
+                        ? 'bg-white text-blue-600 shadow-sm dark:bg-obsidian-700 dark:text-blue-400'
+                        : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {item === 'incident' ? t('ops.diagnosis.modeIncident') : t('ops.diagnosis.modeGeneral')}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400" htmlFor="diagnosis-environment">
+                {t('ops.diagnosis.environmentLabel')}
+                <select
+                  id="diagnosis-environment"
+                  className={`${input} w-auto`}
+                  value={ops.environment}
+                  onChange={event => ops.setEnvironment(event.target.value)}
                 >
-                  {item === 'incident' ? t('ops.diagnosis.modeIncident') : t('ops.diagnosis.modeGeneral')}
-                </button>
-              ))}
+                  {ops.projectEnvironments.map(group => <option key={group} value={group}>{group}</option>)}
+                </select>
+              </label>
             </div>
+            <p className={`${hint} mt-1.5`}>{t('ops.diagnosis.environmentHelp')}</p>
             <label htmlFor="symptom" className="mt-4 block text-xs font-medium text-slate-600 dark:text-slate-300">
               {general ? t('ops.diagnosis.symptomLabelGeneral') : t('ops.diagnosis.symptomLabel')}
             </label>
@@ -129,6 +143,9 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
               </div>
               <div className="flex items-center">
                 <span className="rounded-md border border-slate-200 px-2 py-1 font-mono text-[10px] text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
+                  {t('ops.diagnosis.environmentBound', { environment: ops.run.environment ?? 'default' })}
+                </span>
+                <span className="ml-2 rounded-md border border-slate-200 px-2 py-1 font-mono text-[10px] text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
                   {t('ops.diagnosis.rounds', { count: Math.floor(ops.run.turns.length / 2) })}
                 </span>
                 {usage.contextTokens > 0 && (
@@ -239,7 +256,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
           </section>
         ) : null}
 
-        <CollectionTrace events={ops.events} resources={ops.project?.resources ?? []} running={running} general={general} />
+        <CollectionTrace events={ops.events} resources={ops.environmentResources} running={running} general={general} />
       </div>
 
       <ContextSidebar ops={ops} />

@@ -5,15 +5,17 @@ import pg from 'pg';
 import { Redis } from 'ioredis';
 import type { Project, Resource } from '../../shared/contracts.js';
 import { getRuntimeProvider } from '../runtimeProviders.js';
+import { validateKubernetesEndpoint, type K8sConnection } from '../kubernetesClient.js';
 import { openResourceConnection, type SecretStore } from './connection.js';
 
 /** 资源类型 → 对外展示字段表；新增资源类型只需补一行。 */
 const PUBLIC_KEYS: Record<Resource['kind'], readonly string[]> = {
-  ssh: ['id', 'kind', 'name', 'host', 'port', 'username', 'fingerprint', 'logs', 'units'],
-  mysql: ['id', 'kind', 'name', 'host', 'port', 'username', 'via', 'database'],
-  postgresql: ['id', 'kind', 'name', 'host', 'port', 'username', 'via', 'database'],
-  redis: ['id', 'kind', 'name', 'host', 'port', 'username', 'via', 'db'],
-  runtime: ['id', 'kind', 'name', 'host', 'port', 'username', 'provider', 'scheme', 'basePath', 'auth', 'via'],
+  ssh: ['id', 'kind', 'name', 'host', 'port', 'username', 'fingerprint', 'logs', 'units', 'environment'],
+  mysql: ['id', 'kind', 'name', 'host', 'port', 'username', 'via', 'database', 'environment'],
+  postgresql: ['id', 'kind', 'name', 'host', 'port', 'username', 'via', 'database', 'environment'],
+  redis: ['id', 'kind', 'name', 'host', 'port', 'username', 'via', 'db', 'environment'],
+  runtime: ['id', 'kind', 'name', 'host', 'port', 'username', 'provider', 'scheme', 'basePath', 'auth', 'via', 'environment'],
+  kubernetes: ['id', 'kind', 'name', 'host', 'port', 'scheme', 'basePath', 'namespace', 'workloads', 'tlsServerName', 'caCert', 'environment'],
 };
 
 export function publicResource(resource: Resource) {
@@ -47,6 +49,21 @@ const validators: { [K in Resource['kind']]: Validator<K> } = {
       await getRuntimeProvider(resource.provider).validate({ resource, host: connection.host, port: connection.port, ...(resource.auth === 'none' ? {} : { secret }), signal: signalWithTimeout });
       return { status: 'available', detail: '运行时诊断端点验证通过' };
     } finally { connection.close(); }
+  },
+  kubernetes: async (_project, resource, secret, _secrets, signal) => {
+    const connection: K8sConnection = {
+      scheme: resource.scheme,
+      host: resource.host,
+      port: resource.port,
+      basePath: resource.basePath,
+      namespace: resource.namespace,
+      ...(resource.caCert ? { caCert: resource.caCert } : {}),
+      ...(resource.tlsServerName ? { tlsServerName: resource.tlsServerName } : {}),
+      token: secret,
+      signal,
+    };
+    await validateKubernetesEndpoint(connection);
+    return { status: 'available', detail: 'Kubernetes Dashboard 认证与只读查询通过' };
   },
   mysql: (project, resource, secret, secrets, signal) => validateDatabase(project, resource, secret, secrets, signal),
   postgresql: (project, resource, secret, secrets, signal) => validateDatabase(project, resource, secret, secrets, signal),

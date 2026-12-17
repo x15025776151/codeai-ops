@@ -4,10 +4,11 @@ import { repoCollector } from './repo.js';
 import { runtimeCollector } from './runtime.js';
 import { sqlCollector } from './sql.js';
 import { sshCollector } from './ssh.js';
+import { kubernetesCollector } from './kubernetes.js';
 import type { Collector } from './types.js';
 
 /** 已注册的只读采集器：新增诊断源只需实现 Collector 并加入此表。 */
-export const COLLECTORS: readonly Collector[] = [repoCollector, sshCollector, sqlCollector, redisCollector, runtimeCollector];
+export const COLLECTORS: readonly Collector[] = [repoCollector, sshCollector, sqlCollector, redisCollector, runtimeCollector, kubernetesCollector];
 const REMOTE_COLLECTORS = COLLECTORS.filter(collector => collector.id !== 'repo');
 
 export function findRemoteCollector(resource: Resource, operation: ToolInput['operation']): Collector | undefined {

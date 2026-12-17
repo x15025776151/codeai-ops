@@ -16,19 +16,40 @@ export const repositoryUpdateInput = z.object({
   productionCommit: z.union([commitId, z.literal('')]).optional(),
 }).strict().refine(value => value.description !== undefined || value.productionCommit !== undefined, { message: '至少修改描述或生产 commit 一项' });
 export const projectInput = z.object({ name, repositories: z.array(repositoryInput).min(1).max(20) }).strict();
-const target = { name, host, port, username: name };
+export const DEFAULT_ENVIRONMENT = 'default';
+const environmentName = z.string().trim().min(1).max(40);
+const target = { name, host, port, username: name, environment: environmentName.default(DEFAULT_ENVIRONMENT) };
 const sqlTarget = { ...target, via: z.uuid().optional(), database: name };
-const redisTarget = { name, host, port, username: name.optional(), db: z.number().int().min(0).max(9999).optional(), via: z.uuid().optional() };
+const redisTarget = { name, host, port, username: name.optional(), db: z.number().int().min(0).max(9999).optional(), via: z.uuid().optional(), environment: environmentName.default(DEFAULT_ENVIRONMENT) };
 const runtimeBasePath = z.string().trim().min(1).max(120)
   .regex(/^\/[A-Za-z0-9_./-]*$/, '运行时诊断路径必须以 / 开头且只含安全字符')
   .refine(value => !value.split('/').includes('..'), '运行时诊断路径不能包含 ..');
-const runtimeTarget = { name, host, port, username: name.optional(), via: z.uuid().optional() };
+const runtimeTarget = { name, host, port, username: name.optional(), via: z.uuid().optional(), environment: environmentName.default(DEFAULT_ENVIRONMENT) };
+const k8sBasePath = z.string().trim().max(200)
+  .regex(/^(\/[A-Za-z0-9._-]+)*$/, 'basePath 必须以 / 开头（或留空）且只含安全字符')
+  .refine(value => !value.split('/').includes('..'), 'basePath 不能包含 ..')
+  .default('');
+const k8sNamespace = z.string().trim()
+  .regex(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/, 'namespace 必须为合法 DNS-1123 标签')
+  .default('default');
+const k8sWorkloadName = z.string().trim().regex(/^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/, '工作负载名称必须为合法 Kubernetes 名称');
+const k8sTarget = {
+  name, host, port,
+  scheme: z.enum(['http', 'https']).default('https'),
+  basePath: k8sBasePath,
+  namespace: k8sNamespace,
+  workloads: z.array(k8sWorkloadName).max(50).default([]),
+  tlsServerName: z.string().trim().regex(/^[a-zA-Z0-9._-]{1,253}$/).optional(),
+  caCert: z.string().trim().max(16384).optional(),
+  environment: environmentName.default(DEFAULT_ENVIRONMENT),
+};
 export const resourceInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ssh'), ...target, fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/), logs: z.array(logEntry).max(20).default([]), units: z.array(z.string().regex(/^[a-zA-Z0-9_.@:-]+\.service$/)).max(20).default([]) }).strict(),
   z.object({ kind: z.literal('mysql'), ...sqlTarget }),
   z.object({ kind: z.literal('postgresql'), ...sqlTarget }),
   z.object({ kind: z.literal('redis'), ...redisTarget }),
   z.object({ kind: z.literal('runtime'), ...runtimeTarget, provider: z.enum(RUNTIME_PROVIDER_IDS), scheme: z.enum(['http', 'https']).default('http'), basePath: runtimeBasePath.default('/debug/pprof'), auth: z.enum(['none', 'basic', 'bearer']).default('none') }).strict(),
+  z.object({ kind: z.literal('kubernetes'), ...k8sTarget }).strict(),
 ]);
 export const resourceRequest = z.object({ config: resourceInput, secret: z.string().min(1).max(1800).optional() }).strict();
 export const resourceValidationRequest = z.object({ config: resourceInput, secret: z.string().max(1800).optional() }).strict();
@@ -37,10 +58,10 @@ export const AGENT_ENGINES = ['claude', 'codeai'] as const;
 export type AgentEngineId = typeof AGENT_ENGINES[number];
 export const RUN_MODES = ['incident', 'general'] as const;
 export type RunMode = typeof RUN_MODES[number];
-export const runInput = z.object({ projectId: z.uuid(), symptom: z.string().trim().min(1).max(4000), modelConsent: z.literal(true), scenarioId: z.string().regex(/^[a-z0-9-]+$/).optional(), engine: z.enum(AGENT_ENGINES).optional(), mode: z.enum(RUN_MODES).optional() }).strict();
+export const runInput = z.object({ projectId: z.uuid(), symptom: z.string().trim().min(1).max(4000), modelConsent: z.literal(true), scenarioId: z.string().regex(/^[a-z0-9-]+$/).optional(), engine: z.enum(AGENT_ENGINES).optional(), mode: z.enum(RUN_MODES).optional(), environment: environmentName.default(DEFAULT_ENVIRONMENT) }).strict();
 export const runFollowupInput = z.object({ message: z.string().trim().min(1).max(4000) }).strict();
 export const REDIS_READ_COMMANDS = ['SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'GET', 'MGET', 'GETRANGE', 'TYPE', 'TTL', 'PTTL', 'STRLEN', 'EXISTS', 'HGET', 'HMGET', 'HLEN', 'LLEN', 'LRANGE', 'SCARD', 'SISMEMBER', 'ZCARD', 'ZSCORE', 'ZRANGE', 'XLEN', 'XRANGE', 'SLOWLOG', 'DBSIZE', 'MEMORY'] as const;
-export const TOOL_OPERATIONS = ['inventory', 'repo_search', 'repo_read', 'repo_diff', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read'] as const;
+export const TOOL_OPERATIONS = ['inventory', 'repo_search', 'repo_read', 'repo_diff', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read'] as const;
 export const HOST_READ_RECIPES = ['processes', 'sockets', 'disk', 'memory', 'load', 'sysinfo', 'systemd_status', 'journal', 'docker_ps', 'docker_stats', 'docker_logs', 'http_probe', 'list_logs', 'tail_log', 'grep_log'] as const;
 export const DATABASE_READ_SECTIONS = ['slow_queries', 'locks', 'activity', 'tables'] as const;
 export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(), repoId: z.string().trim().min(1).max(120).describe('Repository id or unique repository name from inventory; omit when only one repository is configured').optional(), argument: z.string().max(2048).optional() }).strict();
@@ -82,7 +103,7 @@ export type DiagnosticEvent = { seq: number; at: string } & (
   { type: 'usage'; usage: UsageSnapshot }
 );
 export type Evaluation = { passed: boolean; rootCauseMatched: boolean; evidenceMatched: boolean; details: string[] };
-export type Run = { id: string; projectId: string; symptom: string; engine: string; mode?: RunMode; scenarioId?: string; evaluation?: Evaluation; createdAt: string; status: RunStatus; events: DiagnosticEvent[]; turns?: ConversationTurn[] };
+export type Run = { id: string; projectId: string; symptom: string; engine: string; mode?: RunMode; environment?: string; scenarioId?: string; evaluation?: Evaluation; createdAt: string; status: RunStatus; events: DiagnosticEvent[]; turns?: ConversationTurn[] };
 export type RunSummary = Omit<Run, 'events'> & { eventCount: number; usage: UsageTotals };
 export type DiagnosticScenario = { id: string; title: string; description: string; symptoms: string[]; rootCauseTerms: string[][]; evidence: string[]; rootCause: string };
 export type TestEnvironmentStatus = { running: boolean; projectId?: string; resources: string[] };

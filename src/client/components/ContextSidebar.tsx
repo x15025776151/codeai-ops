@@ -133,7 +133,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
               >
                 <b className="block truncate text-xs font-medium text-slate-700 dark:text-slate-200">{item.symptom}</b>
                 <small className="mt-1 block text-[10px] text-slate-400 dark:text-slate-500">
-                  {new Date(item.createdAt).toLocaleString()} · {item.mode === 'general' ? t('ops.context.sessionModeGeneral') : t('ops.context.sessionModeIncident')} · {statusLabel(item.status)}
+                  {new Date(item.createdAt).toLocaleString()} · {item.mode === 'general' ? t('ops.context.sessionModeGeneral') : t('ops.context.sessionModeIncident')} · {item.environment ?? 'default'} · {statusLabel(item.status)}
                 </small>
                 {(item.usage.inputTokens + item.usage.outputTokens + item.usage.cacheReadTokens + item.usage.cacheWriteTokens) > 0 && (
                   <small className="mt-0.5 block font-mono text-[9px] text-slate-400 dark:text-slate-500">
@@ -170,7 +170,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
         <span className={eyebrow}>{t('ops.context.sourcesEyebrow')}</span>
         <h2 className={`${sectionTitle} mt-0.5`}>{t('ops.context.sourcesTitle')}</h2>
         <div className="mt-2">
-          {ops.project?.resources.length ? ops.project.resources.map(resource => (
+          {ops.environmentResources.length ? ops.environmentResources.map(resource => (
             <div key={resource.id} className="flex items-center gap-2.5 border-b border-slate-100 py-2 last:border-b-0 dark:border-slate-700/40">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-500 dark:bg-obsidian-700 dark:text-slate-300">
                 {resourceIcon(resource.kind)}
@@ -178,7 +178,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
               <div className="min-w-0">
                 <b className="block truncate text-xs font-medium text-slate-700 dark:text-slate-200">{resource.name}</b>
                 <small className="block truncate font-mono text-[9px] text-slate-400 dark:text-slate-500">
-                  {resource.kind.toUpperCase()} · {resource.host}:{resource.port} · {t('ops.common.verified')}
+                  {resource.kind.toUpperCase()} · {resource.environment ?? 'default'} · {resource.host}:{resource.port} · {t('ops.common.verified')}
                 </small>
               </div>
             </div>

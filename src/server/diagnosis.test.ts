@@ -293,7 +293,7 @@ test('failed collection returns the real reason and keeps the run completed', as
   const run = createRun();
   const ssh: Resource = {
     id: '11111111-1111-4111-8111-111111111111', kind: 'ssh', name: 'host', host: '127.0.0.1', port: 22, username: 'ops',
-    fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [],
+    fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [], environment: 'default',
   };
   const projectWithHost: Project = { ...project, resources: [ssh] };
   let failed = '';
@@ -339,7 +339,7 @@ test('collection emits tool_start with argument and correlates the outcome by ca
   const run = createRun();
   const ssh: Resource = {
     id: '11111111-1111-4111-8111-111111111111', kind: 'ssh', name: 'host', host: '127.0.0.1', port: 22, username: 'ops',
-    fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [],
+    fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [], environment: 'default',
   };
   const agent: DiagnosticAgentPort = {
     engine: 'test',
@@ -399,9 +399,9 @@ test('usage snapshots are emitted as events while the agent runs', async () => {
 
 const sshResource = (id: string, name = 'host'): Resource => ({
   id, kind: 'ssh', name, host: '127.0.0.1', port: 22, username: 'ops',
-  fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [],
+  fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [], environment: 'default',
 });
-const mysqlResource: Resource = { id: '22222222-2222-4222-8222-222222222222', kind: 'mysql', name: 'orders', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders' };
+const mysqlResource: Resource = { id: '22222222-2222-4222-8222-222222222222', kind: 'mysql', name: 'orders', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders', environment: 'default' };
 
 test('resolveResourceId matches id and unique name, reports clear error otherwise', () => {
   const first = sshResource('11111111-1111-4111-8111-111111111111', 'host');
@@ -501,4 +501,30 @@ test('report with only non-UUID evidenceIds degrades confidence to low', async (
   assert.deepEqual(emitted.report.findings[0].evidenceIds, []);
   assert.equal(emitted.report.findings[0].confidence, 'low');
   assert.equal(run.events.some(event => event.type === 'error'), false);
+});
+
+test('diagnosis inventory and resource resolution are scoped to the selected resource group', async () => {
+  const defaultHost = sshResource('11111111-1111-4111-8111-111111111111', 'host-default');
+  const prodHost: Resource = { ...sshResource('44444444-4444-4444-8444-444444444444', 'host-prod'), environment: 'prod' };
+  const prodDb: Resource = { ...mysqlResource, id: '55555555-5555-4555-8555-555555555555', name: 'orders-prod', environment: 'prod' };
+  const scopedProject: Project = { ...project, resources: [defaultHost, prodHost, prodDb] };
+  const run: Run = { ...createRun(), environment: 'prod' };
+  let inventoryExcerpt = '';
+  let crossEnvResult = '';
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run(_prompt, collect) {
+      inventoryExcerpt = (JSON.parse(await collect({ operation: 'inventory' })) as { excerpt: string }).excerpt;
+      crossEnvResult = await collect({ operation: 'host_read', resourceId: defaultHost.id, argument: 'load' });
+      return JSON.stringify(report);
+    },
+  };
+  const status = await diagnose(run, scopedProject, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  assert.equal(status, 'completed');
+  const resources = (JSON.parse(inventoryExcerpt) as { resources: Array<{ name: string }> }).resources;
+  assert.deepEqual(resources.map(resource => resource.name), ['host-prod', 'orders-prod']);
+  assert.match(crossEnvResult, /Invalid resourceId/);
+  assert.match(crossEnvResult, /host-prod/);
+  assert.doesNotMatch(crossEnvResult, /host-default/);
+  assert.equal(run.events.some(event => event.type === 'evidence' && event.evidence.operation === 'host_read'), false);
 });

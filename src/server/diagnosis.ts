@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, reportSchema, toolInput } from '../shared/contracts.js';
+import { type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, reportSchema, toolInput } from '../shared/contracts.js';
 import { RUNTIME_PROVIDERS } from '../shared/runtime.js';
+import { k8sReadActionNames } from '../shared/kubernetes.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import { resolveResourceId } from './collectors/index.js';
 import { repoCollector } from './collectors/repo.js';
@@ -62,15 +63,18 @@ function sanitizeEvidenceIds(candidate: unknown, evidenceIds: Set<string>): unkn
 
 export async function diagnose(run: Run, project: Project, agent: DiagnosticAgentPort, secrets: SecretStore, signal: AbortSignal, emit: (event: EventFields) => void, userMessage = run.symptom, isFollowup = false): Promise<RunStatus> {
   const evidenceIds = new Set(run.events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').map(event => event.evidence.id));
+  const environment = run.environment ?? DEFAULT_ENVIRONMENT;
+  const scopedProject: Project = { ...project, resources: project.resources.filter(resource => (resource.environment ?? DEFAULT_ENVIRONMENT) === environment) };
   const repositories = project.repositories.map(repository => ({
     id: repository.id, name: repository.name,
     ...(repository.description ? { description: repository.description } : {}),
     ...(repository.productionCommit ? { productionCommit: repository.productionCommit } : {}),
   }));
-  const inventory = project.resources.map(resource => {
+  const inventory = scopedProject.resources.map(resource => {
     const base = { id: resource.id, kind: resource.kind, name: resource.name, host: resource.host, port: resource.port };
     if (resource.kind === 'ssh') return { ...base, logs: resource.logs, units: resource.units };
     if (resource.kind === 'runtime') return { ...base, provider: resource.provider, scheme: resource.scheme, basePath: resource.basePath, auth: resource.auth, actions: RUNTIME_PROVIDERS[resource.provider].actions.map(action => action.name) };
+    if (resource.kind === 'kubernetes') return { ...base, scheme: resource.scheme, basePath: resource.basePath, namespace: resource.namespace, workloads: resource.workloads, actions: k8sReadActionNames() };
     if (resource.kind === 'redis') return { ...base, db: resource.db ?? 0 };
     return { ...base, database: resource.database };
   });
@@ -80,7 +84,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   const lastReport = [...run.events].reverse().find(event => event.type === 'report');
   const previousEvidence = run.events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').slice(-30).map(event => ({ ...event.evidence, excerpt: event.evidence.excerpt.slice(0, 2000) }));
   const prompt = buildPrompt({
-    mode, symptom: run.symptom, repositories, userMessage, isFollowup, history,
+    mode, symptom: run.symptom, repositories, environment, userMessage, isFollowup, history,
     lastReport: lastReport?.type === 'report' ? lastReport.report : null, previousEvidence,
   });
   if (!run.turns) run.turns = [];
@@ -112,7 +116,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       }
       let input = parsed.data;
       if (input.resourceId !== undefined) {
-        const resolution = resolveResourceId(project, input.resourceId);
+        const resolution = resolveResourceId(scopedProject, input.resourceId);
         if (!resolution.ok) {
           const message = excerpt(resolution.message, 1200);
           emit({ type: 'tool_error', operation: input.operation, resourceId: input.resourceId, message });
@@ -136,8 +140,8 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
           })) }; break;
           case 'repo_read':
           case 'repo_search':
-          case 'repo_diff': value = await repoCollector.collect(project, input, secrets, signal); break;
-          default: value = await collectRemote(project, input, secrets, signal);
+          case 'repo_diff': value = await repoCollector.collect(scopedProject, input, secrets, signal); break;
+          default: value = await collectRemote(scopedProject, input, secrets, signal);
         }
       } catch (error) {
         signal.throwIfAborted();

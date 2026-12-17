@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  DEFAULT_ENVIRONMENT,
   runInput,
   type AgentEngineId,
   type DiagnosticEvent,
@@ -57,11 +58,17 @@ export function useOpsApp() {
   const [engineDefault, setEngineDefault] = useState<AgentEngineId>('claude');
   const [engine, setEngine] = useState<AgentEngineId>('claude');
   const [mode, setMode] = useState<RunMode>('incident');
+  const [environment, setEnvironment] = useState(DEFAULT_ENVIRONMENT);
   const [modelApiKey, setModelApiKey] = useState('');
   const [modelBusy, setModelBusy] = useState(false);
   const [modelMessage, setModelMessage] = useState('');
   const [sessionPage, setSessionPage] = useState(1);
   const project = projects.find(item => item.id === selected);
+  const projectEnvironments = project
+    ? [DEFAULT_ENVIRONMENT, ...Array.from(new Set(project.resources.map(resource => resource.environment ?? DEFAULT_ENVIRONMENT))).filter(group => group !== DEFAULT_ENVIRONMENT).sort()]
+    : [DEFAULT_ENVIRONMENT];
+  const activeEnvironment = run?.environment ?? environment;
+  const environmentResources = (project?.resources ?? []).filter(resource => (resource.environment ?? DEFAULT_ENVIRONMENT) === activeEnvironment);
   const activeMode: RunMode = run ? (run.mode ?? 'incident') : mode;
   const general = activeMode === 'general';
   const projectSessions = sessions.filter(item => item.projectId === selected);
@@ -72,6 +79,7 @@ export function useOpsApp() {
   async function refresh() { setProjects(await request<Project[]>('/api/v1/projects')); }
   useEffect(() => { void refresh().catch(reason => setError(reason.message)); }, []);
   useEffect(() => { setSessionPage(1); }, [selected]);
+  useEffect(() => { if (!projectEnvironments.includes(environment)) setEnvironment(DEFAULT_ENVIRONMENT); }, [project, environment]);
   useEffect(() => { void request<RunSummary[]>('/api/v1/runs').then(setSessions).catch(reason => setError(reason.message)); }, [run?.id, run?.status]);
   useEffect(() => { void request<PublicModelConfig>('/api/v1/model-config').then(setModelConfig).catch(reason => setError(reason.message)); }, []);
   useEffect(() => { void request<{ default: AgentEngineId }>('/api/v1/agent-engine').then(result => { setEngineDefault(result.default); setEngine(result.default); }).catch(reason => setError(reason.message)); }, []);
@@ -146,7 +154,7 @@ export function useOpsApp() {
   async function startDiagnosis(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError(''); setEvents([]);
     try {
-      const input = runInput.parse({ projectId: selected, symptom, modelConsent, engine, mode });
+      const input = runInput.parse({ projectId: selected, symptom, modelConsent, engine, mode, environment });
       const created = await request<Run>('/api/v1/runs', { method: 'POST', body: JSON.stringify(input) });
       setRun(created); setSymptom(''); setModelConsent(false); setEvents(created.events); setFollowup('');
     } catch (reason) { setError(String(reason)); setBusy(false); }
@@ -223,6 +231,7 @@ export function useOpsApp() {
       setSelected(saved.projectId);
       setEngine(saved.engine === 'codeai' ? 'codeai' : 'claude');
       setMode(saved.mode ?? 'incident');
+      setEnvironment(saved.environment ?? DEFAULT_ENVIRONMENT);
       setRun(saved); setEvents(saved.events); setFollowup(''); setError('');
       setBusy(saved.status === 'running');
     } catch (reason) { setError(String(reason)); }
@@ -267,6 +276,7 @@ export function useOpsApp() {
     sessions, showModelSettings, setShowModelSettings,
     section, setSection, modelConfig, setModelConfig,
     engineDefault, engine, setEngine, mode, setMode,
+    environment, setEnvironment, projectEnvironments, activeEnvironment, environmentResources,
     modelApiKey, setModelApiKey, modelBusy, modelMessage,
     setModelMessage, sessionPage, setSessionPage,
     project, activeMode, general,

@@ -84,10 +84,11 @@ async function localForward(ssh: Client, target: Resource, signal: AbortSignal):
   return { server, host: '127.0.0.1', port: address.port };
 }
 export async function openResourceConnection(project: Project, resource: Exclude<Resource, Host>, secrets: SecretStore, signal: AbortSignal) {
-  if (!resource.via) {
+  const via = 'via' in resource ? resource.via : undefined;
+  if (!via) {
     return { host: resource.host, port: resource.port, close: () => undefined };
   }
-  const jump = project.resources.find((entry): entry is Host => entry.kind === 'ssh' && entry.id === resource.via);
+  const jump = project.resources.find((entry): entry is Host => entry.kind === 'ssh' && entry.id === via);
   if (!jump) throw new Error('所选 SSH 跳板机不存在，请重新选择');
   const ssh = await openSsh(jump, await secrets.get(jump.id), signal);
   try {

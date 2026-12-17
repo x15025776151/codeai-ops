@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile, writeFile, mkdir, cp, rm } from 'node:fs/promises';
 import type { Project, Resource, DiagnosticScenario, TestEnvironmentStatus, Evaluation, Run } from '../shared/contracts.js';
+import { DEFAULT_ENVIRONMENT } from '../shared/contracts.js';
 import type { SecretStore } from './connectors.js';
 
 type Exec = (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number; maxBuffer: number }) => Promise<{ stdout: string; stderr: string }>;
@@ -53,6 +54,7 @@ export class TestEnvironmentService {
     try {
       const project = JSON.parse(await readFile(path.join(this.home, 'environment.json'), 'utf8')) as Project;
       if (project.name !== 'Ops Desk Fault Lab' || !project.id || project.resources.length !== 4 || !Array.isArray(project.repositories)) return;
+      project.resources = project.resources.map(resource => ({ ...resource, environment: (resource as { environment?: string }).environment ?? DEFAULT_ENVIRONMENT })) as Resource[];
       this.persistedProject = project;
       this.labProjectIds.add(project.id);
       this.configs = {
@@ -101,10 +103,10 @@ export class TestEnvironmentService {
       await this.waitForHealthy();
       const seedPath = await this.prepareSeedRepository();
       const publicKey = await this.compose(['exec', '-T', 'ssh', 'cat', '/etc/ssh/ssh_host_ed25519_key.pub']);
-      const ssh: Extract<Resource, { kind: 'ssh' }> = { id: randomUUID(), kind: 'ssh', name: 'opsdemo-ssh', host: '127.0.0.1', port: 22222, username: 'opsdemo', fingerprint: hostFingerprint(publicKey), logs: ['/var/log/opsdemo/app.log'], units: [] };
-      const mysql: Extract<Resource, { kind: 'mysql' }> = { id: randomUUID(), kind: 'mysql', name: 'opsdemo-mysql', host: 'mysql', port: 3306, username: 'ops_readonly', database: 'opsdemo', via: ssh.id };
-      const postgres: Extract<Resource, { kind: 'postgresql' }> = { id: randomUUID(), kind: 'postgresql', name: 'opsdemo-postgres', host: 'postgres', port: 5432, username: 'ops_readonly', database: 'opsdemo', via: ssh.id };
-      const redis: Extract<Resource, { kind: 'redis' }> = { id: randomUUID(), kind: 'redis', name: 'opsdemo-redis', host: 'redis', port: 6379, username: 'default', via: ssh.id };
+      const ssh: Extract<Resource, { kind: 'ssh' }> = { id: randomUUID(), kind: 'ssh', name: 'opsdemo-ssh', host: '127.0.0.1', port: 22222, username: 'opsdemo', fingerprint: hostFingerprint(publicKey), logs: ['/var/log/opsdemo/app.log'], units: [], environment: DEFAULT_ENVIRONMENT };
+      const mysql: Extract<Resource, { kind: 'mysql' }> = { id: randomUUID(), kind: 'mysql', name: 'opsdemo-mysql', host: 'mysql', port: 3306, username: 'ops_readonly', database: 'opsdemo', via: ssh.id, environment: DEFAULT_ENVIRONMENT };
+      const postgres: Extract<Resource, { kind: 'postgresql' }> = { id: randomUUID(), kind: 'postgresql', name: 'opsdemo-postgres', host: 'postgres', port: 5432, username: 'ops_readonly', database: 'opsdemo', via: ssh.id, environment: DEFAULT_ENVIRONMENT };
+      const redis: Extract<Resource, { kind: 'redis' }> = { id: randomUUID(), kind: 'redis', name: 'opsdemo-redis', host: 'redis', port: 6379, username: 'default', via: ssh.id, environment: DEFAULT_ENVIRONMENT };
       const project: Project = { id: randomUUID(), name: 'Ops Desk Fault Lab', repositories: [{ id: randomUUID(), name: 'seed-project', path: seedPath }], resources: [ssh, mysql, postgres, redis] };
       const credentials: Array<[Resource, string]> = [[ssh, secrets.SSH_PASSWORD], [mysql, 'opsdemo-readonly-test'], [postgres, 'opsdemo-readonly-test'], [redis, secrets.REDIS_PASSWORD]];
       await Promise.all(credentials.map(([resource, secret]) => this.secretStore.set(resource.id, secret)));

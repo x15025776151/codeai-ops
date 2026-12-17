@@ -11,7 +11,7 @@ test('agent system prompt follows the run mode', () => {
 });
 
 test('both modes keep the shared read-only tool policy', () => {
-  const base = { symptom: '订单接口超时', repositories: [], userMessage: '订单接口超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [] };
+  const base = { symptom: '订单接口超时', repositories: [], environment: 'default', userMessage: '订单接口超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [] };
   for (const mode of ['incident', 'general'] as const) {
     const prompt = buildPrompt({ ...base, mode });
     assert.match(prompt, /Never use KEYS/, mode);
@@ -24,14 +24,14 @@ test('both modes keep the shared read-only tool policy', () => {
 });
 
 test('report schema requests structured change drafts', () => {
-  const prompt = buildPrompt({ mode: 'incident', symptom: '订单接口超时', repositories: [], userMessage: '订单接口超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [] });
+  const prompt = buildPrompt({ mode: 'incident', symptom: '订单接口超时', repositories: [], environment: 'default', userMessage: '订单接口超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [] });
   assert.match(prompt, /"changeDrafts":\[\{"title"/);
   assert.match(prompt, /"rollback"/);
 });
 
 test('prompt lists configured repositories with descriptions and repoId guidance', () => {
   const prompt = buildPrompt({
-    mode: 'general', symptom: '订单超时', userMessage: '订单超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [],
+    mode: 'general', symptom: '订单超时', environment: 'default', userMessage: '订单超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [],
     repositories: [{ id: 'r1', name: 'order-service', description: '订单履约' }, { id: 'r2', name: 'payment-service', productionCommit: 'abcdef1' }],
   });
   assert.match(prompt, /order-service/);
@@ -48,4 +48,10 @@ test('tool description and policy guide are aggregated from registered collector
   }
   const guide = toolPolicyGuide();
   for (const marker of ['host_read', 'sql_query', 'redis_read', 'runtime_read', 'list_logs']) assert.match(guide, new RegExp(marker), marker);
+});
+
+test('prompt states the selected resource group for first and follow-up turns', () => {
+  const base = { mode: 'incident' as const, symptom: '订单超时', repositories: [], environment: 'prod', userMessage: '订单超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [] };
+  assert.match(buildPrompt(base), /Selected resource group \(environment\): "prod"/);
+  assert.match(buildPrompt({ ...base, isFollowup: true }), /Selected resource group \(environment\): "prod"/);
 });

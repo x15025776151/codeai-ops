@@ -13,7 +13,7 @@ pnpm dev
 
 1. 在“仓库管理”中选择项目并添加本地 Git 代码仓，一个项目可包含多个代码仓。每个仓库可填写可选描述（服务职责、技术栈、与其他仓库的关系，帮助 Agent 在多仓间定位）并登记线上运行的生产 commit（可选，7–40 位十六进制 SHA），之后可在仓库管理中修改或清除。
 2. 按仓库显式触发扫描，查看技术栈、部署文件和数据服务线索。Agent 对仓库的只读能力包括 `repo_search`、`repo_read`（支持 `path:start-end` 行区间，单次输出上限 32 KiB）和 `repo_diff`（对比已登记的生产 commit 与 HEAD，可带路径过滤）；多仓库时通过 `repoId`（仓库 id 或唯一名称）指定目标仓库。
-3. 在“环境管理”里补充主机、数据库、Redis 和运行时诊断连接信息。只有经过只读连接检查的资源才会保存并提供给 Agent。
+3. 在“环境管理”里补充主机、数据库、Redis、运行时诊断和 Kubernetes Dashboard 连接信息。只有经过只读连接检查的资源才会保存并提供给 Agent。
 4. 在“模型设置”中配置兼容 Anthropic Messages API 的模型服务商、模型名和 API Key。
 5. 在“故障诊断”选择仓库，以自然语言描述现象并获取证据、诊断分析和建议。诊断台展示已验证环境，连接配置统一在环境管理中维护。
 6. 在同一会话中继续追问，查看每轮报告和累计证据。刷新后可从“诊断会话”恢复历史会话，也可选择“新建诊断”；已结束的会话可在侧栏直接删除，进行中的会话需等本轮结束。
@@ -25,6 +25,17 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 环境管理支持编辑已保存的资源，编辑时密码留空会保留当前凭据。保存前验证修改后的连接，修改 SSH 时还会验证依赖它的数据库与 Redis，全部通过后保存。诊断和环境修改在同一项目内互斥，避免采集中途更换连接信息。
 
 运行时诊断当前支持 Go 的 `net/http/pprof`：填写 http(s) 地址、诊断路径（默认 `/debug/pprof`）和认证方式（无认证 / Basic / Bearer）。保存前会请求 pprof 索引页校验连通性，失败不入库。Agent 只能调用 `runtime_status` 和 `runtime_read` 的固定动作（`heap`、`allocs`、`goroutine`、`block`、`mutex`），不能拼接任意路径或查询参数；heap / allocs 以 `?debug=1` 文本解析为按分配点聚合的 Top 列表。profile 是采样数据，结论需结合 SSH 主机内存、cgroup 与容器统计交叉验证。
+
+## Kubernetes 诊断
+
+支持通过官方 [Kubernetes Dashboard](https://github.com/kubernetes/dashboard) 的只读 API 接入集群：在“环境管理”选择「Kubernetes · Dashboard」，填写 Dashboard 地址（`https://`、主机、端口，默认 443，支持 `basePath`，例如 ingress 子路径 `/dashboard`）、要诊断的 namespace（默认 `default`）以及可选的相关工作负载名称（`workloads`，如 `order-service, payment-api`），并在凭据框粘贴登录 Dashboard 页面时使用的 Token。Dashboard 使用自签证书或私有 CA 时填写 CA 证书 PEM；通过 `kubectl port-forward` 或 IP 访问导致证书主机名不匹配时填写 TLS 主机名。保存前会请求 `/api/v1/namespace` 校验地址与 Token，失败不入库。
+
+- 范围过滤：一个 Kubernetes 资源绑定一个 namespace；namespace 内混有多个无关应用时，在 `workloads` 填写相关 Deployment / StatefulSet 名称（逗号或空格分隔，留空表示整个 namespace）。配置后 `k8s_status`、`pods`、`deployments`、`events`、`metrics` 只返回这些工作负载的数据：Pod 按名称及 `<workload>-` 前缀匹配（Deployment 的 `<name>-<rsHash>-<suffix>`、StatefulSet 的 `<name>-0`），Deployment 按名称精确匹配；`pod` / `logs` / `metrics <pod>` / `events <pod>` 对工作负载范围外的 Pod 直接拒绝。过滤在服务端完成，列表会附 `namespaceTotal` 供对照。
+
+- Token 获取：Dashboard 登录页使用的 ServiceAccount Token（`kubectl create token <sa> -n kubernetes-dashboard --duration=8h`，或从 Secret 读取）。Token 过期会返回 401，重新获取后在资源编辑中更新即可（Token 留空保留原凭据）。
+- 建议使用只读 ClusterRole：对 `pods`、`pods/log`、`events`、`deployments`、`nodes` 和 `metrics.k8s.io` 仅授予 `get`、`list`。
+- Agent 只能调用固定只读动作：`k8s_status`（连通性、命名空间数、异常 Pod 计数）与 `k8s_read`（`namespaces`、`pods`、`pod <pod>`、`events [pod]`、`logs <pod> [container] [previous]`、`deployments`、`nodes`、`metrics [pod]`）。路径与查询参数由服务端按模板拼接，模型无法注入任意 URL 或参数；只发送 GET 请求，不读取 Secret、不执行命令。
+- Dashboard 的 `/api/v1/...` 属于其内部接口，不同大版本路径或字段可能略有差异；若返回 404 或解析失败会给出明确提示。metrics 动作在未安装 metrics-server 或未启用时返回不可用说明。
 
 ## 模型兼容性
 
@@ -49,6 +60,7 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 - Redis 诊断提供 `redis_status`（INFO 概览）和 `redis_read`（单条白名单只读命令）。允许 SCAN/HSCAN/SSCAN/ZSCAN、GET/MGET/GETRANGE、TYPE/TTL/PTTL/STRLEN/EXISTS、HGET/HMGET/HLEN、LLEN/LRANGE、SCARD/SISMEMBER、ZCARD/ZSCORE/ZRANGE、XLEN/XRANGE、SLOWLOG GET、DBSIZE、MEMORY USAGE；禁止 KEYS、HGETALL/SMEMBERS 等无界全量导出、写入、脚本以及 CONFIG/CLIENT/MONITOR 管理命令。SCAN 的 COUNT 上限 200，LRANGE/ZRANGE 区间上限 100 个元素，XRANGE 必须带 COUNT（上限 50），标量值预览上限 4 KiB。SCAN 是增量游标，不是一致性快照，适合定位而非精确盘点。建议为诊断单独创建只读 ACL 用户（例如 `+@read -keys -monitor -config -client -eval -script -function`），代码白名单不能替代最小权限账号。
 - SSH 主机密钥通过 SHA256 指纹验证。数据库、Redis 和运行时诊断端点可选择直连或通过配置的 SSH 主机转发。
 - 运行时诊断只暴露固定动作与固定 profile 路径，模型无法注入任意 URL、路径或查询参数；请求拒绝重定向以免认证头被带走，响应有字节上限，单次请求 8 秒超时，并沿用统一的脱敏与 8 KiB 证据截断。pprof 端点通常无认证，建议仅在内网或网关鉴权后暴露。
+- Kubernetes 诊断只调用官方 Dashboard 的固定只读 GET 路径，动作与 Pod / 容器名称经正则白名单校验；请求拒绝重定向，单请求 8 秒超时并有字节上限（列表 JSON 512 KiB、日志抓取 256 KiB，日志摘要保留尾部 32 KiB），始终校验 TLS 证书（可选自签 CA），不回传 Token。Token 保存在系统密钥库。
 - 配置变更仅输出操作草案，不会自动执行。
 
 ## CodeAI 集成

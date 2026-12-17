@@ -5,8 +5,8 @@ import type { SecretStore, validateResource } from './connectors.js';
 import { saveResource } from './resourceService.js';
 
 function fixture() {
-  const ssh: Resource = { id: 'ssh', kind: 'ssh', name: 'host', host: 'old-host', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, logs: [], units: [] };
-  const database: Resource = { id: 'db', kind: 'mysql', name: 'orders', host: 'mysql', port: 3306, username: 'reader', database: 'orders', via: ssh.id };
+  const ssh: Resource = { id: 'ssh', kind: 'ssh', name: 'host', host: 'old-host', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, logs: [], units: [], environment: 'default' };
+  const database: Resource = { id: 'db', kind: 'mysql', name: 'orders', host: 'mysql', port: 3306, username: 'reader', database: 'orders', via: ssh.id, environment: 'default' };
   const project: Project = { id: 'project', name: 'test', repositories: [{ id: 'repo', name: 'repo', path: '/repo' }], resources: [ssh, database] };
   const credentials = new Map([['ssh', 'old-password'], ['db', 'db-password']]);
   const secrets: SecretStore = {
@@ -73,7 +73,7 @@ test('failed new-resource validation leaves no resource or credential', async ()
 
 test('runtime endpoint without auth saves without a credential', async () => {
   const { project, secrets, credentials } = fixture();
-  const runtime: Resource = { id: 'runtime', kind: 'runtime', name: 'go-api', host: '127.0.0.1', port: 6060, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none' };
+  const runtime: Resource = { id: 'runtime', kind: 'runtime', name: 'go-api', host: '127.0.0.1', port: 6060, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none', environment: 'default' };
   let validatedSecret: string | undefined;
   await saveResource(project, runtime, undefined, secrets, async () => undefined, async (_project, candidate, secret) => {
     assert.equal(candidate.kind, 'runtime');
@@ -87,7 +87,19 @@ test('runtime endpoint without auth saves without a credential', async () => {
 
 test('authenticated runtime endpoint still requires a credential', async () => {
   const { project, secrets } = fixture();
-  const runtime: Resource = { id: 'runtime', kind: 'runtime', name: 'go-api', host: '127.0.0.1', port: 6060, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'basic', username: 'ops' };
+  const runtime: Resource = { id: 'runtime', kind: 'runtime', name: 'go-api', host: '127.0.0.1', port: 6060, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'basic', username: 'ops', environment: 'default' };
   await assert.rejects(saveResource(project, runtime, undefined, secrets, async () => assert.fail('must not persist'), available), /请填写连接凭据/);
   assert.equal(project.resources.length, 2);
+});
+
+test('resource cannot use an SSH jump host from another resource group', async () => {
+  const { database, project, secrets } = fixture();
+  await assert.rejects(saveResource(project, { ...database, id: 'cross-group', name: 'orders-prod', environment: 'prod' }, 'db-password', secrets, async () => assert.fail('must not persist'), available), /同一资源组/);
+  assert.equal(project.resources.length, 2);
+});
+
+test('editing an SSH host cannot move it to another group while dependents remain', async () => {
+  const { ssh, project, secrets } = fixture();
+  await assert.rejects(saveResource(project, { ...ssh, environment: 'prod' }, '', secrets, async () => assert.fail('must not persist'), available), /依赖资源/);
+  assert.equal(project.resources[0], ssh);
 });

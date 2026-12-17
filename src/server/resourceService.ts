@@ -11,8 +11,10 @@ export async function saveResource(
 ) {
   const current = project.resources.find(resource => resource.id === candidate.id);
   if (current && current.kind !== candidate.kind) throw new Error('资源类型不能在编辑时修改');
-  if (candidate.kind !== 'ssh' && candidate.via && !project.resources.some(resource => resource.kind === 'ssh' && resource.id === candidate.via)) {
-    throw new Error('所选 SSH 跳板机不属于此项目');
+  if (candidate.kind !== 'ssh' && 'via' in candidate && candidate.via) {
+    const jump = project.resources.find((resource): resource is Extract<Resource, { kind: 'ssh' }> => resource.kind === 'ssh' && resource.id === candidate.via);
+    if (!jump) throw new Error('所选 SSH 跳板机不属于此项目');
+    if (jump.environment !== candidate.environment) throw new Error('SSH 跳板机必须与资源属于同一资源组');
   }
   const oldSecret = current ? await secrets.get(current.id).catch(() => undefined) : undefined;
   const nextSecret = submittedSecret || oldSecret;
@@ -30,7 +32,8 @@ export async function saveResource(
   };
   await validate(candidateProject, candidate, nextSecret ?? '', candidateSecrets, AbortSignal.timeout(12_000));
   if (candidate.kind === 'ssh' && current) {
-    const dependents = candidateProject.resources.filter(resource => resource.kind !== 'ssh' && resource.via === candidate.id);
+    const dependents = candidateProject.resources.filter(resource => resource.kind !== 'ssh' && 'via' in resource && resource.via === candidate.id);
+    if (dependents.some(resource => resource.environment !== candidate.environment)) throw new Error('修改资源组前请先将依赖资源调整到同一资源组');
     for (const resource of dependents) {
       try {
         await validate(candidateProject, resource, await secrets.get(resource.id), candidateSecrets, AbortSignal.timeout(12_000));

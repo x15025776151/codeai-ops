@@ -22,7 +22,7 @@ async function withServer(handler: (req: IncomingMessage, res: ServerResponse) =
 function context(server: Server, overrides: Partial<RuntimeContext['resource']> = {}): RuntimeContext {
   const { port } = server.address() as AddressInfo;
   return {
-    resource: { id: 'runtime', kind: 'runtime', name: 'go-api', host: '127.0.0.1', port, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none', ...overrides },
+    resource: { id: 'runtime', kind: 'runtime', name: 'go-api', host: '127.0.0.1', port, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none', environment: 'default', ...overrides },
     host: '127.0.0.1',
     port,
     signal: AbortSignal.timeout(5000),
@@ -48,7 +48,7 @@ test('returns null when the text is not a heap profile', () => {
 
 test('rejects unknown or multi-token actions before any request', async () => {
   const provider = getRuntimeProvider('go-pprof');
-  const ctx = { resource: { id: 'x', kind: 'runtime', name: 'n', host: '127.0.0.1', port: 1, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none' }, host: '127.0.0.1', port: 1, signal: AbortSignal.timeout(1000) } satisfies RuntimeContext;
+  const ctx = { resource: { id: 'x', kind: 'runtime', name: 'n', host: '127.0.0.1', port: 1, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none', environment: 'default' }, host: '127.0.0.1', port: 1, signal: AbortSignal.timeout(1000) } satisfies RuntimeContext;
   await assert.rejects(provider.read(ctx, 'cluster'), /Unknown runtime action/);
   await assert.rejects(provider.read(ctx, 'heap extra'), /exactly one action/);
   await assert.rejects(provider.read(ctx, ''), /exactly one action/);

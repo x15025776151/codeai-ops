@@ -322,3 +322,55 @@ test('legacy single-repository state migrates to a repositories array', async ()
   assert.equal('path' in migrated, false);
   assert.equal('productionCommit' in migrated, false);
 });
+
+test('runs bind the selected resource group and reject unknown groups', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const pprof = createServer((req, res) => {
+    if (req.url === '/debug/pprof/') { res.end('<html><title>/debug/pprof/</title> heap allocs goroutine</html>'); return; }
+    res.statusCode = 404; res.end('not found');
+  });
+  await new Promise<void>(resolve => pprof.listen(0, '127.0.0.1', resolve));
+  const port = (pprof.address() as { port: number }).port;
+  try {
+    const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
+    const project = projects[0];
+    const config = { kind: 'runtime', name: 'go-api-prod', host: '127.0.0.1', port, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none', environment: 'prod' };
+    const created = await fetch(`${url}/api/v1/projects/${project.id}/resources`, { method: 'POST', headers, body: JSON.stringify({ config }) });
+    assert.equal(created.status, 201);
+    const resource = (await created.json() as { data: Record<string, unknown> }).data;
+    assert.equal(resource.environment, 'prod');
+    const listed = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === project.id)!;
+    assert.equal(listed.resources.find(item => item.id === resource.id)?.environment, 'prod');
+
+    const unknown = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '未知资源组', modelConsent: true, environment: 'nope' }) });
+    assert.equal(unknown.status, 400);
+
+    const createdRun = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '生产环境诊断', modelConsent: true, environment: 'prod' }) });
+    assert.equal(createdRun.status, 202);
+    const run = (await createdRun.json() as { data: Run }).data;
+    assert.equal(run.environment, 'prod');
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const saved = (await (await fetch(`${url}/api/v1/runs/${run.id}`, { headers })).json() as { data: Run }).data;
+      if (saved.status !== 'running') { assert.equal(saved.status, 'completed'); return; }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw new Error('diagnosis timed out');
+  } finally { await new Promise<void>(resolve => pprof.close(() => resolve())); }
+});
+
+test('legacy resources and runs without an environment default to default', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const legacyProjectId = 'c5c0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a22';
+  const legacyPath = await realpath(repo);
+  const resource = { id: 'd6d0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a33', kind: 'mysql', name: 'legacy-db', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders' };
+  const legacyProject = { id: legacyProjectId, name: 'legacy-env', repositories: [{ id: 'e7e0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a44', name: 'legacy-env', path: legacyPath }], resources: [resource] };
+  const legacyRun = { id: 'f8f0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a55', projectId: legacyProjectId, symptom: '旧版诊断', engine: 'claude', createdAt: new Date().toISOString(), status: 'completed', events: [] };
+  // 等待上一轮诊断收尾时排队的 persist 落盘，避免它在本例写入 state.json 之后把文件覆盖回去
+  await new Promise(resolve => setTimeout(resolve, 100));
+  await writeFile(path.join(root, 'data/state.json'), JSON.stringify({ version: 3, projects: [legacyProject], runs: [legacyRun] }));
+  await startServer({ restoreState: true, agent });
+  const restoredProject = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === legacyProjectId)!;
+  assert.equal(restoredProject.resources[0].environment, 'default');
+  const restoredRun = (await (await fetch(`${url}/api/v1/runs/${legacyRun.id}`, { headers })).json() as { data: Run }).data;
+  assert.equal(restoredRun.environment, 'default');
+});

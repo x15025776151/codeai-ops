@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Project, Resource } from '../shared/contracts.js';
+import { DEFAULT_ENVIRONMENT } from '../shared/contracts.js';
 import type { RuntimeProviderId } from '../shared/runtime.js';
 
 export type ApiRequest = <T>(url: string, init?: RequestInit) => Promise<T>;
@@ -12,11 +13,15 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   setBusy: (busy: boolean) => void;
   setError: (error: string) => void;
 }) {
-  const [resourceKind, setResourceKind] = useState<'ssh' | 'mysql' | 'postgresql' | 'redis' | 'runtime'>('ssh');
+  const [resourceKind, setResourceKind] = useState<Resource['kind']>('ssh');
   const [resourceProvider, setResourceProvider] = useState<RuntimeProviderId>('go-pprof');
   const [resourceScheme, setResourceScheme] = useState<'http' | 'https'>('http');
   const [resourceBasePath, setResourceBasePath] = useState('/debug/pprof');
   const [resourceAuth, setResourceAuth] = useState<'none' | 'basic' | 'bearer'>('none');
+  const [resourceNamespace, setResourceNamespace] = useState('default');
+  const [resourceWorkloads, setResourceWorkloads] = useState('');
+  const [resourceTlsServerName, setResourceTlsServerName] = useState('');
+  const [resourceCaCert, setResourceCaCert] = useState('');
   const [resourceName, setResourceName] = useState('');
   const [resourceHost, setResourceHost] = useState('');
   const [resourcePort, setResourcePort] = useState(22);
@@ -31,6 +36,28 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [resourceValidation, setResourceValidation] = useState('');
   const [environmentFormProject, setEnvironmentFormProject] = useState('');
   const [editingResource, setEditingResource] = useState<Resource>();
+  const [resourceGroup, setResourceGroup] = useState(DEFAULT_ENVIRONMENT);
+
+  function buildConfig() {
+    const base = { kind: resourceKind, name: resourceName, host: resourceHost, port: resourcePort, environment: resourceGroup.trim() || DEFAULT_ENVIRONMENT };
+    if (resourceKind === 'kubernetes') {
+      return {
+        ...base,
+        scheme: resourceScheme,
+        basePath: resourceBasePath,
+        namespace: resourceNamespace.trim() || 'default',
+        workloads: resourceWorkloads.split(/[,\s]+/).map(item => item.trim()).filter(Boolean),
+        ...(resourceTlsServerName.trim() ? { tlsServerName: resourceTlsServerName.trim() } : {}),
+        ...(resourceCaCert.trim() ? { caCert: resourceCaCert.trim() } : {}),
+      };
+    }
+    const target = { ...base, username: resourceUser };
+    return resourceKind === 'ssh'
+      ? { ...target, fingerprint, logs: logs.split('\n').map(item => item.trim()).filter(Boolean), units: units.split(',').map(item => item.trim()).filter(Boolean) }
+      : resourceKind === 'runtime' ? { ...target, username: resourceUser.trim() || undefined, provider: resourceProvider, scheme: resourceScheme, basePath: resourceBasePath, auth: resourceAuth, ...(via ? { via } : {}) }
+      : resourceKind === 'redis' ? { ...target, username: resourceUser.trim() || undefined, db: resourceDb, ...(via ? { via } : {}) }
+      : { ...target, ...(via ? { via } : {}), database };
+  }
 
   async function addResource(event: React.FormEvent) {
     event.preventDefault();
@@ -38,12 +65,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     if (!targetProject) return;
     setBusy(true); setError('');
     try {
-      const base = { kind: resourceKind, name: resourceName, host: resourceHost, port: resourcePort, username: resourceUser };
-      const config = resourceKind === 'ssh'
-        ? { ...base, fingerprint, logs: logs.split('\n').map(item => item.trim()).filter(Boolean), units: units.split(',').map(item => item.trim()).filter(Boolean) }
-        : resourceKind === 'runtime' ? { ...base, username: resourceUser.trim() || undefined, provider: resourceProvider, scheme: resourceScheme, basePath: resourceBasePath, auth: resourceAuth, ...(via ? { via } : {}) }
-        : resourceKind === 'redis' ? { ...base, username: resourceUser.trim() || undefined, db: resourceDb, ...(via ? { via } : {}) }
-        : { ...base, ...(via ? { via } : {}), database };
+      const config = buildConfig();
       setResourceValidation('validating');
       await request(`/api/v1/projects/${targetProject.id}/resources`, { method: 'POST', body: JSON.stringify({ config, ...(resourceSecret ? { secret: resourceSecret } : {}) }) });
       await refresh(); resetResourceForm(); setEnvironmentFormProject('');
@@ -52,16 +74,25 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   function resetResourceForm() {
     setResourceKind('ssh'); setResourcePort(22); setEditingResource(undefined); setResourceName(''); setResourceHost(''); setResourceUser(''); setResourceSecret(''); setFingerprint(''); setLogs(''); setUnits(''); setVia(''); setDatabase(''); setResourceDb(0); setResourceValidation('');
     setResourceProvider('go-pprof'); setResourceScheme('http'); setResourceBasePath('/debug/pprof'); setResourceAuth('none');
+    setResourceNamespace('default'); setResourceWorkloads(''); setResourceTlsServerName(''); setResourceCaCert('');
+    setResourceGroup(DEFAULT_ENVIRONMENT);
   }
   function editResource(resource: Resource) {
     resetResourceForm();
     setEditingResource(resource);
-    setResourceKind(resource.kind); setResourceName(resource.name); setResourceHost(resource.host); setResourcePort(resource.port); setResourceUser(resource.username ?? '');
-    setVia(resource.kind === 'ssh' ? '' : resource.via ?? '');
+    setResourceKind(resource.kind); setResourceName(resource.name); setResourceHost(resource.host); setResourcePort(resource.port);
+    setResourceGroup(resource.environment ?? DEFAULT_ENVIRONMENT);
+    setResourceUser('username' in resource ? resource.username ?? '' : '');
+    setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' ? '' : resource.via ?? '');
     if (resource.kind === 'ssh') { setFingerprint(resource.fingerprint); setLogs(resource.logs.join('\n')); setUnits(resource.units.join(', ')); }
     if (resource.kind === 'mysql' || resource.kind === 'postgresql') setDatabase(resource.database);
     if (resource.kind === 'redis') setResourceDb(resource.db ?? 0);
     if (resource.kind === 'runtime') { setResourceProvider(resource.provider); setResourceScheme(resource.scheme); setResourceBasePath(resource.basePath); setResourceAuth(resource.auth); }
+    if (resource.kind === 'kubernetes') {
+      setResourceScheme(resource.scheme); setResourceBasePath(resource.basePath); setResourceNamespace(resource.namespace);
+      setResourceWorkloads(resource.workloads.join(', '));
+      setResourceTlsServerName(resource.tlsServerName ?? ''); setResourceCaCert(resource.caCert ?? '');
+    }
     setResourceSecret(''); setResourceValidation('');
   }
   async function updateResource(event: React.FormEvent) {
@@ -70,12 +101,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     if (!targetProject || !editingResource) return;
     setBusy(true); setResourceValidation('validating-edit'); setError('');
     try {
-      const base = { kind: resourceKind, name: resourceName, host: resourceHost, port: resourcePort, username: resourceUser };
-      const config = resourceKind === 'ssh'
-        ? { ...base, fingerprint, logs: logs.split('\n').map(item => item.trim()).filter(Boolean), units: units.split(',').map(item => item.trim()).filter(Boolean) }
-        : resourceKind === 'runtime' ? { ...base, username: resourceUser.trim() || undefined, provider: resourceProvider, scheme: resourceScheme, basePath: resourceBasePath, auth: resourceAuth, ...(via ? { via } : {}) }
-        : resourceKind === 'redis' ? { ...base, username: resourceUser.trim() || undefined, db: resourceDb, ...(via ? { via } : {}) }
-        : { ...base, ...(via ? { via } : {}), database };
+      const config = buildConfig();
       await request(`/api/v1/projects/${targetProject.id}/resources/${editingResource.id}`, { method: 'PUT', body: JSON.stringify({ config, ...(resourceSecret ? { secret: resourceSecret } : {}) }) });
       await refresh(); resetResourceForm(); setEnvironmentFormProject('');
     } catch (reason) { setError(String(reason)); setResourceValidation(String(reason)); }
@@ -98,7 +124,12 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     resourceScheme, setResourceScheme,
     resourceBasePath, setResourceBasePath,
     resourceAuth, setResourceAuth,
+    resourceNamespace, setResourceNamespace,
+    resourceWorkloads, setResourceWorkloads,
+    resourceTlsServerName, setResourceTlsServerName,
+    resourceCaCert, setResourceCaCert,
     resourceName, setResourceName,
+    resourceGroup, setResourceGroup,
     resourceHost, setResourceHost,
     resourcePort, setResourcePort,
     resourceUser, setResourceUser,

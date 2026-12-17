@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import express from 'express';
-import { AGENT_ENGINES, projectInput, repositoryInput, repositoryUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Repository, type Resource, type Run, type RunStatus, type RunSummary } from '../shared/contracts.js';
+import { AGENT_ENGINES, DEFAULT_ENVIRONMENT, projectInput, repositoryInput, repositoryUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Repository, type Resource, type Run, type RunStatus, type RunSummary } from '../shared/contracts.js';
 import { modelConfigInput } from '../shared/modelConfig.js';
 import { sumUsage } from '../shared/usage.js';
 import { claudeAgent, type DiagnosticAgentPort } from './agent.js';
@@ -223,7 +223,7 @@ app.post('/api/v1/projects/:id/resources/validate', async (req, res) => {
   if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
   try {
     const { config, secret } = resourceValidationRequest.parse(req.body);
-    if (config.kind !== 'ssh' && 'via' in config && config.via && !project.resources.some(resource => resource.kind === 'ssh' && resource.id === config.via)) throw new Error('The selected SSH jump host does not belong to this project');
+    if (config.kind !== 'ssh' && 'via' in config && config.via && !project.resources.some(resource => resource.kind === 'ssh' && resource.id === config.via && resource.environment === config.environment)) throw new Error('The selected SSH jump host does not belong to this project or environment');
     const candidate = { ...config, id: randomUUID() } as Resource;
     const result = await validateResource(project, candidate, secret ?? '', secrets, AbortSignal.timeout(12_000));
     res.json({ data: result });
@@ -352,6 +352,10 @@ app.post('/api/v1/runs', async (req, res) => {
     if (input.scenarioId && input.projectId !== environment.projectId) { res.status(403).json({ error: 'Scenarios can only be attached to the isolated test project' }); return; }
     const engine = input.engine ?? defaultEngine;
     const mode = input.mode ?? 'incident';
+    const selectedEnvironment = input.environment;
+    if (selectedEnvironment !== DEFAULT_ENVIRONMENT && !project.resources.some(resource => resource.environment === selectedEnvironment)) {
+      res.status(400).json({ error: '所选资源组不存在' }); return;
+    }
     if (input.scenarioId && mode !== 'incident') { res.status(400).json({ error: 'Scenarios require incident mode' }); return; }
     const modelError = await modelProblem(engine);
     if (modelError) { res.status(400).json({ error: modelError }); return; }
@@ -360,7 +364,7 @@ app.post('/api/v1/runs', async (req, res) => {
       const currentScenario = await environment.scenarioStatus() as { active?: string };
       if (currentScenario.active !== input.scenarioId) { res.status(409).json({ error: 'Inject and trigger this scenario before starting its evaluation' }); return; }
     }
-    const run: Run = { id: randomUUID(), projectId: project.id, symptom: input.symptom, engine, mode, ...(input.scenarioId ? { scenarioId: input.scenarioId } : {}), createdAt: eventTime(), status: 'running', events: [] };
+    const run: Run = { id: randomUUID(), projectId: project.id, symptom: input.symptom, engine, mode, environment: selectedEnvironment, ...(input.scenarioId ? { scenarioId: input.scenarioId } : {}), createdAt: eventTime(), status: 'running', events: [] };
     run.turns = [];
     const controller = new AbortController();
     runs.set(run.id, run);
@@ -441,11 +445,12 @@ const MAX_PERSISTED_RUNS = 100;
 type LegacyProject = Omit<Project, 'repositories'> & { path?: string; productionCommit?: string; repositories?: Repository[] };
 /** 旧版单仓库项目（顶层 path / productionCommit）迁移为 repositories 数组；其余结构不变。 */
 function migrateProject(raw: LegacyProject): Project | undefined {
-  const { path: legacyPath, productionCommit: legacyCommit, repositories: rawRepositories, ...rest } = raw;
+  const { path: legacyPath, productionCommit: legacyCommit, repositories: rawRepositories, resources: rawResources, ...rest } = raw;
   const repositories = Array.isArray(rawRepositories)
     ? rawRepositories
     : legacyPath ? [makeRepository({ name: raw.name, ...(legacyCommit ? { productionCommit: legacyCommit } : {}) }, legacyPath)] : [];
-  return { ...rest, repositories };
+  const resources = (rawResources ?? []).map(resource => ({ ...resource, environment: (resource as { environment?: string }).environment ?? DEFAULT_ENVIRONMENT })) as Resource[];
+  return { ...rest, resources, repositories };
 }
 function runSummary(run: Run): RunSummary {
   const { events, ...rest } = run;
@@ -486,6 +491,7 @@ async function restore() {
       if (reachable.length) projects.set(project.id, { ...project, repositories: reachable });
     }
     for (const run of state.runs) if (projects.has(run.projectId)) {
+      if (!run.environment) run.environment = DEFAULT_ENVIRONMENT;
       restoreConversation(run);
       if (run.status === 'running') {
         run.status = 'cancelled';

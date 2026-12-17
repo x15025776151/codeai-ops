@@ -9,6 +9,7 @@ const host: Extract<Resource, { kind: 'ssh' }> = {
   fingerprint: `SHA256:${'a'.repeat(43)}`,
   logs: ['/var/log/opsdemo/app.log', '/var/log/nginx', '/var/log/app-*.log'],
   units: ['api.service'],
+  environment: 'default',
 };
 const command = (operation: ToolInput['operation'], argument?: string) => hostCommand(host, { operation, ...(argument === undefined ? {} : { argument }) });
 
