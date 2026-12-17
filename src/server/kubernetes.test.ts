@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { test } from 'node:test';
-import { resourceInput, type Project, type Resource } from '../shared/contracts.js';
+import { resourceInput, resourceRequest, type Project, type Resource } from '../shared/contracts.js';
 import { findRemoteCollector } from './collectors/index.js';
 import { kubernetesCollector } from './collectors/kubernetes.js';
 import { k8sGet, readKubernetes, validateKubernetesEndpoint, type K8sConnection } from './kubernetesClient.js';
@@ -58,6 +58,11 @@ test('kubernetes resource schema accepts dashboard config and rejects unsafe inp
   assert.equal(scoped.kind === 'kubernetes' && scoped.workloads.join(','), 'web,checkout-api');
   const withPath = resourceInput.parse({ kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port: 8443, basePath: '/dashboard', caCert: '-----BEGIN CERTIFICATE-----\nabc' });
   assert.equal(withPath.kind === 'kubernetes' && withPath.basePath, '/dashboard');
+});
+
+test('resource request accepts long Kubernetes tokens', () => {
+  const parsed = resourceRequest.parse({ config: { kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port: 6443, api: 'apiserver' }, secret: 'x'.repeat(4000) });
+  assert.equal(parsed.secret?.length, 4000);
 });
 
 test('rejects unknown actions and invalid arguments before any request', async () => {
