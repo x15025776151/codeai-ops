@@ -13,7 +13,7 @@ export const K8S_READ_ACTIONS = [
   { name: 'deployments', args: '', summary: 'deployments: desired/ready/available replicas, images, conditions' },
   { name: 'nodes', args: '', summary: 'node readiness, pressure conditions, taints, capacity' },
   { name: 'metrics', args: '[pod]', summary: 'pod CPU/memory usage from metrics-server' },
-  { name: 'filelogs', args: '<pod> <container> <path>', summary: 'read a log file inside a pod container via constrained exec (kube-apiserver connection only; path must match the configured logFiles allowlist; pass a directory path to list its files)' },
+  { name: 'filelogs', args: '<pod> <container> <path>', summary: 'read a log file inside a pod container via constrained exec (kube-apiserver connection only; path must match the configured logFiles allowlist; a directory path, or a glob path reduced to its directory, lists files there)' },
 ] as const satisfies readonly K8sReadAction[];
 
 export type K8sReadActionName = typeof K8S_READ_ACTIONS[number]['name'];

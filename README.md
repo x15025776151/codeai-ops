@@ -41,8 +41,8 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 
 - API 类型选 `kube-apiserver`（字段 `api: apiserver`）：填写 apiserver 地址与端口（默认 `https`/`6443`），Token 使用同一 ServiceAccount Token。诊断使用标准 Kubernetes API（`/api/v1/namespaces/{ns}/pods`、`/apis/apps/v1/...`、`/apis/metrics.k8s.io/v1beta1/...`），保存前以 `GET /api/v1/namespaces/{ns}/pods?limit=1` 校验。
 - 可同时添加 Dashboard 与 kube-apiserver 两个资源（同一项目或同一资源组均可）；旧资源缺少 `api` 字段时按 `dashboard` 处理。
-- `logFiles`：每行一个容器内绝对路径，支持目录与 `*` / `?` 通配，仅 kube-apiserver 连接的 `filelogs` 动作使用。`filelogs <pod> <container> <path>` 通过 kube-apiserver 的 WebSocket exec（`v4.channel.k8s.io`）执行服务端固定的只读命令（`/bin/sh` 解析符号链接后校验位于白名单根目录下）：`<path>` 为具体文件时 `tail -n 200 | tail -c 32768`；`<path>` 为配置的目录（或 glob 条目的根目录）时列举其中的常规文件（最多 50 个，返回 `files` 列表），再用列表中的具体文件路径调用 `filelogs` 读取。不接受任意命令；无 `tty`、无 `stdin`，输出尾部上限 32 KiB，15 秒超时。
-- `filelogs` 需要 Token 具备 `pods/exec` 的 `create` 权限；建议使用仅授权目标 namespace 内 `pods/exec create` 与上述只读权限的专用 ServiceAccount Token。容器需要存在 `/bin/sh`（distroless / scratch 镜像不支持），执行失败详情通过 exec 错误通道返回。
+- `logFiles`：每行一个容器内绝对路径，支持目录与 `*` / `?` 通配，仅 kube-apiserver 连接的 `filelogs` 动作使用。`filelogs <pod> <container> <path>` 通过 kube-apiserver 的 WebSocket exec（`v4.channel.k8s.io`）执行服务端固定的只读命令（`/bin/sh` 解析符号链接后校验位于白名单根目录下）：`<path>` 为具体文件时 `tail -n 200 | tail -c 32768`；`<path>` 为配置的目录、glob 条目的根目录，或带通配符的路径（归约到其目录层级）时列举目录中的常规文件（最多 50 个，返回 `files` 列表），再用列表中的具体文件路径调用 `filelogs` 读取。不接受任意命令；无 `tty`、无 `stdin`，输出尾部上限 32 KiB，15 秒超时。
+- `filelogs` 需要 Token 具备 `pods/exec` 的 `create` 权限；建议使用仅授权目标 namespace 内 `pods/exec create` 与上述只读权限的专用 ServiceAccount Token。容器需要存在 `/bin/sh`（distroless / scratch 镜像不支持），执行失败时错误通道消息与容器内 stderr 一并返回；文件不是常规文件时提示改传目录路径重新列举。
 
 ## 模型兼容性
 

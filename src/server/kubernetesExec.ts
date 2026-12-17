@@ -14,17 +14,24 @@ const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const LIST_MARKER = '__OPS_FILES__';
 const LIST_LIMIT = 50;
 
-export type ContainerLogTarget = { entry: string; listing: boolean };
+export type ContainerLogTarget = { entry: string; listing: boolean; scriptPath: string };
 
-/** 校验容器内日志路径：命中白名单的具体文件/目录（运行时自动判断目录并列举），或等于 glob 条目的根目录（列举 glob 匹配文件）。 */
+/** 校验容器内日志路径：命中白名单的具体文件/目录；带 * / ? 的路径归约到其目录层级并列举该目录。 */
 export function resolveContainerLogPath(allowedEntries: readonly string[], candidate: string): ContainerLogTarget {
-  if (!candidate.startsWith('/') || !CONCRETE_LOG_PATH.test(candidate) || candidate.split('/').includes('..') || candidate.endsWith('/')) {
+  if (!candidate.startsWith('/') || candidate.split('/').includes('..') || candidate.endsWith('/')) {
     throw new Error(`Invalid container log path: ${candidate}`);
   }
+  if (GLOB.test(candidate)) {
+    const root = logStaticRoot(candidate);
+    const rootEntry = allowedEntries.find(item => logEntryMatches(item, root) || logStaticRoot(item) === root);
+    if (rootEntry) return { entry: rootEntry, listing: false, scriptPath: root };
+    throw new Error(`Log path not allowed. Configured container log entries: ${allowedEntries.join(', ') || '(none)'}. Pass a concrete log file path, or a configured directory path to list its files`);
+  }
+  if (!CONCRETE_LOG_PATH.test(candidate)) throw new Error(`Invalid container log path: ${candidate}`);
   const direct = allowedEntries.find(item => logEntryMatches(item, candidate));
-  if (direct) return { entry: direct, listing: false };
+  if (direct) return { entry: direct, listing: false, scriptPath: candidate };
   const rootEntry = allowedEntries.find(item => logStaticRoot(item) === candidate);
-  if (rootEntry) return { entry: rootEntry, listing: GLOB.test(rootEntry) };
+  if (rootEntry) return { entry: rootEntry, listing: GLOB.test(rootEntry), scriptPath: candidate };
   throw new Error(`Log path not allowed. Configured container log entries: ${allowedEntries.join(', ') || '(none)'}. Pass a concrete log file path, or a configured directory path to list its files`);
 }
 
@@ -36,9 +43,9 @@ export function containerLogScript(entry: string, listing: boolean) {
     : `case "$r" in ${shellQuote(root)}|${shellQuote(root)}/*) ;; *) echo "log path outside configured root ${root}" >&2; exit 4;; esac`;
   if (listing) {
     if (!SAFE_GLOB_ENTRY.test(entry) || !GLOB.test(entry)) throw new Error(`Invalid container log glob: ${entry}`);
-    return `p="$1"; r=$(readlink -f -- "$p" 2>/dev/null || printf '%s' "$p"); ${guard}; [ -d "$r" ] || { echo "not a directory: $p" >&2; exit 3; }; printf '${LIST_MARKER}\\n'; for f in ${entry}; do [ -f "$f" ] && printf '%s\\n' "$f"; done | sort -u | head -n ${LIST_LIMIT} | cut -c 1-400`;
+    return `p="$1"; r=$(readlink -f -- "$p" 2>/dev/null || printf '%s' "$p"); ${guard}; [ -d "$r" ] || { echo "not a directory: $p. Call filelogs with the directory path ${root} to list existing files" >&2; exit 3; }; printf '${LIST_MARKER}\\n'; for f in ${entry}; do [ -f "$f" ] && printf '%s\\n' "$f"; done | sort -u | head -n ${LIST_LIMIT} | cut -c 1-400`;
   }
-  return `p="$1"; r=$(readlink -f -- "$p" 2>/dev/null || printf '%s' "$p"); ${guard}; if [ -d "$r" ]; then printf '${LIST_MARKER}\\n'; find "$r" -maxdepth 1 -type f -print 2>/dev/null | sort -u | head -n ${LIST_LIMIT} | cut -c 1-400; exit 0; fi; [ -f "$r" ] || { echo "not a regular file: $p" >&2; exit 3; }; tail -n 200 -- "$r" | tail -c 32768`;
+  return `p="$1"; r=$(readlink -f -- "$p" 2>/dev/null || printf '%s' "$p"); ${guard}; if [ -d "$r" ]; then printf '${LIST_MARKER}\\n'; find "$r" -maxdepth 1 -type f -print 2>/dev/null | sort -u | head -n ${LIST_LIMIT} | cut -c 1-400; exit 0; fi; [ -f "$r" ] || { echo "not a regular file: $p. Call filelogs with the directory path ${root} to list existing files" >&2; exit 3; }; tail -n 200 -- "$r" | tail -c 32768`;
 }
 
 type Frame = { fin: boolean; opcode: number; payload: Buffer };
@@ -143,7 +150,7 @@ export function readContainerLogFile(
   query.append('command', '-c');
   query.append('command', containerLogScript(resolved.entry, resolved.listing));
   query.append('command', 'sh');
-  query.append('command', target.path);
+  query.append('command', resolved.scriptPath);
   query.set('container', target.container);
   query.set('stdout', 'true');
   query.set('stderr', 'true');
@@ -181,7 +188,11 @@ export function readContainerLogFile(
     const onAbort = () => fail(new Error('读取容器日志文件超时或已取消'));
 
     const resolveOutput = () => {
-      if (execError) { fail(new Error(execError)); return; }
+      if (execError) {
+        const detail = stderr.trim();
+        fail(new Error(detail ? `${execError}：${detail}` : execError));
+        return;
+      }
       if (!stdout && stderr) { fail(new Error(stderr.trim())); return; }
       if (stdout.startsWith(`${LIST_MARKER}\n`) || stdout.trim() === LIST_MARKER) {
         const files = stdout.slice(stdout.indexOf(LIST_MARKER) + LIST_MARKER.length).split('\n').map(line => line.trim()).filter(Boolean);

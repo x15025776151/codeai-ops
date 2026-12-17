@@ -582,6 +582,47 @@ test('filelogs keeps only the tail of oversized output and surfaces exec error c
   });
 });
 
+test('filelogs reduces a glob path to its directory level and lists files there', async () => {
+  const commands: string[][] = [];
+  await withExecServer((req, socket) => {
+    commands.push(new URL(req.url ?? '', 'http://placeholder').searchParams.getAll('command'));
+    socket.write(channelFrame(1, '__OPS_FILES__\n/aegis/logs/pdk-1.log\n/aegis/logs/pdk-2.log\n'));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    const conn = connection(server, { api: 'apiserver' });
+    const out = JSON.parse(await readKubernetes(conn, 'filelogs web-0 app /aegis/logs/pdk-*.log', 'shop', [], ['/aegis/logs/pdk-*.log']));
+    assert.equal(out.kind, 'directory');
+    assert.deepEqual(out.files, ['/aegis/logs/pdk-1.log', '/aegis/logs/pdk-2.log']);
+    assert.equal(commands[0][4], '/aegis/logs');
+    assert.match(commands[0][2], /if \[ -d "\$r" \]; then/);
+    assert.doesNotMatch(commands[0][2], /pdk-\*/);
+    await assert.rejects(
+      readKubernetes(conn, 'filelogs web-0 app /etc/pdk-*.log', 'shop', [], ['/aegis/logs/pdk-*.log']),
+      /Log path not allowed/,
+    );
+  });
+});
+
+test('filelogs merges exec stderr into non-zero exit errors', async () => {
+  await withExecServer((_req, socket) => {
+    socket.write(channelFrame(2, 'not a regular file: /aegis/logs/pdk-x.log. Call filelogs with the directory path /aegis/logs to list existing files\n'));
+    socket.write(channelFrame(3, JSON.stringify({ status: 'Failure', message: 'command terminated with non-zero exit code: ..., exit code 3' })));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    await assert.rejects(
+      readKubernetes(connection(server, { api: 'apiserver' }), 'filelogs web-0 app /aegis/logs/pdk-x.log', 'shop', [], ['/aegis/logs/pdk-*.log']),
+      error => {
+        const message = error instanceof Error ? error.message : '';
+        return /exit code 3/.test(message)
+          && /not a regular file: \/aegis\/logs\/pdk-x\.log/.test(message)
+          && /Call filelogs with the directory path \/aegis\/logs/.test(message);
+      },
+    );
+  });
+});
+
 test('filelogs reports exec RBAC failures from the upgrade response', async () => {
   await withServer((_req, res) => { res.statusCode = 403; res.end('forbidden'); }, async server => {
     await assert.rejects(
