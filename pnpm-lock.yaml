@@ -257,7 +257,7 @@ packages:
     engines: {node: '>=6.9.0'}
 
   '@codeai/agent-core@file:vendor/codeai-agent/codeai-agent-core-0.7.0.tgz':
-    resolution: {integrity: sha512-uxjyxfcfkz1Qxah1eXTETDKO75b7+a+gDFB6Pc1n6VHYQNqhAeazhanatCf1ubq/EZ8osecW0v8FHwGxIjEaCQ==, tarball: file:vendor/codeai-agent/codeai-agent-core-0.7.0.tgz}
+    resolution: {integrity: sha512-FA6ikEymDBfcM5zIwnew+4ImAiRQyTVSiw+xq1fY8al5UBWR009oiefM0Nds8cQpoCSCtFNn34sv1hmpUF3WoQ==, tarball: file:vendor/codeai-agent/codeai-agent-core-0.7.0.tgz}
     version: 0.7.0
 
   '@codeai/agent-runtime@file:vendor/codeai-agent/codeai-agent-runtime-0.7.0.tgz':

@@ -1,0 +1,27 @@
+{
+  "$comment": "由 scripts/update-vendored-agent.cjs 生成，请勿手改。更新流程见同目录 README.md。",
+  "generatedAt": "2026-12-08T02:12:28.003Z",
+  "version": "0.7.0",
+  "source": {
+    "repo": "CodeAI-Agent",
+    "commit": "9a4ef34944e0c7cc48da5cb0764dc5850ea1ad58",
+    "dirty": true,
+    "note": "打包时源码工作区有未提交改动，tgz 内容无法由上述 commit 完全复现"
+  },
+  "packages": [
+    {
+      "name": "@codeai/agent-core",
+      "version": "0.7.0",
+      "file": "codeai-agent-core-0.7.0.tgz",
+      "sha256": "99363bd01555d40330938ee956ffa9bcd28484577085d08d324ccfbcfee9da1b",
+      "bytes": 132170
+    },
+    {
+      "name": "@codeai/agent-runtime",
+      "version": "0.7.0",
+      "file": "codeai-agent-runtime-0.7.0.tgz",
+      "sha256": "610d543f1be09ed6930b03c64fe1149b5aa735ca00ff199b8b8e53b3727f1246",
+      "bytes": 272674
+    }
+  ]
+}

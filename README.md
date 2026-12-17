@@ -74,7 +74,7 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 
 `src/server/diagnosis.ts` 依赖 `DiagnosticAgentPort`，连接器只暴露 `src/shared/contracts.ts` 中定义的诊断工具契约。当前包含 Claude Agent SDK 和 vendored CodeAI Agent Runtime 两个适配器，便于后续改接 CodeAI 的 `IAgentService` / `AgentEventMap`。原型的项目管理、环境管理、模型密钥和诊断记录都独立于 CodeAI 服务运行。
 
-CodeAI 适配器（`src/server/codeaiAgent.ts`）直接驱动 `@codeai/agent-runtime` 的 `AgentHost`，不经过 `codeai-web-cc` 的 `CodeAIRuntimeService` / `IAgentService`；两边共用同一套内核库，但 vendored 版本目前不同步（本项目 0.7.0，`codeai-web-cc` 0.1.0）。
+CodeAI 适配器（`src/server/codeaiAgent.ts`）直接驱动 `@codeai/agent-runtime` 的 `AgentHost`，不经过 `codeai-web-cc` 的 `CodeAIRuntimeService` / `IAgentService`；两边共用同一套内核库，vendored 版本与 `codeai-web-cc` 同步（均为 0.7.0，同一构建；来源记录见 `vendor/codeai-agent/MANIFEST.json`）。
 
 多轮上下文由原型持久化和重建，各引擎共用相同会话结构。每轮发送原始现象、最近 12 条对话、最新完整报告和最近 30 条证据摘要，每条摘要最多 2000 字符。完整历史保留在本地。旧版单轮记录可继续追问，服务重启后中断的会话可恢复继续。
 
