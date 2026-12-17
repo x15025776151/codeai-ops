@@ -37,7 +37,7 @@ export const REDIS_READ_COMMANDS = ['SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'GET', 'M
 export const TOOL_OPERATIONS = ['inventory', 'repo_search', 'repo_read', 'repo_diff', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read'] as const;
 export const HOST_READ_RECIPES = ['processes', 'sockets', 'disk', 'memory', 'load', 'sysinfo', 'systemd_status', 'journal', 'docker_ps', 'docker_stats', 'docker_logs', 'http_probe', 'list_logs', 'tail_log', 'grep_log'] as const;
 export const DATABASE_READ_SECTIONS = ['slow_queries', 'locks', 'activity', 'tables'] as const;
-export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.uuid().optional(), argument: z.string().max(2048).optional() }).strict();
+export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(), argument: z.string().max(2048).optional() }).strict();
 export const changeDraftSchema = z.union([
   z.string().max(1800),
   z.object({

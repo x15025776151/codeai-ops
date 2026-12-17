@@ -1,4 +1,4 @@
-import type { Resource, ToolInput } from '../../shared/contracts.js';
+import type { Project, Resource, ToolInput } from '../../shared/contracts.js';
 import { redisCollector } from './redis.js';
 import { repoCollector } from './repo.js';
 import { runtimeCollector } from './runtime.js';
@@ -12,6 +12,21 @@ const REMOTE_COLLECTORS = COLLECTORS.filter(collector => collector.id !== 'repo'
 
 export function findRemoteCollector(resource: Resource, operation: ToolInput['operation']): Collector | undefined {
   return REMOTE_COLLECTORS.find(collector => collector.supports(resource) && collector.operations.includes(operation));
+}
+
+export type ResourceResolution =
+  | { ok: true; id: string }
+  | { ok: false; message: string };
+
+/** 按 id 精确匹配优先；否则按资源名唯一匹配；失败时返回含可用资源清单的可读错误。 */
+export function resolveResourceId(project: Project, raw: string): ResourceResolution {
+  const byId = project.resources.find(resource => resource.id === raw);
+  if (byId) return { ok: true, id: byId.id };
+  const byName = project.resources.filter(resource => resource.name === raw);
+  if (byName.length === 1) return { ok: true, id: byName[0].id };
+  const available = project.resources.map(resource => `${resource.id} (${resource.kind}, ${resource.name})`).join('; ') || 'none';
+  const reason = byName.length > 1 ? `is ambiguous (${byName.length} resources share this name)` : 'was not found';
+  return { ok: false, message: `Unknown resourceId "${raw.slice(0, 120)}" ${reason}. Pass the resource id from inventory. Available resources: ${available}` };
 }
 
 /** 工具说明按采集器聚合：每个采集器只描述自己的操作与边界。 */

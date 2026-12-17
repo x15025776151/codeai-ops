@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, reportSchema, toolInput } from '../shared/contracts.js';
 import { RUNTIME_PROVIDERS } from '../shared/runtime.js';
 import type { DiagnosticAgentPort } from './agent.js';
+import { resolveResourceId } from './collectors/index.js';
 import { repoCollector } from './collectors/repo.js';
 import { collectRemote, type SecretStore } from './connectors.js';
 import { log } from './log.js';
@@ -47,6 +48,18 @@ function turnSummary(report: Report, mode: RunMode): string {
   return `本轮${mode === 'general' ? '分析' : '诊断'}完成：${report.findings.length} 项发现、${report.nextSteps.length} 个后续步骤`;
 }
 
+/** 模型可能给出非证据 ID（幻觉/自编号），解析前先按本轮真实证据集合清洗，避免 UUID 校验整轮失败。 */
+function sanitizeEvidenceIds(candidate: unknown, evidenceIds: Set<string>): unknown {
+  if (!candidate || typeof candidate !== 'object' || !Array.isArray((candidate as { findings?: unknown }).findings)) return candidate;
+  return {
+    ...(candidate as Record<string, unknown>),
+    findings: (candidate as { findings: unknown[] }).findings.map(finding => {
+      if (!finding || typeof finding !== 'object' || !Array.isArray((finding as { evidenceIds?: unknown }).evidenceIds)) return finding;
+      return { ...finding, evidenceIds: (finding as { evidenceIds: unknown[] }).evidenceIds.filter(id => typeof id === 'string' && evidenceIds.has(id)) };
+    }),
+  };
+}
+
 export async function diagnose(run: Run, project: Project, agent: DiagnosticAgentPort, secrets: SecretStore, signal: AbortSignal, emit: (event: EventFields) => void, userMessage = run.symptom, isFollowup = false): Promise<RunStatus> {
   const evidenceIds = new Set(run.events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').map(event => event.evidence.id));
   const productionRevision = project.productionCommit ?? null;
@@ -86,12 +99,23 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       signal.throwIfAborted();
       const parsed = toolInput.safeParse(raw);
       if (!parsed.success) {
-        const message = excerpt(parsed.error.issues.map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; '), 1200);
+        const rawResourceId = typeof (raw as { resourceId?: unknown })?.resourceId === 'string' ? (raw as { resourceId: string }).resourceId : undefined;
+        const suffix = rawResourceId !== undefined ? ` (resourceId received: "${excerpt(rawResourceId, 120)}")` : '';
+        const message = excerpt(parsed.error.issues.map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; '), 1200) + suffix;
         const operation = typeof (raw as { operation?: unknown })?.operation === 'string' ? String((raw as { operation: string }).operation) : 'unknown';
         emit({ type: 'tool_error', operation, message });
         return `Invalid tool input: ${message}`;
       }
-      const input = parsed.data;
+      let input = parsed.data;
+      if (input.resourceId !== undefined) {
+        const resolution = resolveResourceId(project, input.resourceId);
+        if (!resolution.ok) {
+          const message = excerpt(resolution.message, 1200);
+          emit({ type: 'tool_error', operation: input.operation, resourceId: input.resourceId, message });
+          return `Invalid resourceId for ${input.operation}: ${message}`;
+        }
+        input = { ...input, resourceId: resolution.id };
+      }
       const callId = randomUUID();
       const argument = input.argument ? excerpt(input.argument, 300) : undefined;
       emit({ type: 'tool_start', callId, operation: input.operation, ...(input.resourceId ? { resourceId: input.resourceId } : {}), ...(argument ? { argument } : {}) });
@@ -125,7 +149,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     flushText();
     signal.throwIfAborted();
     if (result.length > 65_536) throw new Error('Report too large');
-    const report = reportSchema.parse(parseReportJson(result));
+    const report = reportSchema.parse(sanitizeEvidenceIds(parseReportJson(result), evidenceIds));
     for (const finding of report.findings) {
       finding.evidenceIds = finding.evidenceIds.filter(id => evidenceIds.has(id));
       if (!finding.evidenceIds.length) finding.confidence = 'low';

@@ -6,9 +6,11 @@ import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Project, Report, Run, Resource, ToolInput } from '../shared/contracts.js';
+import { toolInput } from '../shared/contracts.js';
 import { appendEvent, classifyDiagnosisError, diagnose, restoreConversation } from './diagnosis.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import type { SecretStore } from './connectors.js';
+import { resolveResourceId } from './collectors/index.js';
 
 const report: Report = { findings: [{ cause: '数据库连接池耗尽', confidence: 'high', evidenceIds: [] }], gaps: ['待确认影响范围'], nextSteps: ['检查连接泄漏'], changeDrafts: ['调整前记录当前配置'] };
 const secrets: SecretStore = { get: async () => '', set: async () => undefined, delete: async () => undefined };
@@ -295,4 +297,110 @@ test('usage snapshots are emitted as events while the agent runs', async () => {
   const usage = run.events.filter(event => event.type === 'usage');
   assert.equal(usage.length, 2);
   assert.deepEqual(usage[1].usage, { inputTokens: 3000, cacheReadTokens: 4000, outputTokens: 60 });
+});
+
+const sshResource = (id: string, name = 'host'): Resource => ({
+  id, kind: 'ssh', name, host: '127.0.0.1', port: 22, username: 'ops',
+  fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [],
+});
+const mysqlResource: Resource = { id: '22222222-2222-4222-8222-222222222222', kind: 'mysql', name: 'orders', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders' };
+
+test('resolveResourceId matches id and unique name, reports clear error otherwise', () => {
+  const first = sshResource('11111111-1111-4111-8111-111111111111', 'host');
+  const duplicate = sshResource('33333333-3333-4333-8333-333333333333', 'host');
+  const projectWithResources: Project = { ...project, resources: [first, duplicate, mysqlResource] };
+  assert.deepEqual(resolveResourceId(projectWithResources, first.id), { ok: true, id: first.id });
+  assert.deepEqual(resolveResourceId(projectWithResources, 'orders'), { ok: true, id: mysqlResource.id });
+  const ambiguous = resolveResourceId(projectWithResources, 'host');
+  assert.equal(ambiguous.ok, false);
+  if (!ambiguous.ok) {
+    assert.match(ambiguous.message, /ambiguous/);
+    assert.match(ambiguous.message, /Available resources:/);
+  }
+  const missing = resolveResourceId(project, 'nope');
+  assert.equal(missing.ok, false);
+  if (!missing.ok) assert.match(missing.message, /not found/);
+});
+
+test('toolInput accepts non-UUID resourceId and rejects empty string', () => {
+  assert.equal(toolInput.safeParse({ operation: 'host_read', resourceId: 'opsdemo-ssh' }).success, true);
+  assert.equal(toolInput.safeParse({ operation: 'host_read', resourceId: '' }).success, false);
+  assert.equal(toolInput.safeParse({ operation: 'host_read', resourceId: 'x'.repeat(121) }).success, false);
+});
+
+test('unknown resourceId returns actionable failure instead of Invalid UUID', async () => {
+  const run = createRun();
+  const host = sshResource('11111111-1111-4111-8111-111111111111');
+  let collected = '';
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run(_prompt, collect) {
+      collected = await collect({ operation: 'host_read', resourceId: 'opsdemo-ssh' });
+      return JSON.stringify(report);
+    },
+  };
+  const status = await diagnose(run, { ...project, resources: [host] }, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  assert.equal(status, 'completed');
+  assert.match(collected, /Unknown resourceId "opsdemo-ssh"/);
+  assert.match(collected, /Available resources:/);
+  const error = run.events.find(event => event.type === 'tool_error');
+  assert.ok(error?.type === 'tool_error');
+  assert.doesNotMatch(error.message, /Invalid UUID/);
+  assert.match(error.message, /Available resources:/);
+});
+
+test('resourceId given as unique resource name resolves to the resource UUID in events', async () => {
+  const run = createRun();
+  const host = sshResource('11111111-1111-4111-8111-111111111111', 'opsdemo-ssh');
+  let collected = '';
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run(_prompt, collect) {
+      collected = await collect({ operation: 'log_tail', resourceId: 'opsdemo-ssh', argument: '/etc/passwd' });
+      return JSON.stringify(report);
+    },
+  };
+  const status = await diagnose(run, { ...project, resources: [host] }, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  assert.equal(status, 'completed');
+  const start = run.events.find(event => event.type === 'tool_start');
+  assert.ok(start?.type === 'tool_start');
+  assert.equal(start.resourceId, host.id);
+  const error = run.events.find(event => event.type === 'tool_error' && event.callId);
+  assert.ok(error?.type === 'tool_error');
+  assert.equal(error.resourceId, host.id);
+  assert.match(error.message, /Log path not allowed/);
+  assert.doesNotMatch(error.message, /Invalid UUID|Unknown resourceId/);
+  assert.doesNotMatch(collected, /Invalid UUID|Unknown resourceId/);
+});
+
+test('report parsing drops non-UUID evidenceIds instead of failing the turn', async () => {
+  const run = createRun();
+  const evidenceId = 'bcba9a46-7791-4b25-939b-9c464c0d702b';
+  appendEvent(run, { type: 'evidence', evidence: { id: evidenceId, at: run.createdAt, operation: 'inventory', excerpt: 'ok' } });
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    run: async () => JSON.stringify({ ...report, findings: [{ ...report.findings[0], evidenceIds: ['evidence-1', evidenceId, 'not-a-uuid'] }] }),
+  };
+  const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
+  assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit), 'completed');
+  const emitted = run.events.filter(event => event.type === 'report').at(-1);
+  assert.ok(emitted?.type === 'report');
+  assert.deepEqual(emitted.report.findings[0].evidenceIds, [evidenceId]);
+  assert.equal(emitted.report.findings[0].confidence, 'high');
+  assert.equal(run.events.some(event => event.type === 'error'), false);
+});
+
+test('report with only non-UUID evidenceIds degrades confidence to low', async () => {
+  const run = createRun();
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    run: async () => JSON.stringify({ ...report, findings: [{ ...report.findings[0], evidenceIds: ['evidence-1', 'fake'] }] }),
+  };
+  const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
+  assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit), 'completed');
+  const emitted = run.events.filter(event => event.type === 'report').at(-1);
+  assert.ok(emitted?.type === 'report');
+  assert.deepEqual(emitted.report.findings[0].evidenceIds, []);
+  assert.equal(emitted.report.findings[0].confidence, 'low');
+  assert.equal(run.events.some(event => event.type === 'error'), false);
 });

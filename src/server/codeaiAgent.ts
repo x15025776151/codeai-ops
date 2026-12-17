@@ -52,7 +52,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       type: 'object', additionalProperties: false,
       properties: {
         operation: { type: 'string', enum: [...TOOL_OPERATIONS] },
-        resourceId: { type: 'string' }, argument: { type: 'string', maxLength: 2048 },
+        resourceId: { type: 'string', description: 'Resource id (UUID) copied exactly from the inventory list. Omit for repository operations.' }, argument: { type: 'string', maxLength: 2048 },
       }, required: ['operation'],
     };
     this.host = new AgentHost({
