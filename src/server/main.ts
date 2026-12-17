@@ -440,7 +440,7 @@ app.get('/', async (_req, res) => {
 });
 app.use('/src', express.static(path.join(here, '../client')));
 app.use('/assets', express.static(path.join(here, '../../public-build/assets')));
-const STATE_VERSION = 3;
+const STATE_VERSION = 4;
 const MAX_PERSISTED_RUNS = 100;
 type LegacyProject = Omit<Project, 'repositories'> & { path?: string; productionCommit?: string; repositories?: Repository[] };
 /** 旧版单仓库项目（顶层 path / productionCommit）迁移为 repositories 数组；其余结构不变。 */
@@ -449,7 +449,12 @@ function migrateProject(raw: LegacyProject): Project | undefined {
   const repositories = Array.isArray(rawRepositories)
     ? rawRepositories
     : legacyPath ? [makeRepository({ name: raw.name, ...(legacyCommit ? { productionCommit: legacyCommit } : {}) }, legacyPath)] : [];
-  const resources = (rawResources ?? []).map(resource => ({ ...resource, environment: (resource as { environment?: string }).environment ?? DEFAULT_ENVIRONMENT })) as Resource[];
+  const resources = (rawResources ?? []).map(resource => {
+    const normalized = { ...resource, environment: (resource as { environment?: string }).environment ?? DEFAULT_ENVIRONMENT };
+    if (normalized.kind !== 'kubernetes') return normalized as Resource;
+    const k8s = normalized as { api?: string; logFiles?: string[] };
+    return { ...normalized, api: k8s.api ?? 'dashboard', logFiles: k8s.logFiles ?? [] } as Resource;
+  });
   return { ...rest, resources, repositories };
 }
 function runSummary(run: Run): RunSummary {

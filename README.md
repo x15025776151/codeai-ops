@@ -32,10 +32,17 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 
 - 范围过滤：一个 Kubernetes 资源绑定一个 namespace；namespace 内混有多个无关应用时，在 `workloads` 填写相关 Deployment / StatefulSet 名称（逗号或空格分隔，留空表示整个 namespace）。配置后 `k8s_status`、`pods`、`deployments`、`events`、`metrics` 只返回这些工作负载的数据：Pod 按名称及 `<workload>-` 前缀匹配（Deployment 的 `<name>-<rsHash>-<suffix>`、StatefulSet 的 `<name>-0`），Deployment 按名称精确匹配；`pod` / `logs` / `metrics <pod>` / `events <pod>` 对工作负载范围外的 Pod 直接拒绝。过滤在服务端完成，列表会附 `namespaceTotal` 供对照。
 
-- Token 获取：Dashboard 登录页使用的 ServiceAccount Token（`kubectl create token <sa> -n kubernetes-dashboard --duration=8h`，或从 Secret 读取）。Token 过期会返回 401，重新获取后在资源编辑中更新即可（Token 留空保留原凭据）。
-- 建议使用只读 ClusterRole：对 `pods`、`pods/log`、`events`、`deployments`、`nodes` 和 `metrics.k8s.io` 仅授予 `get`、`list`。
-- Agent 只能调用固定只读动作：`k8s_status`（连通性、命名空间数、异常 Pod 计数）与 `k8s_read`（`namespaces`、`pods`、`pod <pod>`、`events [pod]`、`logs <pod> [container] [previous]`、`deployments`、`nodes`、`metrics [pod]`）。路径与查询参数由服务端按模板拼接，模型无法注入任意 URL 或参数；只发送 GET 请求，不读取 Secret、不执行命令。
+- Token 获取：Dashboard 登录页或 ServiceAccount 的 Token（`kubectl create token <sa> -n kubernetes-dashboard --duration=8h`，或从 Secret 读取）。Token 过期会返回 401，重新获取后在资源编辑中更新即可（Token 留空保留原凭据）。
+- 建议使用只读 ClusterRole：对 `pods`、`pods/log`、`events`、`deployments`、`nodes`、`namespaces` 和 `metrics.k8s.io` 仅授予 `get`、`list`。
+- Agent 只能调用固定只读动作：`k8s_status`（连通性、命名空间数、异常 Pod 计数）与 `k8s_read`（`namespaces`、`pods`、`pod <pod>`、`events [pod]`、`logs <pod> [container] [previous]`、`deployments`、`nodes`、`metrics [pod]`），kube-apiserver 连接另支持 `filelogs <pod> <container> <path>`。路径与查询参数由服务端按模板拼接，模型无法注入任意 URL 或参数；只发送 GET 请求（`filelogs` 为受限 WebSocket exec），不读取 Secret。
 - Dashboard 的 `/api/v1/...` 属于其内部接口，不同大版本路径或字段可能略有差异；若返回 404 或解析失败会给出明确提示。metrics 动作在未安装 metrics-server 或未启用时返回不可用说明。
+
+### kube-apiserver 接入与容器内日志文件
+
+- API 类型选 `kube-apiserver`（字段 `api: apiserver`）：填写 apiserver 地址与端口（默认 `https`/`6443`），Token 使用同一 ServiceAccount Token。诊断使用标准 Kubernetes API（`/api/v1/namespaces/{ns}/pods`、`/apis/apps/v1/...`、`/apis/metrics.k8s.io/v1beta1/...`），保存前以 `GET /api/v1/namespaces/{ns}/pods?limit=1` 校验。
+- 可同时添加 Dashboard 与 kube-apiserver 两个资源（同一项目或同一资源组均可）；旧资源缺少 `api` 字段时按 `dashboard` 处理。
+- `logFiles`：每行一个容器内绝对路径，支持目录与 `*` / `?` 通配，仅 kube-apiserver 连接的 `filelogs` 动作使用。`filelogs <pod> <container> <path>` 通过 kube-apiserver 的 WebSocket exec（`v4.channel.k8s.io`）执行服务端固定的只读命令（`/bin/sh` 解析符号链接后校验位于白名单根目录下，再 `tail -n 200 | tail -c 32768`），不接受任意命令；无 `tty`、无 `stdin`，输出尾部上限 32 KiB，15 秒超时。
+- `filelogs` 需要 Token 具备 `pods/exec` 的 `create` 权限；建议使用仅授权目标 namespace 内 `pods/exec create` 与上述只读权限的专用 ServiceAccount Token。容器需要存在 `/bin/sh`（distroless / scratch 镜像不支持），执行失败详情通过 exec 错误通道返回。
 
 ## 模型兼容性
 
@@ -60,7 +67,7 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 - Redis 诊断提供 `redis_status`（INFO 概览）和 `redis_read`（单条白名单只读命令）。允许 SCAN/HSCAN/SSCAN/ZSCAN、GET/MGET/GETRANGE、TYPE/TTL/PTTL/STRLEN/EXISTS、HGET/HMGET/HLEN、LLEN/LRANGE、SCARD/SISMEMBER、ZCARD/ZSCORE/ZRANGE、XLEN/XRANGE、SLOWLOG GET、DBSIZE、MEMORY USAGE；禁止 KEYS、HGETALL/SMEMBERS 等无界全量导出、写入、脚本以及 CONFIG/CLIENT/MONITOR 管理命令。SCAN 的 COUNT 上限 200，LRANGE/ZRANGE 区间上限 100 个元素，XRANGE 必须带 COUNT（上限 50），标量值预览上限 4 KiB。SCAN 是增量游标，不是一致性快照，适合定位而非精确盘点。建议为诊断单独创建只读 ACL 用户（例如 `+@read -keys -monitor -config -client -eval -script -function`），代码白名单不能替代最小权限账号。
 - SSH 主机密钥通过 SHA256 指纹验证。数据库、Redis 和运行时诊断端点可选择直连或通过配置的 SSH 主机转发。
 - 运行时诊断只暴露固定动作与固定 profile 路径，模型无法注入任意 URL、路径或查询参数；请求拒绝重定向以免认证头被带走，响应有字节上限，单次请求 8 秒超时，并沿用统一的脱敏与 8 KiB 证据截断。pprof 端点通常无认证，建议仅在内网或网关鉴权后暴露。
-- Kubernetes 诊断只调用官方 Dashboard 的固定只读 GET 路径，动作与 Pod / 容器名称经正则白名单校验；请求拒绝重定向，单请求 8 秒超时并有字节上限（列表 JSON 512 KiB、日志抓取 256 KiB，日志摘要保留尾部 32 KiB），始终校验 TLS 证书（可选自签 CA），不回传 Token。Token 保存在系统密钥库。
+- Kubernetes 诊断只调用固定只读 GET 路径（Dashboard 或 kube-apiserver）；`filelogs` 仅支持 kube-apiserver，经 WebSocket exec 执行服务端固定 `tail` 命令，路径必须命中 `logFiles` 白名单且解析符号链接后不越出允许根目录，无 stdin/tty、15 秒超时、尾部 32 KiB 截断。动作与 Pod / 容器名称经正则白名单校验；请求拒绝重定向，单请求 8 秒超时并有字节上限（列表 JSON 512 KiB、日志抓取 256 KiB，日志摘要保留尾部 32 KiB），始终校验 TLS 证书（可选自签 CA），不回传 Token。Token 保存在系统密钥库。
 - 配置变更仅输出操作草案，不会自动执行。
 
 ## CodeAI 集成

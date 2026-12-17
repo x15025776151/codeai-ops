@@ -1,6 +1,9 @@
+export const K8S_API_TYPES = ['dashboard', 'apiserver'] as const;
+export type K8sApiType = typeof K8S_API_TYPES[number];
+
 export type K8sReadAction = { readonly name: string; readonly args: string; readonly summary: string };
 
-/** Kubernetes 只读动作白名单：服务端按此映射固定 Dashboard API 路径，不接受任意路径或查询参数。 */
+/** Kubernetes 只读动作白名单：服务端按此映射固定后端路径，不接受任意路径或查询参数。 */
 export const K8S_READ_ACTIONS = [
   { name: 'namespaces', args: '', summary: 'list cluster namespaces (use to locate the app namespace)' },
   { name: 'pods', args: '', summary: 'pod list in the configured namespace: phase, readiness, restarts, last termination reason, node, images' },
@@ -10,6 +13,7 @@ export const K8S_READ_ACTIONS = [
   { name: 'deployments', args: '', summary: 'deployments: desired/ready/available replicas, images, conditions' },
   { name: 'nodes', args: '', summary: 'node readiness, pressure conditions, taints, capacity' },
   { name: 'metrics', args: '[pod]', summary: 'pod CPU/memory usage from metrics-server' },
+  { name: 'filelogs', args: '<pod> <container> <path>', summary: 'read a log file inside a pod container via constrained exec (kube-apiserver connection only; path must match the configured logFiles allowlist)' },
 ] as const satisfies readonly K8sReadAction[];
 
 export type K8sReadActionName = typeof K8S_READ_ACTIONS[number]['name'];

@@ -15,7 +15,7 @@ const PUBLIC_KEYS: Record<Resource['kind'], readonly string[]> = {
   postgresql: ['id', 'kind', 'name', 'host', 'port', 'username', 'via', 'database', 'environment'],
   redis: ['id', 'kind', 'name', 'host', 'port', 'username', 'via', 'db', 'environment'],
   runtime: ['id', 'kind', 'name', 'host', 'port', 'username', 'provider', 'scheme', 'basePath', 'auth', 'via', 'environment'],
-  kubernetes: ['id', 'kind', 'name', 'host', 'port', 'scheme', 'basePath', 'namespace', 'workloads', 'tlsServerName', 'caCert', 'environment'],
+  kubernetes: ['id', 'kind', 'name', 'host', 'port', 'api', 'scheme', 'basePath', 'namespace', 'workloads', 'logFiles', 'tlsServerName', 'caCert', 'environment'],
 };
 
 export function publicResource(resource: Resource) {
@@ -51,7 +51,9 @@ const validators: { [K in Resource['kind']]: Validator<K> } = {
     } finally { connection.close(); }
   },
   kubernetes: async (_project, resource, secret, _secrets, signal) => {
+    const api = resource.api ?? 'dashboard';
     const connection: K8sConnection = {
+      api,
       scheme: resource.scheme,
       host: resource.host,
       port: resource.port,
@@ -63,7 +65,7 @@ const validators: { [K in Resource['kind']]: Validator<K> } = {
       signal,
     };
     await validateKubernetesEndpoint(connection);
-    return { status: 'available', detail: 'Kubernetes Dashboard 认证与只读查询通过' };
+    return { status: 'available', detail: api === 'apiserver' ? 'kube-apiserver 认证与只读查询通过' : 'Kubernetes Dashboard 认证与只读查询通过' };
   },
   mysql: (project, resource, secret, secrets, signal) => validateDatabase(project, resource, secret, secrets, signal),
   postgresql: (project, resource, secret, secrets, signal) => validateDatabase(project, resource, secret, secrets, signal),

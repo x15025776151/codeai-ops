@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Project, Resource } from '../shared/contracts.js';
 import { DEFAULT_ENVIRONMENT } from '../shared/contracts.js';
 import type { RuntimeProviderId } from '../shared/runtime.js';
+import type { K8sApiType } from '../shared/kubernetes.js';
 
 export type ApiRequest = <T>(url: string, init?: RequestInit) => Promise<T>;
 
@@ -20,6 +21,8 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [resourceAuth, setResourceAuth] = useState<'none' | 'basic' | 'bearer'>('none');
   const [resourceNamespace, setResourceNamespace] = useState('default');
   const [resourceWorkloads, setResourceWorkloads] = useState('');
+  const [resourceApi, setResourceApi] = useState<K8sApiType>('dashboard');
+  const [resourceLogFiles, setResourceLogFiles] = useState('');
   const [resourceTlsServerName, setResourceTlsServerName] = useState('');
   const [resourceCaCert, setResourceCaCert] = useState('');
   const [resourceName, setResourceName] = useState('');
@@ -43,10 +46,12 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     if (resourceKind === 'kubernetes') {
       return {
         ...base,
+        api: resourceApi,
         scheme: resourceScheme,
         basePath: resourceBasePath,
         namespace: resourceNamespace.trim() || 'default',
         workloads: resourceWorkloads.split(/[,\s]+/).map(item => item.trim()).filter(Boolean),
+        logFiles: resourceLogFiles.split('\n').map(item => item.trim()).filter(Boolean),
         ...(resourceTlsServerName.trim() ? { tlsServerName: resourceTlsServerName.trim() } : {}),
         ...(resourceCaCert.trim() ? { caCert: resourceCaCert.trim() } : {}),
       };
@@ -75,6 +80,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     setResourceKind('ssh'); setResourcePort(22); setEditingResource(undefined); setResourceName(''); setResourceHost(''); setResourceUser(''); setResourceSecret(''); setFingerprint(''); setLogs(''); setUnits(''); setVia(''); setDatabase(''); setResourceDb(0); setResourceValidation('');
     setResourceProvider('go-pprof'); setResourceScheme('http'); setResourceBasePath('/debug/pprof'); setResourceAuth('none');
     setResourceNamespace('default'); setResourceWorkloads(''); setResourceTlsServerName(''); setResourceCaCert('');
+    setResourceApi('dashboard'); setResourceLogFiles('');
     setResourceGroup(DEFAULT_ENVIRONMENT);
   }
   function editResource(resource: Resource) {
@@ -89,8 +95,10 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     if (resource.kind === 'redis') setResourceDb(resource.db ?? 0);
     if (resource.kind === 'runtime') { setResourceProvider(resource.provider); setResourceScheme(resource.scheme); setResourceBasePath(resource.basePath); setResourceAuth(resource.auth); }
     if (resource.kind === 'kubernetes') {
+      setResourceApi(resource.api ?? 'dashboard');
       setResourceScheme(resource.scheme); setResourceBasePath(resource.basePath); setResourceNamespace(resource.namespace);
       setResourceWorkloads(resource.workloads.join(', '));
+      setResourceLogFiles((resource.logFiles ?? []).join('\n'));
       setResourceTlsServerName(resource.tlsServerName ?? ''); setResourceCaCert(resource.caCert ?? '');
     }
     setResourceSecret(''); setResourceValidation('');
@@ -126,6 +134,8 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     resourceAuth, setResourceAuth,
     resourceNamespace, setResourceNamespace,
     resourceWorkloads, setResourceWorkloads,
+    resourceApi, setResourceApi,
+    resourceLogFiles, setResourceLogFiles,
     resourceTlsServerName, setResourceTlsServerName,
     resourceCaCert, setResourceCaCert,
     resourceName, setResourceName,

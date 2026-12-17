@@ -260,7 +260,7 @@ test('diagnostic session can be deleted once finished but not while running', as
   assert.ok(list.every(item => item.id !== run.id));
   assert.ok(list.every(item => !('events' in item) && typeof item.eventCount === 'number' && typeof item.usage === 'object'));
   const state = JSON.parse(await readFile(path.join(root, 'data/state.json'), 'utf8')) as { version?: number };
-  assert.equal(state.version, 3);
+  assert.equal(state.version, 4);
 });
 
 test('diagnostic run can be exported as markdown', async () => {
@@ -363,7 +363,8 @@ test('legacy resources and runs without an environment default to default', asyn
   const legacyProjectId = 'c5c0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a22';
   const legacyPath = await realpath(repo);
   const resource = { id: 'd6d0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a33', kind: 'mysql', name: 'legacy-db', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders' };
-  const legacyProject = { id: legacyProjectId, name: 'legacy-env', repositories: [{ id: 'e7e0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a44', name: 'legacy-env', path: legacyPath }], resources: [resource] };
+  const legacyK8s = { id: 'a9e0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a66', kind: 'kubernetes', name: 'legacy-k8s', host: '127.0.0.1', port: 8443, scheme: 'https', basePath: '', namespace: 'default', workloads: [], environment: 'default' };
+  const legacyProject = { id: legacyProjectId, name: 'legacy-env', repositories: [{ id: 'e7e0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a44', name: 'legacy-env', path: legacyPath }], resources: [resource, legacyK8s] };
   const legacyRun = { id: 'f8f0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a55', projectId: legacyProjectId, symptom: '旧版诊断', engine: 'claude', createdAt: new Date().toISOString(), status: 'completed', events: [] };
   // 等待上一轮诊断收尾时排队的 persist 落盘，避免它在本例写入 state.json 之后把文件覆盖回去
   await new Promise(resolve => setTimeout(resolve, 100));
@@ -371,6 +372,10 @@ test('legacy resources and runs without an environment default to default', asyn
   await startServer({ restoreState: true, agent });
   const restoredProject = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === legacyProjectId)!;
   assert.equal(restoredProject.resources[0].environment, 'default');
+  const restoredK8s = restoredProject.resources.find(item => item.kind === 'kubernetes');
+  assert.ok(restoredK8s && restoredK8s.kind === 'kubernetes');
+  assert.equal(restoredK8s.api, 'dashboard');
+  assert.deepEqual(restoredK8s.logFiles, []);
   const restoredRun = (await (await fetch(`${url}/api/v1/runs/${legacyRun.id}`, { headers })).json() as { data: Run }).data;
   assert.equal(restoredRun.environment, 'default');
 });

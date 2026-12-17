@@ -74,7 +74,11 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     const base = { id: resource.id, kind: resource.kind, name: resource.name, host: resource.host, port: resource.port };
     if (resource.kind === 'ssh') return { ...base, logs: resource.logs, units: resource.units };
     if (resource.kind === 'runtime') return { ...base, provider: resource.provider, scheme: resource.scheme, basePath: resource.basePath, auth: resource.auth, actions: RUNTIME_PROVIDERS[resource.provider].actions.map(action => action.name) };
-    if (resource.kind === 'kubernetes') return { ...base, scheme: resource.scheme, basePath: resource.basePath, namespace: resource.namespace, workloads: resource.workloads, actions: k8sReadActionNames() };
+    if (resource.kind === 'kubernetes') {
+      const api = resource.api ?? 'dashboard';
+      const logFiles = resource.logFiles ?? [];
+      return { ...base, api, scheme: resource.scheme, basePath: resource.basePath, namespace: resource.namespace, workloads: resource.workloads, logFiles, execAvailable: api === 'apiserver' && logFiles.length > 0, actions: k8sReadActionNames() };
+    }
     if (resource.kind === 'redis') return { ...base, db: resource.db ?? 0 };
     return { ...base, database: resource.database };
   });

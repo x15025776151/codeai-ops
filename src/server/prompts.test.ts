@@ -43,7 +43,7 @@ test('prompt lists configured repositories with descriptions and repoId guidance
 
 test('tool description and policy guide are aggregated from registered collectors', () => {
   const description = toolDescription();
-  for (const operation of ['inventory', 'repo_search', 'repo_read', 'repo_diff', 'host_status', 'host_read', 'log_tail', 'journal_tail', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read']) {
+  for (const operation of ['inventory', 'repo_search', 'repo_read', 'repo_diff', 'host_status', 'host_read', 'log_tail', 'journal_tail', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'filelogs']) {
     assert.match(description, new RegExp(operation), operation);
   }
   const guide = toolPolicyGuide();

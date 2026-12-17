@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { RUNTIME_PROVIDER_IDS } from './runtime.js';
+import { K8S_API_TYPES } from './kubernetes.js';
 
 const name = z.string().trim().min(1).max(120);
 const host = z.string().regex(/^[a-zA-Z0-9._:-]{1,253}$/);
@@ -35,10 +36,12 @@ const k8sNamespace = z.string().trim()
 const k8sWorkloadName = z.string().trim().regex(/^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/, '工作负载名称必须为合法 Kubernetes 名称');
 const k8sTarget = {
   name, host, port,
+  api: z.enum(K8S_API_TYPES).default('dashboard'),
   scheme: z.enum(['http', 'https']).default('https'),
   basePath: k8sBasePath,
   namespace: k8sNamespace,
   workloads: z.array(k8sWorkloadName).max(50).default([]),
+  logFiles: z.array(logEntry).max(20).default([]),
   tlsServerName: z.string().trim().regex(/^[a-zA-Z0-9._-]{1,253}$/).optional(),
   caCert: z.string().trim().max(16384).optional(),
   environment: environmentName.default(DEFAULT_ENVIRONMENT),

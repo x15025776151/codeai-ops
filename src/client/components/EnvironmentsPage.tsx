@@ -214,16 +214,50 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       </>
                     ) : ops.resourceKind === 'kubernetes' ? (
                       <>
+                        <label className={`${label} space-y-1.5 md:col-span-2`}>
+                          <span>{t('ops.environments.kubernetesApi')}</span>
+                          <select
+                            aria-label={t('ops.environments.kubernetesApi')}
+                            className={input}
+                            value={ops.resourceApi}
+                            onChange={event => {
+                              const next = event.target.value as typeof ops.resourceApi;
+                              ops.setResourceApi(next);
+                              if (next === 'apiserver' && ops.resourcePort === 443) ops.setResourcePort(6443);
+                              else if (next === 'dashboard' && ops.resourcePort === 6443) ops.setResourcePort(443);
+                              ops.setResourceValidation('');
+                            }}
+                          >
+                            <option value="dashboard">{t('ops.environments.kubernetesApiDashboard')}</option>
+                            <option value="apiserver">{t('ops.environments.kubernetesApiApiserver')}</option>
+                          </select>
+                          <small className={hint}>{t('ops.environments.kubernetesApiHelp')}</small>
+                        </label>
                         <select aria-label={t('ops.environments.scheme')} className={input} value={ops.resourceScheme} onChange={event => ops.setResourceScheme(event.target.value as 'http' | 'https')}>
                           <option value="http">http</option>
                           <option value="https">https</option>
                         </select>
-                        <input aria-label={t('ops.environments.kubernetesBasePath')} className={input} placeholder={t('ops.environments.kubernetesBasePath')} value={ops.resourceBasePath} onChange={event => ops.setResourceBasePath(event.target.value)} />
+                        {ops.resourceApi === 'dashboard' && (
+                          <input aria-label={t('ops.environments.kubernetesBasePath')} className={input} placeholder={t('ops.environments.kubernetesBasePath')} value={ops.resourceBasePath} onChange={event => ops.setResourceBasePath(event.target.value)} />
+                        )}
                         <input aria-label={t('ops.environments.kubernetesNamespace')} className={input} placeholder={t('ops.environments.kubernetesNamespace')} value={ops.resourceNamespace} onChange={event => ops.setResourceNamespace(event.target.value)} required />
                         <input aria-label={t('ops.environments.kubernetesWorkloads')} className={input} placeholder={t('ops.environments.kubernetesWorkloads')} value={ops.resourceWorkloads} onChange={event => ops.setResourceWorkloads(event.target.value)} />
                         <p className={`${hint} md:col-span-2`}>{t('ops.environments.kubernetesWorkloadsHelp')}</p>
                         <input aria-label={t('ops.environments.kubernetesTlsServerName')} className={input} placeholder={t('ops.environments.kubernetesTlsServerName')} value={ops.resourceTlsServerName} onChange={event => ops.setResourceTlsServerName(event.target.value)} />
                         <p className={`${hint} md:col-span-2`}>{t('ops.environments.kubernetesHelp')}</p>
+                        {ops.resourceApi === 'apiserver' && (
+                          <label className={`${label} space-y-1.5 md:col-span-2`}>
+                            <span>{t('ops.environments.kubernetesLogFiles')}</span>
+                            <textarea
+                              aria-label={t('ops.environments.kubernetesLogFiles')}
+                              className={`${textarea} min-h-20 font-mono`}
+                              placeholder={t('ops.environments.kubernetesLogFilesPlaceholder')}
+                              value={ops.resourceLogFiles}
+                              onChange={event => ops.setResourceLogFiles(event.target.value)}
+                            />
+                            <small className={hint}>{t('ops.environments.kubernetesLogFilesHelp')}</small>
+                          </label>
+                        )}
                         <textarea aria-label={t('ops.environments.kubernetesCaCert')} className={`${textarea} min-h-20 font-mono md:col-span-2`} placeholder={t('ops.environments.kubernetesCaCert')} value={ops.resourceCaCert} onChange={event => ops.setResourceCaCert(event.target.value)} />
                         <p className={`${hint} md:col-span-2`}>{t('ops.environments.kubernetesCaCertHelp')}</p>
                       </>

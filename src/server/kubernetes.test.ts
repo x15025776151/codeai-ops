@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { test } from 'node:test';
 import { resourceInput, type Project, type Resource } from '../shared/contracts.js';
 import { findRemoteCollector } from './collectors/index.js';
@@ -39,7 +41,15 @@ test('kubernetes resource schema accepts dashboard config and rejects unsafe inp
     assert.equal(parsed.scheme, 'https');
     assert.equal(parsed.basePath, '');
     assert.deepEqual(parsed.workloads, []);
+    assert.equal(parsed.api, 'dashboard');
+    assert.deepEqual(parsed.logFiles, []);
   }
+  const apiserver = resourceInput.parse({ kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port: 6443, api: 'apiserver', logFiles: ['/var/log/app/app.log', '/var/log/app/*.log', '/var/log/app'] });
+  assert.equal(apiserver.kind === 'kubernetes' && apiserver.api, 'apiserver');
+  assert.equal(apiserver.kind === 'kubernetes' && apiserver.logFiles.length, 3);
+  assert.throws(() => resourceInput.parse({ kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port: 6443, api: 'kubectl' }));
+  assert.throws(() => resourceInput.parse({ kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port: 6443, logFiles: ['relative/path'] }));
+  assert.throws(() => resourceInput.parse({ kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port: 6443, logFiles: ['/var/log/../etc/passwd'] }));
   assert.throws(() => resourceInput.parse({ kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port: 8443, namespace: 'Bad_Name' }));
   assert.throws(() => resourceInput.parse({ kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port: 8443, basePath: '/../x' }));
   assert.throws(() => resourceInput.parse({ kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port: 8443, username: 'ops' }));
@@ -169,7 +179,7 @@ test('k8s_status counts namespaces and abnormal pods through the collector secre
     else { res.statusCode = 404; res.end('{}'); }
   }, async server => {
     const { port } = server.address() as AddressInfo;
-    const resource: Resource = { id: 'k8s', kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port, scheme: 'http', basePath: '', namespace: 'shop', workloads: [], environment: 'default' };
+    const resource: Resource = { id: 'k8s', kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port, api: 'dashboard', scheme: 'http', basePath: '', namespace: 'shop', workloads: [], logFiles: [], environment: 'default' };
     const project: Project = { id: 'p', name: 'p', repositories: [{ id: 'r', name: 'r', path: '/repo' }], resources: [resource] };
     assert.equal(findRemoteCollector(resource, 'k8s_read')?.id, 'kubernetes');
     const secrets = { get: async (id: string) => id === 'k8s' ? 'test-token' : '', set: async () => undefined, delete: async () => undefined };
@@ -299,12 +309,247 @@ test('workloads filter scopes pods, deployments, events, metrics and pod actions
     await assert.rejects(readKubernetes(conn, 'events db-0', 'shop', ['web']), /outside the configured workloads filter/);
 
     const { port } = server.address() as AddressInfo;
-    const resource: Resource = { id: 'k8s', kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port, scheme: 'http', basePath: '', namespace: 'shop', workloads: ['web'], environment: 'default' };
+    const resource: Resource = { id: 'k8s', kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port, api: 'dashboard', scheme: 'http', basePath: '', namespace: 'shop', workloads: ['web'], logFiles: [], environment: 'default' };
     const project: Project = { id: 'p', name: 'p', repositories: [{ id: 'r', name: 'r', path: '/repo' }], resources: [resource] };
     const secrets = { get: async () => 'test-token', set: async () => undefined, delete: async () => undefined };
     const status = JSON.parse(await kubernetesCollector.collect(project, { operation: 'k8s_status', resourceId: 'k8s' }, secrets, AbortSignal.timeout(5000)));
     assert.deepEqual(status.workloads, ['web']);
     assert.equal(status.namespacePodsTotal, 4);
     assert.deepEqual(status.pods, { total: 2, abnormal: 1 });
+  });
+});
+
+function wsFrame(opcode: number, payload: Buffer) {
+  const length = payload.length;
+  let header: Buffer;
+  if (length < 126) {
+    header = Buffer.from([0x80 | opcode, length]);
+  } else if (length < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x80 | opcode;
+    header[1] = 126;
+    header.writeUInt16BE(length, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x80 | opcode;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(length), 2);
+  }
+  return Buffer.concat([header, payload]);
+}
+
+function channelFrame(channel: number, text: string) {
+  return wsFrame(2, Buffer.concat([Buffer.from([channel]), Buffer.from(text)]));
+}
+
+async function withExecServer(onRequest: (req: IncomingMessage, socket: Duplex) => void, run: (server: Server) => Promise<void>) {
+  const server = createServer((_req, res) => { res.statusCode = 404; res.end('missing'); });
+  server.on('upgrade', (req, socket) => {
+    const key = String(req.headers['sec-websocket-key'] ?? '');
+    const accept = createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: v4.channel.k8s.io\r\n\r\n`);
+    socket.on('data', () => undefined);
+    socket.on('error', () => undefined);
+    onRequest(req, socket);
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  try { await run(server); } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+}
+
+test('kube-apiserver backend maps standard API paths and normalizes Kubernetes list responses', async () => {
+  const seen: string[] = [];
+  await withServer((req, res) => {
+    seen.push(`${req.method} ${req.url} ${req.headers.authorization ?? '-'}`);
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/v1/namespaces/shop/pods?limit=1') res.end(JSON.stringify({ kind: 'PodList', items: [{ metadata: { name: 'web-1' } }] }));
+    else if (req.url === '/api/v1/namespaces') res.end(JSON.stringify({ kind: 'NamespaceList', items: [{ metadata: { name: 'default' } }, { metadata: { name: 'shop' } }] }));
+    else if (req.url === '/api/v1/namespaces/shop/pods') res.end(JSON.stringify({
+      kind: 'PodList',
+      items: [
+        { metadata: { name: 'web-0' }, spec: { nodeName: 'node-1', containers: [{ name: 'app', image: 'app:1' }] }, status: { phase: 'Running', containerStatuses: [{ name: 'app', ready: true, restartCount: 0 }] } },
+        { metadata: { name: 'web-1' }, spec: { nodeName: 'node-2', containers: [{ name: 'app', image: 'app:1' }] }, status: { phase: 'Running', containerStatuses: [{ name: 'app', ready: false, restartCount: 3, state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { reason: 'OOMKilled', exitCode: 137 } } }] } },
+      ],
+    }));
+    else if (req.url === '/api/v1/namespaces/shop/pods/web-1') res.end(JSON.stringify({
+      metadata: { name: 'web-1', namespace: 'shop', labels: { app: 'web' } },
+      spec: { nodeName: 'node-2', containers: [{ name: 'app', image: 'app:1' }] },
+      status: { phase: 'Running', podIP: '10.0.0.7', conditions: [{ type: 'Ready', status: 'False', reason: 'ContainersNotReady' }], containerStatuses: [{ name: 'app', image: 'app:1', ready: false, restartCount: 3, state: { waiting: { reason: 'CrashLoopBackOff' } } }] },
+    }));
+    else if (req.url?.startsWith('/api/v1/namespaces/shop/pods/web-0/log')) { res.setHeader('Content-Type', 'text/plain'); res.end('stdout line\n'); }
+    else if (req.url === '/api/v1/namespaces/shop/events') res.end(JSON.stringify({
+      kind: 'EventList',
+      items: [
+        { type: 'Warning', reason: 'BackOff', message: 'back-off', count: 4, lastTimestamp: '2026-01-01T09:00:00Z', involvedObject: { name: 'web-1' } },
+        { type: 'Normal', reason: 'Started', message: 'started', involvedObject: { name: 'web-0' } },
+      ],
+    }));
+    else if (req.url === '/apis/apps/v1/namespaces/shop/deployments') res.end(JSON.stringify({
+      kind: 'DeploymentList',
+      items: [{ metadata: { name: 'web' }, spec: { replicas: 3, template: { spec: { containers: [{ name: 'app', image: 'app:1' }] } } }, status: { readyReplicas: 1, availableReplicas: 1, updatedReplicas: 3, conditions: [{ type: 'Available', status: 'True' }] } }],
+    }));
+    else if (req.url === '/api/v1/nodes') res.end(JSON.stringify({
+      kind: 'NodeList',
+      items: [{ metadata: { name: 'node-1' }, status: { conditions: [{ type: 'Ready', status: 'True' }, { type: 'MemoryPressure', status: 'True' }], capacity: { cpu: '4', memory: '8Gi' }, nodeInfo: { kubeletVersion: 'v1.30.1' } } }],
+    }));
+    else if (req.url === '/apis/metrics.k8s.io/v1beta1/namespaces/shop/pods') res.end(JSON.stringify({
+      kind: 'PodMetricsList',
+      items: [{ metadata: { name: 'web-0' }, containers: [{ name: 'app', usage: { cpu: '100m', memory: '64Mi' } }, { name: 'sidecar', usage: { cpu: '50m', memory: '32Mi' } }] }],
+    }));
+    else if (req.url === '/apis/metrics.k8s.io/v1beta1/namespaces/shop/pods/web-1') res.end(JSON.stringify({
+      kind: 'PodMetrics', metadata: { name: 'web-1' }, containers: [{ name: 'app', usage: { cpu: '10m', memory: '64Mi' } }],
+    }));
+    else { res.statusCode = 404; res.end('{}'); }
+  }, async server => {
+    const conn = connection(server, { api: 'apiserver' });
+    await validateKubernetesEndpoint(conn);
+    assert.equal(seen[0], 'GET /api/v1/namespaces/shop/pods?limit=1 Bearer test-token');
+
+    const namespaces = JSON.parse(await readKubernetes(conn, 'namespaces', 'shop'));
+    assert.deepEqual(namespaces.namespaces, ['default', 'shop']);
+
+    const pods = JSON.parse(await readKubernetes(conn, 'pods', 'shop'));
+    assert.equal(pods.total, 2);
+    assert.equal(pods.abnormal, 1);
+    assert.equal(pods.pods[0].name, 'web-1');
+    assert.equal(pods.pods[0].waiting, 'CrashLoopBackOff');
+    assert.equal(pods.pods[0].lastTerminated, 'OOMKilled');
+    assert.equal(pods.pods[0].node, 'node-2');
+    assert.deepEqual(pods.pods[0].images, ['app:1']);
+
+    const detail = JSON.parse(await readKubernetes(conn, 'pod web-1', 'shop'));
+    assert.equal(detail.name, 'web-1');
+    assert.equal(detail.podIP, '10.0.0.7');
+    assert.equal(detail.conditions[0].reason, 'ContainersNotReady');
+    assert.equal(detail.containers[0].waiting, 'CrashLoopBackOff');
+
+    const logs = JSON.parse(await readKubernetes(conn, 'logs web-0 app', 'shop'));
+    assert.equal(logs.log, 'stdout line\n');
+    assert.ok(seen.includes('GET /api/v1/namespaces/shop/pods/web-0/log?tailLines=200&container=app Bearer test-token'));
+
+    const events = JSON.parse(await readKubernetes(conn, 'events', 'shop'));
+    assert.equal(events.total, 2);
+    assert.equal(events.events[0].type, 'Warning');
+
+    const deployments = JSON.parse(await readKubernetes(conn, 'deployments', 'shop'));
+    assert.equal(deployments.deployments[0].name, 'web');
+    assert.equal(deployments.deployments[0].desired, 3);
+    assert.equal(deployments.deployments[0].ready, 1);
+    assert.deepEqual(deployments.deployments[0].images, ['app:1']);
+
+    const nodes = JSON.parse(await readKubernetes(conn, 'nodes', 'shop'));
+    assert.equal(nodes.nodes[0].ready, true);
+    assert.deepEqual(nodes.nodes[0].pressure, ['MemoryPressure']);
+    assert.equal(nodes.nodes[0].kubeletVersion, 'v1.30.1');
+
+    const listMetrics = JSON.parse(await readKubernetes(conn, 'metrics', 'shop'));
+    assert.deepEqual(listMetrics.pods, [{ name: 'web-0', cpu: '150m', memory: '96Mi' }]);
+    const podMetrics = JSON.parse(await readKubernetes(conn, 'metrics web-1', 'shop'));
+    assert.deepEqual(podMetrics, { pod: 'web-1', cpu: '10m', memory: '64Mi' });
+  });
+});
+
+test('kube-apiserver errors name the backend and 401/403 remain readable', async () => {
+  await withServer((req, res) => {
+    if (req.url === '/api/v1/namespaces/shop/pods?limit=1') { res.statusCode = 401; res.end('unauthorized'); return; }
+    res.statusCode = 403; res.end('forbidden');
+  }, async server => {
+    const conn = connection(server, { api: 'apiserver' });
+    await assert.rejects(validateKubernetesEndpoint(conn), /kube-apiserver 返回 401：Token 无效或已过期/);
+    await assert.rejects(readKubernetes(conn, 'pods', 'shop'), /RBAC 权限不足/);
+  });
+});
+
+test('filelogs rejects dashboard connections, missing allowlist entries and out-of-scope pods before any network call', async () => {
+  let requested = false;
+  await withServer((_req, res) => { requested = true; res.end('{}'); }, async server => {
+    const dashboard = connection(server);
+    await assert.rejects(readKubernetes(dashboard, 'filelogs web-0 app /var/log/app/app.log', 'shop', [], ['/var/log/app']), /仅支持 kube-apiserver/);
+    const apiserver = connection(server, { api: 'apiserver' });
+    await assert.rejects(readKubernetes(apiserver, 'filelogs web-0 app /var/log/app/app.log', 'shop', [], []), /Log path not allowed/);
+    await assert.rejects(readKubernetes(apiserver, 'filelogs web-0 app /etc/passwd', 'shop', [], ['/var/log/app']), /Log path not allowed/);
+    await assert.rejects(readKubernetes(apiserver, 'filelogs web-0 app /var/log/app/../x.log', 'shop', [], ['/var/log/app']), /Invalid container log path/);
+    await assert.rejects(readKubernetes(apiserver, 'filelogs web-0 app', 'shop', [], ['/var/log/app']), /filelogs expects/);
+    await assert.rejects(readKubernetes(apiserver, 'filelogs other-0 app /var/log/app/app.log', 'shop', ['web'], ['/var/log/app']), /outside the configured workloads filter/);
+  });
+  assert.equal(requested, false);
+});
+
+test('filelogs runs a fixed tail command over kube-apiserver websocket exec', async () => {
+  const seen: string[] = [];
+  await withExecServer((req, socket) => {
+    seen.push(`${req.url ?? ''} ${req.headers.authorization ?? ''} ${req.headers['sec-websocket-protocol'] ?? ''}`);
+    socket.write(channelFrame(1, 'line1\nline2\n'));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    const conn = connection(server, { api: 'apiserver' });
+    const output = JSON.parse(await readKubernetes(conn, 'filelogs web-0 app /var/log/app/app.log', 'shop', [], ['/var/log/app', '/var/log/other/*.log']));
+    assert.equal(output.log, 'line1\nline2\n');
+    assert.equal(output.pod, 'web-0');
+    assert.equal(output.container, 'app');
+    assert.equal(output.path, '/var/log/app/app.log');
+    const url = new URL(seen[0].split(' ')[0], 'http://placeholder');
+    assert.equal(url.pathname, '/api/v1/namespaces/shop/pods/web-0/exec');
+    const commands = url.searchParams.getAll('command');
+    assert.equal(commands.length, 5);
+    assert.equal(commands[0], '/bin/sh');
+    assert.equal(commands[1], '-c');
+    assert.match(commands[2], /tail -n 200/);
+    assert.match(commands[2], /'\/var\/log\/app'/);
+    assert.equal(commands[3], 'sh');
+    assert.equal(commands[4], '/var/log/app/app.log');
+    assert.equal(url.searchParams.get('container'), 'app');
+    assert.equal(url.searchParams.get('stdout'), 'true');
+    assert.equal(url.searchParams.get('stderr'), 'true');
+    assert.equal(url.searchParams.get('tty'), 'false');
+    assert.equal(url.searchParams.get('stdin'), 'false');
+    assert.match(seen[0], /Bearer test-token/);
+    assert.match(seen[0], /v4\.channel\.k8s\.io/);
+  });
+});
+
+test('filelogs keeps only the tail of oversized output and surfaces exec error channel messages', async () => {
+  await withExecServer((_req, socket) => {
+    socket.write(channelFrame(1, 'x'.repeat(40_000)));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    const output = JSON.parse(await readKubernetes(connection(server, { api: 'apiserver' }), 'filelogs web-0 app /var/log/app/app.log', 'shop', [], ['/var/log/app']));
+    assert.equal(output.log.length, 32 * 1024);
+    assert.equal(output.truncatedBefore, true);
+  });
+  await withExecServer((_req, socket) => {
+    socket.write(channelFrame(3, JSON.stringify({ status: 'Failure', message: 'command terminated with exit code 4' })));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    await assert.rejects(readKubernetes(connection(server, { api: 'apiserver' }), 'filelogs web-0 app /var/log/app/app.log', 'shop', [], ['/var/log/app']), /exit code 4/);
+  });
+});
+
+test('filelogs reports exec RBAC failures from the upgrade response', async () => {
+  await withServer((_req, res) => { res.statusCode = 403; res.end('forbidden'); }, async server => {
+    await assert.rejects(
+      readKubernetes(connection(server, { api: 'apiserver' }), 'filelogs web-0 app /var/log/app/app.log', 'shop', [], ['/var/log/app']),
+      /pods\/exec create 权限/,
+    );
+  });
+});
+
+test('kubernetes collector forwards the api type and logFiles to the exec path', async () => {
+  let execUrl = '';
+  await withExecServer((req, socket) => {
+    execUrl = req.url ?? '';
+    socket.write(channelFrame(1, 'file log line\n'));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    const { port } = server.address() as AddressInfo;
+    const resource: Resource = { id: 'k8s', kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port, api: 'apiserver', scheme: 'http', basePath: '', namespace: 'shop', workloads: ['web'], logFiles: ['/var/log/app'], environment: 'default' };
+    const project: Project = { id: 'p', name: 'p', repositories: [{ id: 'r', name: 'r', path: '/repo' }], resources: [resource] };
+    const secrets = { get: async () => 'test-token', set: async () => undefined, delete: async () => undefined };
+    const result = JSON.parse(await kubernetesCollector.collect(project, { operation: 'k8s_read', resourceId: 'k8s', argument: 'filelogs web-1 app /var/log/app/app.log' }, secrets, AbortSignal.timeout(5000)));
+    assert.equal(result.log, 'file log line\n');
+    assert.match(execUrl, /^\/api\/v1\/namespaces\/shop\/pods\/web-1\/exec\?/);
   });
 });

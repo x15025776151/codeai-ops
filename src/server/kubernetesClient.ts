@@ -1,11 +1,14 @@
 import http from 'node:http';
 import https from 'node:https';
 import type { Resource } from '../shared/contracts.js';
+import type { K8sApiType } from '../shared/kubernetes.js';
 import { describeK8sReadActions, k8sReadActionNames } from '../shared/kubernetes.js';
+import { readContainerLogFile } from './kubernetesExec.js';
 
 export type KubernetesResource = Extract<Resource, { kind: 'kubernetes' }>;
 
 export type K8sConnection = {
+  api?: K8sApiType;
   scheme: 'http' | 'https';
   host: string;
   port: number;
@@ -36,6 +39,9 @@ const REQUEST_TIMEOUT_MS = 8000;
 const K8S_NAME = /^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/;
 const CONTAINER_NAME = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 
+const apiOf = (conn: K8sConnection): K8sApiType => conn.api ?? 'dashboard';
+const backendName = (conn: K8sConnection) => apiOf(conn) === 'apiserver' ? 'kube-apiserver' : 'Dashboard';
+
 /** Pod 属于某工作负载：名称相同，或为 `<workload>-...`（Deployment 的 `<name>-<rsHash>-<suffix>`、StatefulSet 的 `<name>-0` 等）。 */
 function matchesWorkload(name: string, workloads: readonly string[]) {
   return workloads.some(workload => name === workload || name.startsWith(`${workload}-`));
@@ -46,6 +52,8 @@ const asObject = (value: unknown): Json => value && typeof value === 'object' &&
 const asArray = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const asString = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;
 const asNumber = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+/** 列表响应：Dashboard 用 { pods/deployments/... }，kube-apiserver 用 Kubernetes List 的 { items }。 */
+const listOf = (json: Json, key: string): unknown[] => Array.isArray(json[key]) ? json[key] as unknown[] : asArray(json.items);
 
 function buildPath(basePath: string, pathSuffix: string, query?: Record<string, string>) {
   const base = basePath.replace(/\/+$/, '');
@@ -53,9 +61,10 @@ function buildPath(basePath: string, pathSuffix: string, query?: Record<string, 
   return `${base}${pathSuffix}${search}`;
 }
 
-/** Bounded read-only GET against the Kubernetes Dashboard API. Redirects are refused so the token never follows a Location. */
+/** Bounded read-only GET against the Kubernetes backend API. Redirects are refused so the token never follows a Location. */
 export function k8sGet(conn: K8sConnection, pathSuffix: string, query: Record<string, string> | undefined, maxBytes: number): Promise<K8sResponse> {
   conn.signal.throwIfAborted();
+  const backend = backendName(conn);
   return new Promise((resolve, reject) => {
     const signal = AbortSignal.any([conn.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
     const options: https.RequestOptions = {
@@ -74,12 +83,12 @@ export function k8sGet(conn: K8sConnection, pathSuffix: string, query: Record<st
       const status = response.statusCode ?? 0;
       const contentType = String(response.headers['content-type'] ?? '');
       const rejectStatus = (error: Error) => { response.resume(); reject(error); };
-      if (status >= 300 && status < 400) { rejectStatus(new Error('Dashboard 返回重定向（HTTP 3xx），已拒绝以防止 Token 外带')); return; }
-      if (status === 401) { rejectStatus(new K8sHttpError(status, 'Dashboard 返回 401：Token 无效或已过期，请重新获取 Token')); return; }
-      if (status === 403) { rejectStatus(new K8sHttpError(status, 'Token 无权访问该资源（RBAC 权限不足）')); return; }
-      if (status === 404) { rejectStatus(new K8sHttpError(status, '资源不存在或当前 Dashboard 版本不支持该路径（HTTP 404）')); return; }
-      if (status < 200 || status >= 300) { rejectStatus(new K8sHttpError(status, `Dashboard 返回 HTTP ${status}`)); return; }
-      if (contentType.includes('text/html')) { rejectStatus(new Error('Dashboard 返回登录页 HTML，Token 未被接受或 URL/basePath 指向登录页')); return; }
+      if (status >= 300 && status < 400) { rejectStatus(new Error(`${backend} 返回重定向（HTTP 3xx），已拒绝以防止 Token 外带`)); return; }
+      if (status === 401) { rejectStatus(new K8sHttpError(status, `${backend} 返回 401：Token 无效或已过期，请重新获取 Token`)); return; }
+      if (status === 403) { rejectStatus(new K8sHttpError(status, `Token 无权访问该资源（RBAC 权限不足）`)); return; }
+      if (status === 404) { rejectStatus(new K8sHttpError(status, `资源不存在或 ${backend} 不支持该路径（HTTP 404）`)); return; }
+      if (status < 200 || status >= 300) { rejectStatus(new K8sHttpError(status, `${backend} 返回 HTTP ${status}`)); return; }
+      if (contentType.includes('text/html')) { rejectStatus(new Error(`${backend} 返回登录页 HTML，Token 未被接受或 URL/basePath 指向登录页`)); return; }
       const chunks: Buffer[] = [];
       let size = 0;
       const finish = (truncated: boolean) => resolve({
@@ -100,19 +109,19 @@ export function k8sGet(conn: K8sConnection, pathSuffix: string, query: Record<st
     });
     request.on('error', error => {
       const name = (error as NodeJS.ErrnoException).name;
-      if (name === 'TimeoutError' || name === 'AbortError') reject(new Error('请求 Kubernetes Dashboard 超时或已取消'));
+      if (name === 'TimeoutError' || name === 'AbortError') reject(new Error(`请求 ${backend} 超时或已取消`));
       else reject(error);
     });
     request.end();
   });
 }
 
-function parseJson(text: string): Json {
+function parseJson(text: string, conn?: K8sConnection): Json {
   try {
     const parsed: unknown = JSON.parse(text.replace(/\n\[OUTPUT TRUNCATED\]$/, ''));
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Json;
   } catch { /* fall through */ }
-  throw new Error('Kubernetes Dashboard 响应不是有效 JSON（可能被截断或接口版本不兼容）');
+  throw new Error(`${conn ? backendName(conn) : 'Kubernetes'} 响应不是有效 JSON（可能被截断或接口版本不兼容）`);
 }
 
 function podPhase(pod: Json) {
@@ -169,7 +178,7 @@ function describePod(raw: unknown) {
 
 export function summarizePods(text: string, workloads: readonly string[] = []): string {
   const json = parseJson(text);
-  const all = asArray(json.pods).map(describePod);
+  const all = listOf(json, 'pods').map(describePod);
   const list = workloads.length ? all.filter(pod => matchesWorkload(pod.name, workloads)) : all;
   const sorted = [...list].sort((a, b) => Number(b.abnormal) - Number(a.abnormal));
   return JSON.stringify({
@@ -227,12 +236,13 @@ export function summarizePodDetail(text: string): string {
   });
   const specContainers = asArray(spec.containers ?? pod.containers);
   const statusContainers = asArray(status.containerStatuses ?? pod.containerStatuses);
+  const podIP = asString(pod.podIP) ?? asString(status.podIP);
   return JSON.stringify({
     name: asString(meta.name) ?? asString(pod.name),
     namespace: asString(meta.namespace) ?? asString(pod.namespace),
     phase: podPhase(pod),
     ...(podNode(pod) ? { node: podNode(pod) } : {}),
-    ...(asString(pod.podIP) ?? asString(status.podIP) ? { podIP: asString(pod.podIP) ?? asString(status.podIP) } : {}),
+    ...(podIP ? { podIP } : {}),
     labels: asObject(meta.labels),
     conditions,
     containers: (statusContainers.length ? statusContainers : specContainers).map(entry => summarizeContainer(entry, specContainers)),
@@ -245,10 +255,10 @@ function eventPod(event: Json) {
 
 export function summarizeEvents(text: string, accept?: (involvedName: string | undefined) => boolean, scope: Record<string, unknown> = {}): string {
   const json = parseJson(text);
-  const entries = asArray(json.events).map(entry => {
+  const entries = listOf(json, 'events').map(entry => {
     const event = asObject(entry);
     const meta = asObject(event.objectMeta ?? event.metadata);
-    const lastSeen = asString(event.lastSeen) ?? asString(event.lastTimestamp) ?? asString(meta.creationTimestamp);
+    const lastSeen = asString(event.lastSeen) ?? asString(event.lastTimestamp) ?? asString(event.eventTime) ?? asString(meta.creationTimestamp);
     const involvedName = eventPod(event);
     return {
       involvedName,
@@ -275,14 +285,13 @@ export function summarizeEvents(text: string, accept?: (involvedName: string | u
   });
 }
 
-export function summarizeLogs(text: string, meta: { pod: string; container?: string; previous?: boolean }): string {
-  const truncatedBefore = text.length > LOG_OUTPUT_LIMIT;
-  return JSON.stringify({ ...meta, truncatedBefore, log: truncatedBefore ? text.slice(-LOG_OUTPUT_LIMIT) : text });
+export function summarizeLogs(text: string, meta: { pod: string; container?: string; previous?: boolean; path?: string }, truncatedBefore = text.length > LOG_OUTPUT_LIMIT): string {
+  return JSON.stringify({ ...meta, truncatedBefore, log: truncatedBefore && text.length > LOG_OUTPUT_LIMIT ? text.slice(-LOG_OUTPUT_LIMIT) : text });
 }
 
 export function summarizeDeployments(text: string, workloads: readonly string[] = []): string {
   const json = parseJson(text);
-  const all = asArray(json.deployments).map(entry => {
+  const all = listOf(json, 'deployments').map(entry => {
     const deployment = asObject(entry);
     const meta = asObject(deployment.objectMeta ?? deployment.metadata);
     const spec = asObject(deployment.spec);
@@ -326,7 +335,7 @@ export function summarizeDeployments(text: string, workloads: readonly string[] 
 
 export function summarizeNodes(text: string): string {
   const json = parseJson(text);
-  const list = asArray(json.nodes).map(entry => {
+  const list = listOf(json, 'nodes').map(entry => {
     const node = asObject(entry);
     const meta = asObject(node.objectMeta ?? node.metadata);
     const spec = asObject(node.spec);
@@ -362,7 +371,7 @@ export function summarizeNodes(text: string): string {
 }
 
 function namespaceNames(text: string): string[] {
-  return asArray(parseJson(text).namespaces).map(entry => {
+  return listOf(parseJson(text), 'namespaces').map(entry => {
     const item = asObject(entry);
     return asString(asObject(item.objectMeta ?? item.metadata).name) ?? asString(item.name);
   }).filter((name): name is string => !!name);
@@ -373,14 +382,68 @@ export function summarizeNamespaces(text: string): string {
   return JSON.stringify({ total: names.length, namespaces: names.slice(0, 200) });
 }
 
+const SUFFIX_MULTIPLIERS: Record<string, number> = {
+  n: 1e-9, u: 1e-6, m: 1e-3, '': 1, k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18,
+  Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, Pi: 1024 ** 5, Ei: 1024 ** 6,
+};
+
+/** 解析 Kubernetes quantity（如 100m / 250Mi / 1.5Gi / 1e9 / 128974848）。 */
+export function parseQuantity(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const match = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)([a-zA-Z]*)$/.exec(value.trim());
+  if (!match) return undefined;
+  const multiplier = SUFFIX_MULTIPLIERS[match[2]];
+  if (multiplier === undefined) return undefined;
+  return Number(match[1]) * multiplier;
+}
+
+function formatCpu(milli: number) {
+  return milli < 1000 ? `${Math.round(milli)}m` : `${Number((milli / 1000).toFixed(3))}`;
+}
+
+function formatMemory(bytes: number) {
+  if (bytes >= 1024 ** 3) return `${Number((bytes / 1024 ** 3).toFixed(2))}Gi`;
+  if (bytes >= 1024 ** 2) return `${Number((bytes / 1024 ** 2).toFixed(2))}Mi`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)}Ki`;
+  return `${Math.round(bytes)}`;
+}
+
+/** 汇总 apiserver PodMetrics 容器的 usage：返回规范化后的 { cpu, memory } 字符串。 */
+export function aggregateMetricsUsage(usages: Array<{ cpu?: string; memory?: string }>) {
+  let cpuMilli = 0;
+  let memoryBytes = 0;
+  let cpuOk = false;
+  let memoryOk = false;
+  for (const usage of usages) {
+    const cpu = parseQuantity(usage.cpu);
+    if (cpu !== undefined) { cpuMilli += cpu * 1000; cpuOk = true; }
+    const memory = parseQuantity(usage.memory);
+    if (memory !== undefined) { memoryBytes += memory; memoryOk = true; }
+  }
+  return {
+    ...(cpuOk ? { cpu: formatCpu(cpuMilli) } : {}),
+    ...(memoryOk ? { memory: formatMemory(memoryBytes) } : {}),
+  };
+}
+
+function podMetricsName(raw: unknown) {
+  const pod = asObject(raw);
+  const meta = asObject(pod.objectMeta ?? pod.metadata);
+  return asString(meta.name) ?? asString(pod.name);
+}
+
+/** Dashboard 与 kube-apiserver 的 metrics 响应归一化为 { pods: [{ name, cpu, memory }] } 或单个 { cpu, memory }。 */
 export function summarizeMetrics(text: string, workloads: readonly string[] = []): string {
   const json = parseJson(text);
-  const pods = asArray(json.pods);
-  if (pods.length) {
-    const rows = pods.map(entry => {
-      const pod = asObject(entry);
-      const metrics = asObject(pod.metrics ?? pod.usage);
-      return { name: asString(asObject(pod.objectMeta ?? pod.metadata).name) ?? asString(pod.name), cpu: asString(metrics.cpu), memory: asString(metrics.memory) };
+  const list = Array.isArray(json.items) ? json.items : Array.isArray(json.pods) ? json.pods : [];
+  if (list.length) {
+    const rows = list.map(entry => {
+      const row = asObject(entry);
+      const containers = asArray(row.containers).map(asObject);
+      const aggregated = containers.length
+        ? aggregateMetricsUsage(containers.map(container => ({ cpu: asString(asObject(container.usage).cpu), memory: asString(asObject(container.usage).memory) })))
+        : { cpu: asString(asObject(row.metrics ?? row.usage).cpu), memory: asString(asObject(row.metrics ?? row.usage).memory) };
+      return { name: podMetricsName(row), ...aggregated };
     });
     const matched = workloads.length ? rows.filter(row => row.name && matchesWorkload(row.name, workloads)) : rows;
     return JSON.stringify({
@@ -391,25 +454,72 @@ export function summarizeMetrics(text: string, workloads: readonly string[] = []
         : {}),
     });
   }
+  const containers = asArray(json.containers).map(asObject);
+  if (containers.length) {
+    return JSON.stringify({
+      ...(podMetricsName(json) ? { pod: podMetricsName(json) } : {}),
+      ...aggregateMetricsUsage(containers.map(container => ({ cpu: asString(asObject(container.usage).cpu), memory: asString(asObject(container.usage).memory) }))),
+    });
+  }
   const usage = asObject(json.usage ?? json);
   if (usage.cpu !== undefined || usage.memory !== undefined) return JSON.stringify({ cpu: usage.cpu, memory: usage.memory });
-  const containers = asArray(json.containers);
-  if (containers.length) return JSON.stringify({ containers: containers.map(entry => ({ name: asString(asObject(entry).name), usage: asObject(asObject(entry).usage) })) });
   return JSON.stringify({ preview: text.slice(0, 4000) });
 }
 
+/** 后端路径模板：同一动作按 api 类型映射到固定路径，模型无法拼接任意 URL。 */
+function apiPaths(api: K8sApiType, namespace: string) {
+  const ns = encodeURIComponent(namespace);
+  if (api === 'apiserver') {
+    return {
+      namespaces: '/api/v1/namespaces',
+      pods: `/api/v1/namespaces/${ns}/pods`,
+      pod: (pod: string) => `/api/v1/namespaces/${ns}/pods/${encodeURIComponent(pod)}`,
+      podLog: (pod: string) => `/api/v1/namespaces/${ns}/pods/${encodeURIComponent(pod)}/log`,
+      events: `/api/v1/namespaces/${ns}/events`,
+      deployments: `/apis/apps/v1/namespaces/${ns}/deployments`,
+      nodes: '/api/v1/nodes',
+      metricsPod: (pod: string) => `/apis/metrics.k8s.io/v1beta1/namespaces/${ns}/pods/${encodeURIComponent(pod)}`,
+      metricsList: `/apis/metrics.k8s.io/v1beta1/namespaces/${ns}/pods`,
+    };
+  }
+  return {
+    namespaces: '/api/v1/namespace',
+    pods: `/api/v1/namespace/${ns}/pod`,
+    pod: (pod: string) => `/api/v1/namespace/${ns}/pod/${encodeURIComponent(pod)}`,
+    podLog: (pod: string) => `/api/v1/namespace/${ns}/pod/${encodeURIComponent(pod)}/log`,
+    events: `/api/v1/namespace/${ns}/event`,
+    deployments: `/api/v1/namespace/${ns}/deployment`,
+    nodes: '/api/v1/node',
+    metricsPod: (pod: string) => `/api/v1/metrics/namespace/${ns}/${encodeURIComponent(pod)}`,
+    metricsList: `/api/v1/metrics/namespace/${ns}/pod`,
+  };
+}
+
 export async function validateKubernetesEndpoint(conn: K8sConnection): Promise<void> {
+  const api = apiOf(conn);
+  if (api === 'apiserver') {
+    const path = apiPaths(api, conn.namespace).pods;
+    const response = await k8sGet(conn, path, { limit: '1' }, JSON_LIMIT);
+    const json = parseJson(response.text, conn);
+    if (!Array.isArray(json.items) && json.kind !== 'PodList') {
+      throw new Error('kube-apiserver Pod 列表响应缺少 items，请确认 URL 指向 kube-apiserver（默认端口 6443）');
+    }
+    return;
+  }
   const response = await k8sGet(conn, '/api/v1/namespace', undefined, JSON_LIMIT);
-  const json = parseJson(response.text);
+  const json = parseJson(response.text, conn);
   if (!Array.isArray(json.namespaces)) throw new Error('Dashboard /api/v1/namespace 响应缺少 namespaces 列表，请确认 URL 指向官方 Kubernetes Dashboard');
 }
 
 export async function collectKubernetesStatus(conn: K8sConnection, namespace: string, workloads: readonly string[] = []): Promise<string> {
-  const namespaces = namespaceNames((await k8sGet(conn, '/api/v1/namespace', undefined, JSON_LIMIT)).text);
-  const all = asArray(parseJson((await k8sGet(conn, `/api/v1/namespace/${encodeURIComponent(namespace)}/pod`, undefined, JSON_LIMIT)).text).pods).map(describePod);
+  const api = apiOf(conn);
+  const paths = apiPaths(api, namespace);
+  const namespaces = namespaceNames((await k8sGet(conn, paths.namespaces, undefined, JSON_LIMIT)).text);
+  const all = listOf(parseJson((await k8sGet(conn, paths.pods, undefined, JSON_LIMIT)).text), 'pods').map(describePod);
   const pods = workloads.length ? all.filter(pod => matchesWorkload(pod.name, workloads)) : all;
   return JSON.stringify({
     reachable: true,
+    api,
     namespace,
     ...(workloads.length ? { workloads, namespacePodsTotal: all.length } : {}),
     namespacesCount: namespaces.length,
@@ -427,28 +537,29 @@ function requirePodName(value: string | undefined, workloads: readonly string[])
 }
 
 /** Dispatches one whitelisted k8s_read action. Paths and query parameters are built server-side only. */
-export async function readKubernetes(conn: K8sConnection, argument: string | undefined, namespace: string, workloads: readonly string[] = []): Promise<string> {
+export async function readKubernetes(conn: K8sConnection, argument: string | undefined, namespace: string, workloads: readonly string[] = [], logFiles: readonly string[] = []): Promise<string> {
   const tokens = (argument ?? '').trim().split(/\s+/).filter(Boolean);
   const action = tokens[0] ?? '';
   if (!k8sReadActionNames().includes(action)) {
     throw new Error(`Unknown k8s action "${action}". Valid k8s_read actions: ${describeK8sReadActions()}`);
   }
   const args = tokens.slice(1);
-  const ns = encodeURIComponent(namespace);
+  const api = apiOf(conn);
+  const paths = apiPaths(api, namespace);
   const noArgs = () => { if (args.length) throw new Error(`k8s_read ${action} takes no argument`); };
   switch (action) {
     case 'namespaces': {
       noArgs();
-      return summarizeNamespaces((await k8sGet(conn, '/api/v1/namespace', undefined, JSON_LIMIT)).text);
+      return summarizeNamespaces((await k8sGet(conn, paths.namespaces, undefined, JSON_LIMIT)).text);
     }
     case 'pods': {
       noArgs();
-      return summarizePods((await k8sGet(conn, `/api/v1/namespace/${ns}/pod`, undefined, JSON_LIMIT)).text, workloads);
+      return summarizePods((await k8sGet(conn, paths.pods, undefined, JSON_LIMIT)).text, workloads);
     }
     case 'pod': {
       if (args.length !== 1) throw new Error('k8s_read pod expects exactly one argument: <pod>');
       const pod = requirePodName(args[0], workloads);
-      return summarizePodDetail((await k8sGet(conn, `/api/v1/namespace/${ns}/pod/${encodeURIComponent(pod)}`, undefined, JSON_LIMIT)).text);
+      return summarizePodDetail((await k8sGet(conn, paths.pod(pod), undefined, JSON_LIMIT)).text);
     }
     case 'events': {
       if (args.length > 1) throw new Error('k8s_read events accepts at most one argument: [pod]');
@@ -457,7 +568,7 @@ export async function readKubernetes(conn: K8sConnection, argument: string | und
         ? (name: string | undefined) => name === pod
         : workloads.length ? (name: string | undefined) => !!name && matchesWorkload(name, workloads) : undefined;
       const scope = { ...(pod ? { pod } : {}), ...(workloads.length ? { workloads } : {}) };
-      return summarizeEvents((await k8sGet(conn, `/api/v1/namespace/${ns}/event`, undefined, JSON_LIMIT)).text, accept, scope);
+      return summarizeEvents((await k8sGet(conn, paths.events, undefined, JSON_LIMIT)).text, accept, scope);
     }
     case 'logs': {
       if (args.length < 1 || args.length > 3) throw new Error('k8s_read logs expects: <pod> [container] [previous]');
@@ -469,21 +580,30 @@ export async function readKubernetes(conn: K8sConnection, argument: string | und
       const query: Record<string, string> = { tailLines: '200' };
       if (container) query.container = container;
       if (previous) query.previous = 'true';
-      const text = (await k8sGet(conn, `/api/v1/namespace/${ns}/pod/${encodeURIComponent(pod)}/log`, query, LOG_LIMIT)).text;
+      const text = (await k8sGet(conn, paths.podLog(pod), query, LOG_LIMIT)).text;
       return summarizeLogs(text, { pod, ...(container ? { container } : {}), ...(previous ? { previous } : {}) });
+    }
+    case 'filelogs': {
+      if (args.length !== 3) throw new Error('k8s_read filelogs expects: <pod> <container> <path>');
+      const pod = requirePodName(args[0], workloads);
+      const container = args[1];
+      if (!CONTAINER_NAME.test(container)) throw new Error('Invalid container name; expected: filelogs <pod> <container> <path>');
+      const logPath = args[2];
+      const result = await readContainerLogFile(conn, { pod, container, path: logPath }, logFiles, conn.signal);
+      return summarizeLogs(result.text, { pod, container, path: logPath }, result.truncated || result.text.length > LOG_OUTPUT_LIMIT);
     }
     case 'deployments': {
       noArgs();
-      return summarizeDeployments((await k8sGet(conn, `/api/v1/namespace/${ns}/deployment`, undefined, JSON_LIMIT)).text, workloads);
+      return summarizeDeployments((await k8sGet(conn, paths.deployments, undefined, JSON_LIMIT)).text, workloads);
     }
     case 'nodes': {
       noArgs();
-      return summarizeNodes((await k8sGet(conn, '/api/v1/node', undefined, JSON_LIMIT)).text);
+      return summarizeNodes((await k8sGet(conn, paths.nodes, undefined, JSON_LIMIT)).text);
     }
     case 'metrics': {
       if (args.length > 1) throw new Error('k8s_read metrics accepts at most one argument: [pod]');
       const pod = args[0] ? requirePodName(args[0], workloads) : undefined;
-      const path = pod ? `/api/v1/metrics/namespace/${ns}/${encodeURIComponent(pod)}` : `/api/v1/metrics/namespace/${ns}/pod`;
+      const path = pod ? paths.metricsPod(pod) : paths.metricsList;
       try {
         return summarizeMetrics((await k8sGet(conn, path, undefined, JSON_LIMIT)).text, pod ? [] : workloads);
       } catch (error) {
