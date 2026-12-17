@@ -3,8 +3,9 @@ import path from 'node:path';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import type { PublicModelConfig } from '../shared/modelConfig.js';
 import type { SecretStore } from './connectors.js';
+import { MODEL_SECRET_ID } from '../shared/envTransfer.js';
 
-const secretId = 'ops-prototype:model-api-key';
+const secretId = MODEL_SECRET_ID;
 const allowedHosts = new Set(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_REASONING_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'API_TIMEOUT_MS', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY']);
 
 export type StoredModelConfig = { provider: string; baseUrl: string; model: string };

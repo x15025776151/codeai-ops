@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import type { Project, Resource, Run } from '../shared/contracts.js';
+import { ENV_BUNDLE_FORMAT, ENV_BUNDLE_VERSION, envExportInput, MODEL_SECRET_ID, type EnvBundle } from '../shared/envTransfer.js';
+import type { SecretStore } from './connectors.js';
+import { analyzeEnvBundle, applyEnvBundle, buildEnvBundle, decryptSecrets, encryptSecrets } from './envTransfer.js';
+
+function memoryStore(initial: Record<string, string> = {}) {
+  const values = new Map(Object.entries(initial));
+  const store: SecretStore = {
+    get: async id => { const value = values.get(id); if (value === undefined) throw new Error('missing'); return value; },
+    set: async (id, value) => { values.set(id, value); },
+    delete: async id => { values.delete(id); },
+  };
+  return { store, values };
+}
+
+const runtimeResource = (id: string): Resource => ({
+  id, kind: 'runtime', name: 'pprof', host: '127.0.0.1', port: 6060,
+  provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none', environment: 'default',
+});
+
+const project = (id: string, overrides: Partial<Project> = {}): Project => ({
+  id, name: `项目-${id}`, repositories: [{ id: `${id}-repo`, name: 'repo', path: '/ok/repo' }], resources: [], ...overrides,
+});
+
+const run = (id: string, projectId: string): Run => ({ id, projectId, symptom: 's', engine: 'codeai', createdAt: '', status: 'completed', events: [] });
+
+const fakeModelConfig = {
+  read: async () => ({
+    config: { provider: 'p', baseUrl: 'https://example.test', model: 'm', keyConfigured: true, source: 'prototype' as const },
+    stored: { provider: 'p', baseUrl: 'https://example.test', model: 'm' },
+    apiKey: 'model-key',
+  }),
+};
+
+test('secrets encrypt and decrypt with passphrase and reject wrong passphrase', () => {
+  const encrypted = encryptSecrets({ a: '1', b: '2' }, 'passphrase-1');
+  assert.deepEqual(decryptSecrets(encrypted, 'passphrase-1'), { a: '1', b: '2' });
+  assert.throws(() => decryptSecrets(encrypted, 'wrong-pass'), /口令错误或密文已损坏/);
+  assert.throws(() => decryptSecrets(encrypted, undefined), /口令错误或密文已损坏/);
+});
+
+test('env export input requires a passphrase to include secrets', () => {
+  assert.throws(() => envExportInput.parse({ includeSecrets: true }));
+  assert.throws(() => envExportInput.parse({ includeSecrets: true, passphrase: '123' }));
+  assert.equal(envExportInput.parse({ includeSecrets: true, passphrase: '123456' }).includeSecrets, true);
+});
+
+test('buildEnvBundle includes model config and encrypted secrets only when requested', async () => {
+  const { store } = memoryStore({ 'res-1': 'pw-1', [MODEL_SECRET_ID]: 'model-key' });
+  const projects = [project('p1', { resources: [runtimeResource('res-1')] })];
+  const plain = await buildEnvBundle({ projects, secrets: store, modelConfig: fakeModelConfig, includeModelConfig: true, includeSecrets: false });
+  assert.equal(plain.modelConfig?.model, 'm');
+  assert.equal(plain.secrets, undefined);
+  assert.equal(plain.projects[0].resources.length, 1);
+
+  const withSecrets = await buildEnvBundle({ projects, secrets: store, modelConfig: fakeModelConfig, includeModelConfig: true, includeSecrets: true, passphrase: 'secret-pass' });
+  assert.ok(withSecrets.secrets?.encrypted);
+  assert.deepEqual(decryptSecrets(withSecrets.secrets!.data, 'secret-pass'), { 'res-1': 'pw-1', [MODEL_SECRET_ID]: 'model-key' });
+  await assert.rejects(() => analyzeEnvBundle(withSecrets, 'wrong-pass'), /口令错误或密文已损坏/);
+
+  const noModel = await buildEnvBundle({ projects, secrets: store, modelConfig: fakeModelConfig, includeModelConfig: false, includeSecrets: false });
+  assert.equal(noModel.modelConfig, undefined);
+});
+
+test('analyzeEnvBundle validates format and reports missing repository paths', async () => {
+  const bundle: EnvBundle = {
+    format: ENV_BUNDLE_FORMAT, version: ENV_BUNDLE_VERSION, exportedAt: '',
+    projects: [{ id: 'p1', name: 'one', repositories: [{ id: 'r1', name: 'repo', path: '/missing/repo' }], resources: [] }],
+  };
+  const resolveRepo = async (input: string) => { if (input.startsWith('/ok/')) return input; throw new Error('missing'); };
+  const analyzed = await analyzeEnvBundle(bundle, undefined, resolveRepo);
+  assert.equal(analyzed.summary.projects[0].repositories[0].exists, false);
+  assert.deepEqual(analyzed.summary.secrets, { included: false, decryptedOk: false });
+  await assert.rejects(() => analyzeEnvBundle({ ...bundle, format: 'nope' }, undefined, resolveRepo), /不是有效的 Ops 环境包文件/);
+  await assert.rejects(() => analyzeEnvBundle({ ...bundle, version: 99 }, undefined, resolveRepo), /不支持的环境包版本/);
+});
+
+test('applyEnvBundle merge skips unusable repositories and invalid resources with warnings', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-env-merge-'));
+  try {
+    const existing = { projects: new Map([['keep', project('keep')]]), runs: new Map([['run-keep', run('run-keep', 'keep')]]), evaluations: new Map<string, Run>() };
+    const { store } = memoryStore();
+    const bundle: EnvBundle = {
+      format: ENV_BUNDLE_FORMAT, version: ENV_BUNDLE_VERSION, exportedAt: '',
+      projects: [
+        {
+          id: 'p1', name: '新项目',
+          repositories: [{ id: 'r1', name: 'repo', path: '/bad/path' }, { id: 'r2', name: 'repo-ok', path: '/ok/repo' }],
+          resources: [runtimeResource('res-ok') as unknown as Record<string, unknown>, { id: 'res-bad', kind: 'runtime', name: 'bad' }],
+        },
+        { id: 'p2', name: '无仓库项目', repositories: [{ id: 'r3', name: 'repo', path: '/bad/other' }], resources: [] },
+      ],
+    };
+    const saved: unknown[] = [];
+    const result = await applyEnvBundle({
+      bundle, mode: 'merge', repoPaths: {}, existing, secrets: store,
+      modelConfig: { save: async (stored, apiKey) => { saved.push({ stored, apiKey }); } },
+      persist: async () => {}, dataDir,
+      resolveRepo: async input => { if (input.startsWith('/ok/')) return input; throw new Error('bad'); },
+    });
+    assert.deepEqual(result.applied, { projects: 1, repositories: 1, resources: 1 });
+    assert.ok(result.warnings.some(warning => warning.includes('路径不可用')));
+    assert.ok(result.warnings.some(warning => warning.includes('格式无效')));
+    assert.ok(result.warnings.some(warning => warning.includes('没有可用仓库')));
+    assert.ok(existing.projects.has('keep'));
+    assert.equal(existing.projects.get('p1')?.repositories[0].path, '/ok/repo');
+    assert.equal(existing.projects.has('p2'), false);
+    assert.ok(existing.runs.has('run-keep'));
+    assert.equal(saved.length, 0);
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
+
+test('applyEnvBundle replace clears other projects, deletes stale secrets and backs up state', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-env-replace-'));
+  try {
+    await writeFile(path.join(dataDir, 'state.json'), '{}');
+    const existing = {
+      projects: new Map([['old', project('old', { resources: [runtimeResource('old-res')] })]]),
+      runs: new Map([['run-old', run('run-old', 'old')]]),
+      evaluations: new Map<string, Run>(),
+    };
+    const { store, values } = memoryStore({ 'old-res': 'old-pw' });
+    const saved: Array<{ stored: unknown; apiKey?: string }> = [];
+    const bundle: EnvBundle = {
+      format: ENV_BUNDLE_FORMAT, version: ENV_BUNDLE_VERSION, exportedAt: '',
+      projects: [{ id: 'p1', name: 'new', repositories: [{ id: 'r1', name: 'repo', path: '/ok/repo' }], resources: [runtimeResource('new-res') as unknown as Record<string, unknown>] }],
+      modelConfig: { provider: 'p', baseUrl: 'https://example.test', model: 'm' },
+    };
+    const result = await applyEnvBundle({
+      bundle, mode: 'replace', repoPaths: {}, existing, secrets: store,
+      secretValues: { 'new-res': 'new-pw', [MODEL_SECRET_ID]: 'model-key', 'unknown-res': 'ignored' },
+      modelConfig: { save: async (stored, apiKey) => { saved.push({ stored, apiKey }); } },
+      persist: async () => {}, dataDir, resolveRepo: async input => input,
+    });
+    assert.equal(result.applied.projects, 1);
+    assert.equal(existing.projects.has('old'), false);
+    assert.equal(existing.runs.has('run-old'), false);
+    assert.equal(values.has('old-res'), false);
+    assert.equal(values.get('new-res'), 'new-pw');
+    assert.equal(values.get(MODEL_SECRET_ID), 'model-key');
+    assert.equal(values.has('unknown-res'), false);
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].apiKey, 'model-key');
+    assert.ok((await readdir(dataDir)).some(file => file.startsWith('state.json.bak-')));
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
+
+test('applyEnvBundle restores in-memory state when persist fails', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-env-fail-'));
+  try {
+    const existing = { projects: new Map([['keep', project('keep')]]), runs: new Map<string, Run>(), evaluations: new Map<string, Run>() };
+    const { store } = memoryStore();
+    const bundle: EnvBundle = {
+      format: ENV_BUNDLE_FORMAT, version: ENV_BUNDLE_VERSION, exportedAt: '',
+      projects: [{ id: 'p1', name: '新', repositories: [{ id: 'r1', name: 'repo', path: '/ok/repo' }], resources: [] }],
+    };
+    await assert.rejects(() => applyEnvBundle({
+      bundle, mode: 'merge', repoPaths: {}, existing, secrets: store,
+      modelConfig: { save: async () => undefined },
+      persist: async () => { throw new Error('disk full'); }, dataDir, resolveRepo: async input => input,
+    }), /disk full/);
+    assert.ok(existing.projects.has('keep'));
+    assert.equal(existing.projects.has('p1'), false);
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});

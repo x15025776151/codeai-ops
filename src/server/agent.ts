@@ -1,10 +1,24 @@
 import { query, createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
-import { readFile } from 'node:fs/promises';
+import { access, chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { TOOL_NAME, toolInput, type RunMode, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
 import { toolDescription } from './collectors/index.js';
 import type { ModelConfigService } from './modelConfig.js';
+import { assetBuffer, isSeaMode } from './assets.js';
+
+/** 单文件二进制里 Claude Agent SDK 的平台原生 CLI 以内嵌资源提供，首次使用时释放到数据目录。 */
+async function ensureClaudeCli(dataDir: string): Promise<string | undefined> {
+  if (!isSeaMode()) return undefined;
+  const target = path.join(dataDir, 'runtime', process.platform === 'win32' ? 'claude.exe' : 'claude');
+  try { await access(target); return target; } catch { /* extract below */ }
+  const content = await assetBuffer('sdk/claude');
+  if (!content) return undefined;
+  await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+  await writeFile(target, content, { mode: 0o755 });
+  if (process.platform !== 'win32') await chmod(target, 0o755);
+  return target;
+}
 
 /** 引擎层共享的会话上下文；Claude 引擎由 user prompt 承担角色，CodeAI 引擎用它选 system prompt。 */
 export interface AgentRunContext {
@@ -35,7 +49,7 @@ async function configuredClaudeEnv(): Promise<Record<string, string>> {
   }
   return result;
 }
-export function claudeAgent(cwd: string, modelConfig?: ModelConfigService): DiagnosticAgentPort {
+export function claudeAgent(cwd: string, modelConfig?: ModelConfigService, dataDir?: string): DiagnosticAgentPort {
   return {
     engine: 'claude',
     async run(prompt, collect, signal, workingDirectory = cwd, onText, _context, onUsage, onDenied) {
@@ -45,9 +59,11 @@ export function claudeAgent(cwd: string, modelConfig?: ModelConfigService): Diag
       signal.addEventListener('abort', abort, { once: true });
       try {
         const server = createSdkMcpServer({ name: 'ops_diagnostic', tools: [tool('collect', toolDescription(), toolInput.shape, async input => ({ content: [{ type: 'text', text: await collect(input) }] }))] });
+        const cliPath = dataDir ? await ensureClaudeCli(dataDir) : undefined;
         for await (const event of query({ prompt, options: {
           cwd: workingDirectory, abortController, tools: [], allowedTools: [TOOL_NAME], settingSources: [], strictMcpConfig: true,
           persistSession: false,
+          ...(cliPath ? { pathToClaudeCodeExecutable: cliPath } : {}),
           mcpServers: { ops_diagnostic: server }, env: modelConfig ? await modelConfig.runtimeEnv() : await configuredClaudeEnv(),
           canUseTool: async (name, input) => {
             if (name === TOOL_NAME) return { behavior: 'allow', updatedInput: input };

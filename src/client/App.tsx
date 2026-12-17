@@ -5,6 +5,8 @@ import { DiagnosisWorkspace } from './components/DiagnosisWorkspace.js';
 import { EnvironmentsPage } from './components/EnvironmentsPage.js';
 import { ModelSettingsPage } from './components/ModelSettingsPage.js';
 import { RepositoriesPage } from './components/RepositoriesPage.js';
+import { StoragePage } from './components/StoragePage.js';
+import { TransferPage } from './components/TransferPage.js';
 import { WorkspaceHeader } from './components/WorkspaceHeader.js';
 import { readLanguage, setLanguage, type Language } from './i18n.js';
 import { useOpsApp } from './useOpsApp.js';
@@ -31,7 +33,11 @@ export function App() {
       ? t('ops.header.repositoriesTitle')
       : ops.section === 'environments'
         ? t('ops.header.environmentsTitle')
-        : ops.general ? t('ops.header.generalTitle') : t('ops.header.incidentTitle');
+        : ops.section === 'transfer'
+          ? t('ops.header.transferTitle')
+          : ops.section === 'storage'
+            ? t('ops.header.storageTitle')
+            : ops.general ? t('ops.header.generalTitle') : t('ops.header.incidentTitle');
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-800 selection:bg-blue-100 selection:text-blue-900 dark:bg-obsidian-950 dark:text-slate-200 dark:selection:bg-blue-500/30 dark:selection:text-slate-100">
@@ -60,7 +66,11 @@ export function App() {
                 ? <RepositoriesPage ops={ops} />
                 : ops.section === 'environments'
                   ? <EnvironmentsPage ops={ops} />
-                  : <DiagnosisWorkspace ops={ops} />}
+                  : ops.section === 'transfer'
+                    ? <TransferPage ops={ops} />
+                    : ops.section === 'storage'
+                      ? <StoragePage />
+                      : <DiagnosisWorkspace ops={ops} />}
           </div>
         </div>
       </div>

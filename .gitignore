@@ -1,5 +1,7 @@
 node_modules/
 dist/
+dist-sea/
+release/
 public-build/
 ops-keychain
 .env.*
@@ -9,3 +11,4 @@ ops-keychain
 /.codeai/
 /ai-sessions/
 /.claude_snapshot/
+/.claude/

@@ -1,9 +1,9 @@
-import { Activity, FolderGit2, Languages, Moon, Server, Settings2, Stethoscope, Sun } from 'lucide-react';
+import { Activity, ArrowLeftRight, FolderGit2, HardDrive, Languages, Moon, Server, Settings2, Stethoscope, Sun } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Theme } from '../useTheme.js';
 
-type Section = 'diagnosis' | 'repositories' | 'environments';
+type Section = 'diagnosis' | 'repositories' | 'environments' | 'transfer' | 'storage';
 
 export function ActivityRail({ section, showModelSettings, modelSettingsOpen, theme, onSection, onToggleTheme, language, onToggleLanguage }: {
   section: Section;
@@ -42,6 +42,8 @@ export function ActivityRail({ section, showModelSettings, modelSettingsOpen, th
       {item(!showModelSettings && section === 'diagnosis', <Stethoscope size={18} />, t('ops.nav.diagnosis'), () => { modelSettingsOpen(false); onSection('diagnosis'); })}
       {item(!showModelSettings && section === 'repositories', <FolderGit2 size={18} />, t('ops.nav.repositories'), () => { modelSettingsOpen(false); onSection('repositories'); })}
       {item(!showModelSettings && section === 'environments', <Server size={18} />, t('ops.nav.environments'), () => { modelSettingsOpen(false); onSection('environments'); })}
+      {item(!showModelSettings && section === 'transfer', <ArrowLeftRight size={18} />, t('ops.nav.transfer'), () => { modelSettingsOpen(false); onSection('transfer'); })}
+      {item(!showModelSettings && section === 'storage', <HardDrive size={18} />, t('ops.nav.storage'), () => { modelSettingsOpen(false); onSection('storage'); })}
       {item(showModelSettings, <Settings2 size={18} />, t('ops.nav.modelSettings'), () => modelSettingsOpen(true))}
       <div className="flex-1" />
       <button

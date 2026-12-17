@@ -22,7 +22,7 @@ export type RepositoryScan = {
   suggestions: Array<{ kind: 'mysql' | 'postgresql' | 'redis'; name: string; host: string; port: number }>;
 };
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers } });
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `Request failed (${response.status})`);
   return response.status === 204 ? undefined as T : (await response.json()).data as T;
@@ -53,7 +53,7 @@ export function useOpsApp() {
   const [followup, setFollowup] = useState('');
   const [sessions, setSessions] = useState<RunSummary[]>([]);
   const [showModelSettings, setShowModelSettings] = useState(false);
-  const [section, setSection] = useState<'diagnosis' | 'repositories' | 'environments'>('diagnosis');
+  const [section, setSection] = useState<'diagnosis' | 'repositories' | 'environments' | 'transfer' | 'storage'>('diagnosis');
   const [modelConfig, setModelConfig] = useState<PublicModelConfig>({ provider: '', baseUrl: 'https://api.anthropic.com', model: '', keyConfigured: false, source: 'missing' });
   const [engineDefault, setEngineDefault] = useState<AgentEngineId>('codeai');
   const [engine, setEngine] = useState<AgentEngineId>('codeai');
@@ -264,6 +264,7 @@ export function useOpsApp() {
   }
 
   return {
+    refresh,
     projects, selected, setSelected,
     path, setPath, name, setName,
     description, setDescription,

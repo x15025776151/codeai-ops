@@ -1,12 +1,14 @@
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn } from 'node:child_process';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import express from 'express';
 import { AGENT_ENGINES, DEFAULT_ENVIRONMENT, projectInput, repositoryInput, repositoryUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Repository, type Resource, type Run, type RunStatus, type RunSummary } from '../shared/contracts.js';
 import { modelConfigInput } from '../shared/modelConfig.js';
+import { envExportInput, envImportInput, envImportValidateInput } from '../shared/envTransfer.js';
+import { storageMigrateInput, type StorageSource } from '../shared/storage.js';
 import { sumUsage } from '../shared/usage.js';
 import { claudeAgent, type DiagnosticAgentPort } from './agent.js';
 import { CodeAIDiagnosticAgent } from './codeaiAgent.js';
@@ -15,18 +17,32 @@ import { log } from './log.js';
 import { excerpt } from './redaction.js';
 import { runToMarkdown } from './reportMarkdown.js';
 import { repoRoot } from './repository.js';
-import { osSecrets } from './secrets.js';
-import { publicResource, readSshHostFingerprint, validateResource } from './connectors.js';
+import { createSecrets } from './secrets.js';
+import { assetBuffer, isSeaMode } from './assets.js';
+import { applyEnvBundle, analyzeEnvBundle, buildEnvBundle } from './envTransfer.js';
+import { publicResource, readSshHostFingerprint, validateResource, type SecretStore } from './connectors.js';
 import { TestEnvironmentService } from './testEnvironment.js';
 import { ModelConfigService } from './modelConfig.js';
 import { saveResource } from './resourceService.js';
+import { bootstrapDir, copyAndVerify, resolveDataDir, validateTarget, writeLocationPointer } from './storage.js';
+import { pickDirectory } from './directoryPicker.js';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.join(process.env.CODEAI_OPS_HOME || path.join(process.env.HOME || process.env.USERPROFILE || '.', '.codeai-ops'));
+const here = (() => {
+  try { const url = import.meta.url; if (url) return path.dirname(fileURLToPath(url)); } catch { /* bundled cjs */ }
+  return process.cwd();
+})();
+let dataDir = process.env.CODEAI_OPS_HOME || bootstrapDir();
 const port = Number(process.env.CODEAI_OPS_PORT || 38771);
 const defaultEngine: AgentEngineId = process.env.CODEAI_OPS_AGENT_ENGINE === 'claude' ? 'claude' : 'codeai';
-const agentHome = path.join(dataDir, 'agent-runtime');
-const secrets = osSecrets(path.join(here, '../..'), dataDir);
+let storageSource: StorageSource = process.env.CODEAI_OPS_HOME ? 'env' : 'default';
+let storageEnvLocked = !!process.env.CODEAI_OPS_HOME;
+let secrets: SecretStore = createSecrets(dataDir);
+let providedSecrets = false;
+const secretsRef: SecretStore = {
+  get: id => secrets.get(id),
+  set: (id, value) => secrets.set(id, value),
+  delete: id => secrets.delete(id),
+};
 const projects = new Map<string, Project>();
 const runs = new Map<string, Run>();
 const evaluations = new Map<string, Run>();
@@ -35,26 +51,22 @@ let configuredAgent: DiagnosticAgentPort | undefined;
 const resourceEdits = new Set<string>();
 const subscribers = new Map<string, Set<express.Response>>();
 const app = express();
-const execFileAsync = promisify(execFile);
-const environment = new TestEnvironmentService(path.join(dataDir, 'test-environment'), secrets, projects);
-const modelConfig = new ModelConfigService(dataDir, secrets);
+let environment: TestEnvironmentService;
+let modelConfig: ModelConfigService;
+/** 数据目录变更后重绑依赖目录的服务；外部注入的 secrets 不随目录切换。 */
+function bindDataDir(dir: string) {
+  dataDir = dir;
+  if (!providedSecrets) secrets = createSecrets(dir);
+  environment = new TestEnvironmentService(path.join(dir, 'test-environment'), secretsRef, projects);
+  modelConfig = new ModelConfigService(dir, secretsRef);
+}
+bindDataDir(dataDir);
 app.disable('x-powered-by');
-app.use(express.json({ limit: '64kb' }));
+app.use(express.json({ limit: '2mb' }));
 app.get('/api/v1/health', (_req, res) => res.json({ status: 'ok', version: '1.0.0' }));
 app.post('/api/v1/projects/pick-directory', async (_req, res) => {
   try {
-    let selectedPath = '';
-    if (process.platform === 'darwin') {
-      const result = await execFileAsync('osascript', ['-e', 'POSIX path of (choose folder with prompt "选择 Git 仓库目录")'], { timeout: 120_000, maxBuffer: 16_384 });
-      selectedPath = result.stdout.trim().replace(/\/$/, '');
-    } else if (process.platform === 'win32') {
-      const script = 'Add-Type -AssemblyName System.Windows.Forms; $dialog = New-Object System.Windows.Forms.FolderBrowserDialog; $dialog.Description = "选择 Git 仓库目录"; if ($dialog.ShowDialog() -eq "OK") { $dialog.SelectedPath }';
-      const result = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 120_000, maxBuffer: 16_384, windowsHide: true });
-      selectedPath = result.stdout.trim();
-    } else {
-      const result = await execFileAsync('zenity', ['--file-selection', '--directory', '--title=选择 Git 仓库目录'], { timeout: 120_000, maxBuffer: 16_384 });
-      selectedPath = result.stdout.trim();
-    }
+    const selectedPath = await pickDirectory('选择 Git 仓库目录');
     if (!selectedPath) { res.status(204).end(); return; }
     res.json({ data: { path: selectedPath } });
   } catch (error) {
@@ -62,6 +74,47 @@ app.post('/api/v1/projects/pick-directory', async (_req, res) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') { res.status(501).json({ error: '当前系统未安装可用的目录选择器，请手动填写仓库绝对路径' }); return; }
     res.status(204).end();
   }
+});
+app.get('/api/v1/storage', (_req, res) => res.json({ data: { dataDir, defaultDir: bootstrapDir(), source: storageSource, envLocked: storageEnvLocked } }));
+app.post('/api/v1/storage/pick-directory', async (_req, res) => {
+  try {
+    const selectedPath = await pickDirectory('选择数据存储目录');
+    if (!selectedPath) { res.status(204).end(); return; }
+    res.json({ data: { path: selectedPath } });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') { res.status(500).json({ error: '目录选择器返回内容过长' }); return; }
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') { res.status(501).json({ error: '当前系统未安装可用的目录选择器，请手动填写目录绝对路径' }); return; }
+    res.status(204).end();
+  }
+});
+app.post('/api/v1/storage/migrate', async (req, res) => {
+  if (storageEnvLocked) { res.status(409).json({ error: '当前数据目录由环境变量 CODEAI_OPS_HOME 指定，无法在页面更改' }); return; }
+  if (controllers.size > 0 || resourceEdits.size > 0 || (await environment.status()).running) {
+    res.status(409).json({ error: '有诊断、环境修改或测试环境正在运行，请完成后重试' }); return;
+  }
+  let input: ReturnType<typeof storageMigrateInput.parse>;
+  try { input = storageMigrateInput.parse(req.body ?? {}); }
+  catch { res.status(400).json({ error: '请填写有效的目标目录' }); return; }
+  let target: string;
+  try { target = await validateTarget(dataDir, input.targetDir); }
+  catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : '目标目录不可用' }); return; }
+  const previousDir = dataDir;
+  let migratedFiles: number;
+  try { migratedFiles = await copyAndVerify(previousDir, target); }
+  catch (error) { res.status(500).json({ error: error instanceof Error ? error.message : '数据迁移失败' }); return; }
+  try {
+    await persistQueue;
+    bindDataDir(target);
+    await persist();
+    await writeLocationPointer(bootstrapDir(), target);
+  } catch (error) {
+    bindDataDir(previousDir);
+    await persist().catch(() => undefined);
+    res.status(500).json({ error: `切换数据目录失败：${error instanceof Error ? error.message : String(error)}` });
+    return;
+  }
+  storageSource = target === path.resolve(bootstrapDir()) ? 'default' : 'pointer';
+  res.json({ data: { dataDir: target, previousDir, keptOldCopy: true, migratedFiles } });
 });
 app.get('/api/v1/model-config', async (_req, res) => res.json({ data: (await modelConfig.read()).config }));
 app.get('/api/v1/agent-engine', (_req, res) => res.json({ data: { default: defaultEngine, engines: AGENT_ENGINES } }));
@@ -76,6 +129,36 @@ app.put('/api/v1/model-config', async (req, res) => {
 app.post('/api/v1/model-config/test', async (req, res) => {
   try { res.json({ data: await modelConfig.test(req.body) }); }
   catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : 'Model connection test failed' }); }
+});
+app.post('/api/v1/env/export', async (req, res) => {
+  try {
+    const input = envExportInput.parse(req.body ?? {});
+    const bundle = await buildEnvBundle({
+      projects: [...projects.values()].filter(project => !environment.isTestProject(project.id)),
+      secrets, modelConfig,
+      includeModelConfig: input.includeModelConfig, includeSecrets: input.includeSecrets, passphrase: input.passphrase,
+    });
+    res.json({ data: bundle });
+  } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : '环境导出失败' }); }
+});
+app.post('/api/v1/env/import/validate', async (req, res) => {
+  try {
+    const input = envImportValidateInput.parse(req.body ?? {});
+    const { summary } = await analyzeEnvBundle(input.bundle, input.passphrase);
+    res.json({ data: summary });
+  } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : '环境文件校验失败' }); }
+});
+app.post('/api/v1/env/import', async (req, res) => {
+  if (controllers.size > 0 || resourceEdits.size > 0) { res.status(409).json({ error: '有诊断或环境修改正在进行，请完成后重试' }); return; }
+  try {
+    const input = envImportInput.parse(req.body ?? {});
+    const { bundle, secretValues } = await analyzeEnvBundle(input.bundle, input.passphrase);
+    const result = await applyEnvBundle({
+      bundle, secretValues, mode: input.mode, repoPaths: input.repoPaths,
+      existing: { projects, runs, evaluations }, secrets, modelConfig, persist, dataDir,
+    });
+    res.json({ data: result });
+  } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : '环境导入失败' }); }
 });
 function publish(run: Run, fields: Parameters<typeof appendEvent>[1]) {
   const event = appendEvent(run, fields);
@@ -92,7 +175,7 @@ function makeRepository(input: { name: string; description?: string; productionC
   };
 }
 function launchDiagnosis(run: Run, project: Project, controller: AbortController, userMessage: string, followup: boolean) {
-  const agent = configuredAgent ?? (run.engine === 'codeai' ? new CodeAIDiagnosticAgent(agentHome, modelConfig) : claudeAgent(project.repositories[0]?.path ?? process.cwd(), modelConfig));
+  const agent = configuredAgent ?? (run.engine === 'codeai' ? new CodeAIDiagnosticAgent(path.join(dataDir, 'agent-runtime'), modelConfig) : claudeAgent(project.repositories[0]?.path ?? process.cwd(), modelConfig, dataDir));
   void diagnose(run, project, agent, secrets, controller.signal, event => {
     publish(run, event);
     if (event.type === 'turn') void persist().catch(() => undefined);
@@ -435,11 +518,22 @@ app.get('/api/v1/runs/:id/events', (req, res) => {
   req.on('close', () => { clearInterval(heartbeat); clients.delete(res); });
 });
 const html = `<!doctype html><html lang="zh"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ops Desk</title></head><body><div id="root"></div><script type="module" src="/src/client/main.tsx"></script></body></html>`;
+const ASSET_MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
+};
 app.get('/', async (_req, res) => {
-  res.type('html').send(await readFile(path.join(here, '../../public-build/index.html'), 'utf8').catch(() => html));
+  const page = await assetBuffer('web/index.html');
+  res.type('html').send(page ? page.toString('utf8') : html);
 });
-app.use('/src', express.static(path.join(here, '../client')));
-app.use('/assets', express.static(path.join(here, '../../public-build/assets')));
+app.get('/assets/:name', async (req, res) => {
+  if (!/^[A-Za-z0-9._-]+$/.test(req.params.name)) { res.status(404).end(); return; }
+  const file = await assetBuffer(`web/assets/${req.params.name}`);
+  if (!file) { res.status(404).end(); return; }
+  res.setHeader('Content-Type', ASSET_MIME[path.extname(req.params.name).toLowerCase()] ?? 'application/octet-stream');
+  res.send(file);
+});
+if (!isSeaMode()) app.use('/src', express.static(path.join(here, '../client')));
 const STATE_VERSION = 4;
 const MAX_PERSISTED_RUNS = 100;
 type LegacyProject = Omit<Project, 'repositories'> & { path?: string; productionCommit?: string; repositories?: Repository[] };
@@ -482,6 +576,10 @@ async function persist() {
   }
 }
 async function restore() {
+  const resolved = await resolveDataDir();
+  bindDataDir(resolved.dir);
+  storageSource = resolved.source;
+  storageEnvLocked = resolved.envLocked;
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   try {
     const state = JSON.parse(await readFile(path.join(dataDir, 'state.json'), 'utf8')) as { version?: number; projects: LegacyProject[]; runs: Run[]; evaluations?: Run[] };
@@ -509,16 +607,49 @@ async function restore() {
   } catch { /* first run */ }
   await environment.restore();
 }
-export async function startServer(options: { listen?: boolean; restoreState?: boolean; agent?: DiagnosticAgentPort } = {}) {
+function lanAddresses() {
+  return Object.values(os.networkInterfaces()).flat()
+    .filter((entry): entry is os.NetworkInterfaceInfo => !!entry && entry.family === 'IPv4' && !entry.internal)
+    .map(entry => entry.address);
+}
+function openBrowser(url: string) {
+  if (process.env.CODEAI_OPS_NO_OPEN === '1' || !isSeaMode()) return;
+  const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
+  const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
+  try { spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* opening a browser is best effort */ }
+}
+function listenWithFallback(host: string, startPort: number, allowIncrement: boolean): Promise<{ server: import('node:http').Server; port: number }> {
+  return new Promise((resolve, reject) => {
+    let attempt = 0;
+    const attemptListen = (candidatePort: number) => {
+      const server = app.listen(candidatePort, host);
+      server.once('error', (error: NodeJS.ErrnoException) => {
+        if (allowIncrement && error.code === 'EADDRINUSE' && attempt < 10) { attempt++; attemptListen(startPort + attempt); }
+        else reject(error);
+      });
+      server.once('listening', () => resolve({ server, port: candidatePort }));
+    };
+    attemptListen(startPort);
+  });
+}
+export async function startServer(options: { listen?: boolean; restoreState?: boolean; agent?: DiagnosticAgentPort; secrets?: SecretStore } = {}) {
   configuredAgent = options.agent;
+  if (options.secrets) { secrets = options.secrets; providedSecrets = true; }
   if (options.restoreState !== false) await restore();
   if (!options.listen) return { app, port, projects, runs, secrets };
-  const server = app.listen(port, '127.0.0.1', () => console.log(`Ops Desk API on http://127.0.0.1:${port}`));
+  const host = process.env.CODEAI_OPS_HOST || '0.0.0.0';
+  const { server, port: actualPort } = await listenWithFallback(host, port, !process.env.CODEAI_OPS_PORT);
   server.requestTimeout = 30_000;
   server.keepAliveTimeout = 10_000;
-  return { app, port, server, projects, runs, secrets };
+  console.log(`Ops Desk on http://127.0.0.1:${actualPort}`);
+  if (host !== '127.0.0.1' && host !== 'localhost') {
+    for (const ip of lanAddresses()) console.log(`  LAN: http://${ip}:${actualPort}`);
+  }
+  openBrowser(`http://127.0.0.1:${actualPort}`);
+  return { app, port: actualPort, server, projects, runs, secrets };
 }
-if (process.env.NODE_ENV !== 'test') {
+async function bootstrap() {
+  if (process.env.NODE_ENV === 'test') return;
   const runtime = await startServer({ listen: true });
   async function shutdown() {
     for (const controller of controllers.values()) controller.abort();
@@ -529,3 +660,4 @@ if (process.env.NODE_ENV !== 'test') {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }
+void bootstrap();
