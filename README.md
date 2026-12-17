@@ -41,7 +41,7 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 
 - API 类型选 `kube-apiserver`（字段 `api: apiserver`）：填写 apiserver 地址与端口（默认 `https`/`6443`），Token 使用同一 ServiceAccount Token。诊断使用标准 Kubernetes API（`/api/v1/namespaces/{ns}/pods`、`/apis/apps/v1/...`、`/apis/metrics.k8s.io/v1beta1/...`），保存前以 `GET /api/v1/namespaces/{ns}/pods?limit=1` 校验。
 - 可同时添加 Dashboard 与 kube-apiserver 两个资源（同一项目或同一资源组均可）；旧资源缺少 `api` 字段时按 `dashboard` 处理。
-- `logFiles`：每行一个容器内绝对路径，支持目录与 `*` / `?` 通配，仅 kube-apiserver 连接的 `filelogs` 动作使用。`filelogs <pod> <container> <path>` 通过 kube-apiserver 的 WebSocket exec（`v4.channel.k8s.io`）执行服务端固定的只读命令（`/bin/sh` 解析符号链接后校验位于白名单根目录下，再 `tail -n 200 | tail -c 32768`），不接受任意命令；无 `tty`、无 `stdin`，输出尾部上限 32 KiB，15 秒超时。
+- `logFiles`：每行一个容器内绝对路径，支持目录与 `*` / `?` 通配，仅 kube-apiserver 连接的 `filelogs` 动作使用。`filelogs <pod> <container> <path>` 通过 kube-apiserver 的 WebSocket exec（`v4.channel.k8s.io`）执行服务端固定的只读命令（`/bin/sh` 解析符号链接后校验位于白名单根目录下）：`<path>` 为具体文件时 `tail -n 200 | tail -c 32768`；`<path>` 为配置的目录（或 glob 条目的根目录）时列举其中的常规文件（最多 50 个，返回 `files` 列表），再用列表中的具体文件路径调用 `filelogs` 读取。不接受任意命令；无 `tty`、无 `stdin`，输出尾部上限 32 KiB，15 秒超时。
 - `filelogs` 需要 Token 具备 `pods/exec` 的 `create` 权限；建议使用仅授权目标 namespace 内 `pods/exec create` 与上述只读权限的专用 ServiceAccount Token。容器需要存在 `/bin/sh`（distroless / scratch 镜像不支持），执行失败详情通过 exec 错误通道返回。
 
 ## 模型兼容性
@@ -67,7 +67,7 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 - Redis 诊断提供 `redis_status`（INFO 概览）和 `redis_read`（单条白名单只读命令）。允许 SCAN/HSCAN/SSCAN/ZSCAN、GET/MGET/GETRANGE、TYPE/TTL/PTTL/STRLEN/EXISTS、HGET/HMGET/HLEN、LLEN/LRANGE、SCARD/SISMEMBER、ZCARD/ZSCORE/ZRANGE、XLEN/XRANGE、SLOWLOG GET、DBSIZE、MEMORY USAGE；禁止 KEYS、HGETALL/SMEMBERS 等无界全量导出、写入、脚本以及 CONFIG/CLIENT/MONITOR 管理命令。SCAN 的 COUNT 上限 200，LRANGE/ZRANGE 区间上限 100 个元素，XRANGE 必须带 COUNT（上限 50），标量值预览上限 4 KiB。SCAN 是增量游标，不是一致性快照，适合定位而非精确盘点。建议为诊断单独创建只读 ACL 用户（例如 `+@read -keys -monitor -config -client -eval -script -function`），代码白名单不能替代最小权限账号。
 - SSH 主机密钥通过 SHA256 指纹验证。数据库、Redis 和运行时诊断端点可选择直连或通过配置的 SSH 主机转发。
 - 运行时诊断只暴露固定动作与固定 profile 路径，模型无法注入任意 URL、路径或查询参数；请求拒绝重定向以免认证头被带走，响应有字节上限，单次请求 8 秒超时，并沿用统一的脱敏与 8 KiB 证据截断。pprof 端点通常无认证，建议仅在内网或网关鉴权后暴露。
-- Kubernetes 诊断只调用固定只读 GET 路径（Dashboard 或 kube-apiserver）；`filelogs` 仅支持 kube-apiserver，经 WebSocket exec 执行服务端固定 `tail` 命令，路径必须命中 `logFiles` 白名单且解析符号链接后不越出允许根目录，无 stdin/tty、15 秒超时、尾部 32 KiB 截断。动作与 Pod / 容器名称经正则白名单校验；请求拒绝重定向，单请求 8 秒超时并有字节上限（列表 JSON 512 KiB、日志抓取 256 KiB，日志摘要保留尾部 32 KiB），始终校验 TLS 证书（可选自签 CA），不回传 Token。Token 保存在系统密钥库。
+- Kubernetes 诊断只调用固定只读 GET 路径（Dashboard 或 kube-apiserver）；`filelogs` 仅支持 kube-apiserver，经 WebSocket exec 执行服务端固定 `tail` / 目录列举命令，路径必须命中 `logFiles` 白名单且解析符号链接后不越出允许根目录，无 stdin/tty、15 秒超时、尾部 32 KiB 截断。动作与 Pod / 容器名称经正则白名单校验；请求拒绝重定向，单请求 8 秒超时并有字节上限（列表 JSON 512 KiB、日志抓取 256 KiB，日志摘要保留尾部 32 KiB），始终校验 TLS 证书（可选自签 CA），不回传 Token。Token 保存在系统密钥库。
 - 配置变更仅输出操作草案，不会自动执行。
 
 ## CodeAI 集成

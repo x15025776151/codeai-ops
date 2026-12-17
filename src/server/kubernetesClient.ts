@@ -285,7 +285,7 @@ export function summarizeEvents(text: string, accept?: (involvedName: string | u
   });
 }
 
-export function summarizeLogs(text: string, meta: { pod: string; container?: string; previous?: boolean; path?: string }, truncatedBefore = text.length > LOG_OUTPUT_LIMIT): string {
+export function summarizeLogs(text: string, meta: { pod: string; container?: string; previous?: boolean; path?: string; kind?: 'log' }, truncatedBefore = text.length > LOG_OUTPUT_LIMIT): string {
   return JSON.stringify({ ...meta, truncatedBefore, log: truncatedBefore && text.length > LOG_OUTPUT_LIMIT ? text.slice(-LOG_OUTPUT_LIMIT) : text });
 }
 
@@ -590,7 +590,19 @@ export async function readKubernetes(conn: K8sConnection, argument: string | und
       if (!CONTAINER_NAME.test(container)) throw new Error('Invalid container name; expected: filelogs <pod> <container> <path>');
       const logPath = args[2];
       const result = await readContainerLogFile(conn, { pod, container, path: logPath }, logFiles, conn.signal);
-      return summarizeLogs(result.text, { pod, container, path: logPath }, result.truncated || result.text.length > LOG_OUTPUT_LIMIT);
+      if (result.kind === 'files') {
+        return JSON.stringify({
+          kind: 'directory',
+          pod,
+          container,
+          path: logPath,
+          files: result.files,
+          note: result.files.length
+            ? `"${logPath}" is a directory; call filelogs again with one of the concrete file paths in files`
+            : 'no regular files matched in this directory; check the logFiles allowlist of the kubernetes resource',
+        });
+      }
+      return summarizeLogs(result.text, { kind: 'log', pod, container, path: logPath }, result.truncated || result.text.length > LOG_OUTPUT_LIMIT);
     }
     case 'deployments': {
       noArgs();

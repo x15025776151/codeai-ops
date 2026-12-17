@@ -8,27 +8,37 @@ import type { K8sConnection } from './kubernetesClient.js';
 export const EXEC_OUTPUT_LIMIT = 32 * 1024;
 const EXEC_TIMEOUT_MS = 15_000;
 const CONCRETE_LOG_PATH = /^\/[A-Za-z0-9_./-]+$/;
+const SAFE_GLOB_ENTRY = /^\/[A-Za-z0-9_./*?-]+$/;
+const GLOB = /[*?]/;
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const LIST_MARKER = '__OPS_FILES__';
+const LIST_LIMIT = 50;
 
-/** 校验容器内日志路径必须命中资源配置的 logFiles 白名单（精确文件、目录或 * / ? glob）。 */
-export function requireContainerLogPath(allowedEntries: readonly string[], candidate: string) {
+export type ContainerLogTarget = { entry: string; listing: boolean };
+
+/** 校验容器内日志路径：命中白名单的具体文件/目录（运行时自动判断目录并列举），或等于 glob 条目的根目录（列举 glob 匹配文件）。 */
+export function resolveContainerLogPath(allowedEntries: readonly string[], candidate: string): ContainerLogTarget {
   if (!candidate.startsWith('/') || !CONCRETE_LOG_PATH.test(candidate) || candidate.split('/').includes('..') || candidate.endsWith('/')) {
     throw new Error(`Invalid container log path: ${candidate}`);
   }
-  const entry = allowedEntries.find(item => logEntryMatches(item, candidate));
-  if (!entry) {
-    throw new Error(`Log path not allowed. Configured container log entries: ${allowedEntries.join(', ') || '(none)'}`);
-  }
-  return entry;
+  const direct = allowedEntries.find(item => logEntryMatches(item, candidate));
+  if (direct) return { entry: direct, listing: false };
+  const rootEntry = allowedEntries.find(item => logStaticRoot(item) === candidate);
+  if (rootEntry) return { entry: rootEntry, listing: GLOB.test(rootEntry) };
+  throw new Error(`Log path not allowed. Configured container log entries: ${allowedEntries.join(', ') || '(none)'}. Pass a concrete log file path, or a configured directory path to list its files`);
 }
 
-/** 服务端生成的固定只读脚本：路径只经 $1 传入，解析符号链接后校验位于白名单根目录下再 tail。 */
-export function containerTailScript(entry: string) {
+/** 服务端生成的固定只读脚本：路径只经 $1 传入；目录则列举文件（带 __OPS_FILES__ 标记），文件则 tail。 */
+export function containerLogScript(entry: string, listing: boolean) {
   const root = logStaticRoot(entry);
   const guard = root === '/'
     ? 'case "$r" in /*) ;; *) echo "log path outside configured root /" >&2; exit 4;; esac'
     : `case "$r" in ${shellQuote(root)}|${shellQuote(root)}/*) ;; *) echo "log path outside configured root ${root}" >&2; exit 4;; esac`;
-  return `p="$1"; f="$p"; [ -d "$f" ] && { echo "is a directory: $p" >&2; exit 3; }; r=$(readlink -f -- "$f" 2>/dev/null || printf '%s' "$f"); ${guard}; [ -f "$r" ] || { echo "not a regular file: $p" >&2; exit 3; }; tail -n 200 -- "$r" | tail -c 32768`;
+  if (listing) {
+    if (!SAFE_GLOB_ENTRY.test(entry) || !GLOB.test(entry)) throw new Error(`Invalid container log glob: ${entry}`);
+    return `p="$1"; r=$(readlink -f -- "$p" 2>/dev/null || printf '%s' "$p"); ${guard}; [ -d "$r" ] || { echo "not a directory: $p" >&2; exit 3; }; printf '${LIST_MARKER}\\n'; for f in ${entry}; do [ -f "$f" ] && printf '%s\\n' "$f"; done | sort -u | head -n ${LIST_LIMIT} | cut -c 1-400`;
+  }
+  return `p="$1"; r=$(readlink -f -- "$p" 2>/dev/null || printf '%s' "$p"); ${guard}; if [ -d "$r" ]; then printf '${LIST_MARKER}\\n'; find "$r" -maxdepth 1 -type f -print 2>/dev/null | sort -u | head -n ${LIST_LIMIT} | cut -c 1-400; exit 0; fi; [ -f "$r" ] || { echo "not a regular file: $p" >&2; exit 3; }; tail -n 200 -- "$r" | tail -c 32768`;
 }
 
 type Frame = { fin: boolean; opcode: number; payload: Buffer };
@@ -111,14 +121,18 @@ function describeUpgradeFailure(status: number, body: string) {
   return `kube-apiserver 拒绝 exec（HTTP ${status}）${detail ? `：${detail}` : ''}`;
 }
 
-/** 通过 kube-apiserver 的 WebSocket exec（v4.channel.k8s.io）执行固定 tail 命令读取容器内日志文件。 */
+export type ContainerLogResult =
+  | { kind: 'log'; text: string; truncated: boolean }
+  | { kind: 'files'; files: string[] };
+
+/** 通过 kube-apiserver 的 WebSocket exec（v4.channel.k8s.io）执行固定只读命令：目录列举文件，文件读取尾部。 */
 export function readContainerLogFile(
   conn: K8sConnection,
   target: { pod: string; container: string; path: string },
   allowedEntries: readonly string[],
   signal: AbortSignal,
-): Promise<{ text: string; truncated: boolean }> {
-  const entry = requireContainerLogPath(allowedEntries, target.path);
+): Promise<ContainerLogResult> {
+  const resolved = resolveContainerLogPath(allowedEntries, target.path);
   if ((conn.api ?? 'dashboard') !== 'apiserver') {
     throw new Error('k8s_read filelogs 仅支持 kube-apiserver 连接（Dashboard 资源不提供 exec）；请配置 API 类型为 kube-apiserver 的 Kubernetes 资源');
   }
@@ -127,7 +141,7 @@ export function readContainerLogFile(
   const query = new URLSearchParams();
   query.append('command', '/bin/sh');
   query.append('command', '-c');
-  query.append('command', containerTailScript(entry));
+  query.append('command', containerLogScript(resolved.entry, resolved.listing));
   query.append('command', 'sh');
   query.append('command', target.path);
   query.set('container', target.container);
@@ -143,7 +157,7 @@ export function readContainerLogFile(
   const expectedAccept = createHash('sha1').update(key + WS_GUID).digest('base64');
   const combined = AbortSignal.any([signal, AbortSignal.timeout(EXEC_TIMEOUT_MS)]);
 
-  return new Promise<{ text: string; truncated: boolean }>((resolve, reject) => {
+  return new Promise<ContainerLogResult>((resolve, reject) => {
     let settled = false;
     let socket: Duplex | undefined;
     let stdout = '';
@@ -169,7 +183,12 @@ export function readContainerLogFile(
     const resolveOutput = () => {
       if (execError) { fail(new Error(execError)); return; }
       if (!stdout && stderr) { fail(new Error(stderr.trim())); return; }
-      finish(() => resolve({ text: stderr ? `${stdout}${stderr}` : stdout, truncated }));
+      if (stdout.startsWith(`${LIST_MARKER}\n`) || stdout.trim() === LIST_MARKER) {
+        const files = stdout.slice(stdout.indexOf(LIST_MARKER) + LIST_MARKER.length).split('\n').map(line => line.trim()).filter(Boolean);
+        finish(() => resolve({ kind: 'files', files }));
+        return;
+      }
+      finish(() => resolve({ kind: 'log', text: stderr ? `${stdout}${stderr}` : stdout, truncated }));
     };
 
     const options: https.RequestOptions = {

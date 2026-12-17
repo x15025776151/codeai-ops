@@ -513,6 +513,56 @@ test('filelogs runs a fixed tail command over kube-apiserver websocket exec', as
   });
 });
 
+test('filelogs lists files when the configured log path is a directory or glob root', async () => {
+  const commandsSeen: string[] = [];
+  await withExecServer((_req, socket) => {
+    socket.write(channelFrame(1, '__OPS_FILES__\n/aegis/logs/app.log\n/aegis/logs/error.log\n'));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    const conn = connection(server, { api: 'apiserver' });
+    const dirListing = JSON.parse(await readKubernetes(conn, 'filelogs web-0 app /aegis/logs', 'shop', [], ['/aegis/logs']));
+    assert.equal(dirListing.kind, 'directory');
+    assert.equal(dirListing.path, '/aegis/logs');
+    assert.deepEqual(dirListing.files, ['/aegis/logs/app.log', '/aegis/logs/error.log']);
+    assert.match(dirListing.note, /directory/);
+
+    const globListing = JSON.parse(await readKubernetes(conn, 'filelogs web-0 app /aegis/logs', 'shop', [], ['/aegis/logs/*.log']));
+    assert.equal(globListing.kind, 'directory');
+    assert.deepEqual(globListing.files, ['/aegis/logs/app.log', '/aegis/logs/error.log']);
+  });
+  // 校验两种脚本：目录条目用 find 列举，glob 根目录用 glob 展开列举；具体文件仍走 tail
+  const captured: string[][] = [];
+  await withExecServer((req, socket) => {
+    const url = new URL(req.url ?? '', 'http://placeholder');
+    captured.push(url.searchParams.getAll('command'));
+    socket.write(channelFrame(1, '__OPS_FILES__\n/aegis/logs/app.log\n'));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    const conn = connection(server, { api: 'apiserver' });
+    await readKubernetes(conn, 'filelogs web-0 app /aegis/logs', 'shop', [], ['/aegis/logs']);
+    await readKubernetes(conn, 'filelogs web-0 app /aegis/logs', 'shop', [], ['/aegis/logs/*.log']);
+    assert.match(captured[0][2], /if \[ -d "\$r" \]; then/);
+    assert.match(captured[0][2], /find "\$r" -maxdepth 1 -type f/);
+    assert.match(captured[1][2], /for f in \/aegis\/logs\/\*\.log/);
+    assert.doesNotMatch(captured[1][2], /tail -n 200/);
+  });
+  await withExecServer((req, socket) => {
+    const url = new URL(req.url ?? '', 'http://placeholder');
+    commandsSeen.push(url.searchParams.getAll('command')[2]);
+    socket.write(channelFrame(1, 'file content\n'));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    const conn = connection(server, { api: 'apiserver' });
+    const output = JSON.parse(await readKubernetes(conn, 'filelogs web-0 app /aegis/logs/app.log', 'shop', [], ['/aegis/logs']));
+    assert.equal(output.kind, 'log');
+    assert.equal(output.log, 'file content\n');
+    assert.match(commandsSeen[0], /tail -n 200/);
+  });
+});
+
 test('filelogs keeps only the tail of oversized output and surfaces exec error channel messages', async () => {
   await withExecServer((_req, socket) => {
     socket.write(channelFrame(1, 'x'.repeat(40_000)));
