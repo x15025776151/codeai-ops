@@ -77,7 +77,7 @@ test('each diagnostic run records the engine chosen for it', async () => {
   const headers = { 'Content-Type': 'application/json' };
   const settings = (await (await fetch(`${url}/api/v1/agent-engine`, { headers })).json() as { data: { default: string; engines: string[] } }).data;
   assert.deepEqual(settings.engines, ['claude', 'codeai']);
-  assert.equal(settings.default, 'claude');
+  assert.equal(settings.default, 'codeai');
   const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
   const created = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: projects[0].id, symptom: '用手选引擎诊断', modelConsent: true, engine: 'codeai' }) });
   assert.equal(created.status, 202);

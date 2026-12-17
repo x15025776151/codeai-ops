@@ -24,7 +24,7 @@ import { saveResource } from './resourceService.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.join(process.env.CODEAI_OPS_HOME || path.join(process.env.HOME || process.env.USERPROFILE || '.', '.codeai-ops'));
 const port = Number(process.env.CODEAI_OPS_PORT || 38771);
-const defaultEngine: AgentEngineId = process.env.CODEAI_OPS_AGENT_ENGINE === 'codeai' ? 'codeai' : 'claude';
+const defaultEngine: AgentEngineId = process.env.CODEAI_OPS_AGENT_ENGINE === 'claude' ? 'claude' : 'codeai';
 const agentHome = path.join(dataDir, 'agent-runtime');
 const secrets = osSecrets(path.join(here, '../..'), dataDir);
 const projects = new Map<string, Project>();

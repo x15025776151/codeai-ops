@@ -55,8 +55,8 @@ export function useOpsApp() {
   const [showModelSettings, setShowModelSettings] = useState(false);
   const [section, setSection] = useState<'diagnosis' | 'repositories' | 'environments'>('diagnosis');
   const [modelConfig, setModelConfig] = useState<PublicModelConfig>({ provider: '', baseUrl: 'https://api.anthropic.com', model: '', keyConfigured: false, source: 'missing' });
-  const [engineDefault, setEngineDefault] = useState<AgentEngineId>('claude');
-  const [engine, setEngine] = useState<AgentEngineId>('claude');
+  const [engineDefault, setEngineDefault] = useState<AgentEngineId>('codeai');
+  const [engine, setEngine] = useState<AgentEngineId>('codeai');
   const [mode, setMode] = useState<RunMode>('incident');
   const [environment, setEnvironment] = useState(DEFAULT_ENVIRONMENT);
   const [modelApiKey, setModelApiKey] = useState('');

@@ -46,9 +46,9 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 
 ## 模型兼容性
 
-默认 Agent 使用 Claude Agent SDK，模型请求采用 Anthropic Messages API。可使用 Anthropic 或兼容该协议的网关。OpenAI Chat Completions 专用端点当前不兼容。API Key 与 Base URL 从 CodeAI 主项目独立管理，不要求运行 CodeAI 服务。
+默认 Agent 使用 CodeAI 引擎，模型请求采用 Anthropic Messages API。可使用 Anthropic 或兼容该协议的网关。OpenAI Chat Completions 专用端点当前不兼容。API Key 与 Base URL 从 CodeAI 主项目独立管理，不要求运行 CodeAI 服务。
 
-诊断台的「诊断引擎」下拉框在每次新建诊断时选择 Claude Agent SDK 或 CodeAI 引擎；环境变量 `CODEAI_OPS_AGENT_ENGINE=codeai` 只改变默认值。两个引擎共用「模型设置」页的同一份配置：官方端点（`api.anthropic.com`）用 `x-api-key`，第三方 Anthropic 兼容网关用 `Authorization: Bearer` 且不下发 adaptive 思考。CodeAI 引擎没有模型名时无法开跑（Claude 引擎会回退到 SDK 默认模型），请在「模型设置」中填写模型名。引擎在会话建立时固定，追问沿用原引擎；切换引擎需新建诊断。
+诊断台的「诊断引擎」下拉框在每次新建诊断时选择 CodeAI 引擎或 Claude Agent SDK，默认 CodeAI 引擎；环境变量 `CODEAI_OPS_AGENT_ENGINE=claude` 可把默认值改为 Claude。两个引擎共用「模型设置」页的同一份配置：官方端点（`api.anthropic.com`）用 `x-api-key`，第三方 Anthropic 兼容网关用 `Authorization: Bearer` 且不下发 adaptive 思考。CodeAI 引擎没有模型名时无法开跑（Claude 引擎会回退到 SDK 默认模型），请在「模型设置」中填写模型名。引擎在会话建立时固定，追问沿用原引擎；切换引擎需新建诊断。
 
 ## 会话模式
 
