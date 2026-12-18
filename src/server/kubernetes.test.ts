@@ -675,3 +675,78 @@ test('kubernetes collector forwards the api type and logFiles to the exec path',
     assert.match(execUrl, /^\/api\/v1\/namespaces\/shop\/pods\/web-1\/exec\?/);
   });
 });
+
+test('grepfilelogs greps whitelisted container log files with a literal pattern and lists directories first', async () => {
+  const commands: string[][] = [];
+  await withExecServer((req, socket) => {
+    commands.push(new URL(req.url ?? '', 'http://placeholder').searchParams.getAll('command'));
+    socket.write(channelFrame(1, '12:ERROR ACL check failed\n45:npu error\n'));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    const conn = connection(server, { api: 'apiserver' });
+    const output = JSON.parse(await readKubernetes(conn, 'grepfilelogs web-0 app /root/ascend/log/debug/plog/a.log ACL failed', 'shop', [], ['/root/ascend/log/debug/plog']));
+    assert.equal(output.kind, 'grep');
+    assert.equal(output.pattern, 'ACL failed');
+    assert.equal(output.matchedLines, 2);
+    assert.match(output.log, /ACL check failed/);
+    assert.equal(commands[0].length, 6);
+    assert.equal(commands[0][5], 'ACL failed');
+    assert.match(commands[0][2], /grep -F -n -i -m 50 -- "\$2" "\$r"/);
+  });
+  await withExecServer((_req, socket) => {
+    socket.write(channelFrame(1, '__OPS_FILES__\n/root/ascend/log/debug/plog/plog-1.log\n'));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    const conn = connection(server, { api: 'apiserver' });
+    const listing = JSON.parse(await readKubernetes(conn, 'grepfilelogs web-0 app /root/ascend/log/debug/plog ACL', 'shop', [], ['/root/ascend/log/debug/plog']));
+    assert.equal(listing.kind, 'directory');
+    assert.deepEqual(listing.files, ['/root/ascend/log/debug/plog/plog-1.log']);
+    assert.match(listing.note, /grepfilelogs/);
+  });
+  let requested = false;
+  await withServer((_req, res) => { requested = true; res.end('{}'); }, async server => {
+    const apiserver = connection(server, { api: 'apiserver' });
+    await assert.rejects(readKubernetes(apiserver, 'grepfilelogs web-0 app /etc/passwd ACL', 'shop', [], ['/root/ascend/log/debug/plog']), /Log path not allowed/);
+    await assert.rejects(readKubernetes(apiserver, 'grepfilelogs web-0 app /root/ascend/log/debug/plog', 'shop', [], ['/root/ascend/log/debug/plog']), /grepfilelogs expects/);
+    await assert.rejects(readKubernetes(apiserver, 'grepfilelogs web-0 app /root/ascend/log/debug/plog bad\u0007pattern', 'shop', [], ['/root/ascend/log/debug/plog']), /control characters/);
+    await assert.rejects(readKubernetes(connection(server), 'grepfilelogs web-0 app /root/ascend/log/debug/plog ACL', 'shop', [], ['/root/ascend/log/debug/plog']), /仅支持 kube-apiserver/);
+  });
+  assert.equal(requested, false);
+});
+
+test('greplogs fetches recent pod logs, filters literal matches and keeps the last 50', async () => {
+  const urls: string[] = [];
+  const manyLines = Array.from({ length: 6000 }, (_, index) => index % 100 === 0 ? `line ${index} ERROR ACL` : `line ${index} ok`).join('\n') + '\n';
+  await withServer((req, res) => {
+    urls.push(req.url ?? '');
+    res.setHeader('Content-Type', 'text/plain');
+    res.end(req.url?.includes('web-1') ? manyLines : 'timeout happened\nok line\n');
+  }, async server => {
+    const conn = connection(server);
+    const out = JSON.parse(await readKubernetes(conn, 'greplogs web-0 app previous timeout', 'shop'));
+    assert.equal(out.pod, 'web-0');
+    assert.equal(out.container, 'app');
+    assert.equal(out.previous, true);
+    assert.equal(out.pattern, 'timeout');
+    assert.equal(out.scannedLines, 2);
+    assert.equal(out.totalMatches, 1);
+    assert.equal(out.shown, 1);
+    assert.equal(out.log, 'timeout happened');
+    const query = new URLSearchParams(urls[0].split('?')[1]);
+    assert.equal(query.get('tailLines'), '5000');
+    assert.equal(query.get('container'), 'app');
+    assert.equal(query.get('previous'), 'true');
+
+    const big = JSON.parse(await readKubernetes(conn, 'greplogs web-1 app current acl', 'shop'));
+    assert.equal(big.totalMatches, 60);
+    assert.equal(big.shown, 50);
+    assert.equal(big.log.split('\n').length, 50);
+    assert.match(big.log.split('\n')[0], /line 1000 ERROR ACL/);
+    assert.equal(new URLSearchParams(urls[1].split('?')[1]).get('previous'), null);
+
+    await assert.rejects(readKubernetes(conn, 'greplogs web-0 app', 'shop'), /greplogs expects/);
+    await assert.rejects(readKubernetes(conn, 'greplogs web-0 app stale timeout', 'shop'), /"current" or "previous"/);
+  });
+});

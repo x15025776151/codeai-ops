@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import type { RuntimeContext } from './runtimeProviders.js';
-import { fetchCapped, getRuntimeProvider, parseGoHeapProfile } from './runtimeProviders.js';
+import { fetchCapped, getRuntimeProvider, parseGoHeapProfile, summarizeVllmMetrics } from './runtimeProviders.js';
 
 const HEAP = `heap profile: 3: 3000 [10: 9000] @ heap/1048576
 2: 2048 [5: 5000] @ 0x1 0x2
@@ -106,5 +106,90 @@ test('refuses redirects and caps oversized responses', async () => {
     const text = await fetchCapped(new URL(`http://127.0.0.1:${port}/big`), {}, AbortSignal.timeout(5000), 1024);
     assert.equal(text.length, 1024 + '\n[OUTPUT TRUNCATED]'.length);
     assert.ok(text.endsWith('[OUTPUT TRUNCATED]'));
+  });
+});
+
+const VLLM_METRICS = `# HELP vllm:num_requests_running Number of requests currently running.
+# TYPE vllm:num_requests_running gauge
+vllm:num_requests_running{model_name="qwen"} 2
+# TYPE vllm:num_requests_waiting gauge
+vllm:num_requests_waiting{model_name="qwen"} 5
+# TYPE vllm:gpu_cache_usage_perc gauge
+vllm:gpu_cache_usage_perc{model_name="qwen"} 0.82
+# TYPE vllm:num_preemptions_total counter
+vllm:num_preemptions_total{model_name="qwen"} 3
+# TYPE vllm:request_success_total counter
+vllm:request_success_total{finished_reason="stop",model_name="qwen"} 10
+# TYPE vllm:prompt_tokens_total counter
+vllm:prompt_tokens_total{model_name="qwen"} 1000
+# TYPE process_resident_memory_bytes gauge
+process_resident_memory_bytes 123456
+# TYPE vllm:time_to_first_token_seconds histogram
+vllm:time_to_first_token_seconds_bucket{le="0.1",model_name="qwen"} 4
+vllm:time_to_first_token_seconds_bucket{le="0.5",model_name="qwen"} 9
+vllm:time_to_first_token_seconds_bucket{le="1.0",model_name="qwen"} 10
+vllm:time_to_first_token_seconds_bucket{le="+Inf",model_name="qwen"} 10
+vllm:time_to_first_token_seconds_count{model_name="qwen"} 10
+vllm:time_to_first_token_seconds_sum{model_name="qwen"} 2.0
+`;
+
+test('summarizeVllmMetrics aggregates queue, KV cache, latency percentiles and per-model values', () => {
+  const summary = summarizeVllmMetrics(VLLM_METRICS);
+  assert.deepEqual(summary.models, ['qwen']);
+  assert.equal(summary.samples.requestsRunning, 2);
+  assert.equal(summary.samples.requestsWaiting, 5);
+  assert.equal(summary.samples.kvCacheUsagePerc, 0.82);
+  assert.equal(summary.samples.preemptionsTotal, 3);
+  assert.equal(summary.samples.requestSuccessTotal, 10);
+  assert.deepEqual(summary.samples.requestSuccessByReason, { stop: 10 });
+  assert.equal(summary.samples.promptTokensTotal, 1000);
+  assert.equal(summary.samples.processResidentMemoryBytes, 123456);
+  assert.equal(summary.samples.ttftSeconds?.p50, 0.5);
+  assert.equal(summary.samples.ttftSeconds?.p95, 1);
+  assert.equal(summary.samples.ttftSeconds?.p99, 1);
+  assert.equal(summary.samples.ttftSeconds?.count, 10);
+  assert.equal(summary.samples.ttftSeconds?.avg, 0.2);
+  assert.equal(summary.byModel[0].model, 'qwen');
+  assert.equal(summary.byModel[0].requestsWaiting, 5);
+  assert.equal(summary.byModel[0].kvCacheUsagePerc, 0.82);
+  for (const field of ['requestsSwapped', 'generationTokensTotal', 'tpotSeconds', 'e2eSeconds', 'processCpuSecondsTotal']) {
+    assert.ok(summary.absent.includes(field), field);
+  }
+  assert.ok(!summary.absent.includes('ttftSeconds'));
+});
+
+test('summarizeVllmMetrics accepts the kv_cache_usage_perc alias and marks missing metrics absent', () => {
+  const summary = summarizeVllmMetrics('# HELP vllm:kv_cache_usage_perc KV\n# TYPE vllm:kv_cache_usage_perc gauge\nvllm:kv_cache_usage_perc{model_name="qwen"} 0.4\nvllm:num_requests_waiting{model_name="qwen"} 1\n');
+  assert.equal(summary.samples.kvCacheUsagePerc, 0.4);
+  assert.ok(!summary.absent.includes('kvCacheUsagePerc'));
+  assert.equal(summary.samples.requestsRunning, undefined);
+  assert.ok(summary.absent.includes('requestsRunning'));
+});
+
+test('vllm-metrics provider validates Prometheus text, reads summary and rejects bad endpoints', async () => {
+  await withServer((req, res) => {
+    if (req.url === '/metrics') { res.setHeader('content-type', 'text/plain'); res.end(VLLM_METRICS); }
+    else if (req.url === '/html') { res.end('<html>login</html>'); }
+    else if (req.url === '/redirect') { res.statusCode = 302; res.setHeader('Location', 'http://example.com/steal'); res.end(); }
+    else { res.statusCode = 404; res.end('missing'); }
+  }, async server => {
+    const provider = getRuntimeProvider('vllm-metrics');
+    const ok = context(server, { provider: 'vllm-metrics', basePath: '/metrics' });
+    await provider.validate(ok);
+    const summary = JSON.parse(await provider.read(ok, 'summary')) as { provider: string; endpoint: string; samples: { requestsWaiting: number }; byModel: Array<{ model: string }> };
+    assert.equal(summary.provider, 'vllm-metrics');
+    assert.equal(summary.samples.requestsWaiting, 5);
+    assert.equal(summary.byModel[0].model, 'qwen');
+    assert.match(summary.endpoint, /\/metrics$/);
+    const status = JSON.parse(await provider.status(ok)) as { provider: string; familyCount: number; keyMetricsPresent: string[] };
+    assert.equal(status.provider, 'vllm-metrics');
+    assert.ok(status.familyCount > 5);
+    assert.ok(status.keyMetricsPresent.includes('requestsRunning'));
+    assert.ok(!status.keyMetricsPresent.includes('requestsSwapped'));
+    await assert.rejects(provider.validate(context(server, { provider: 'vllm-metrics', basePath: '/html' })), /不是 Prometheus 指标文本/);
+    await assert.rejects(provider.validate(context(server, { provider: 'vllm-metrics', basePath: '/missing' })), /HTTP 404/);
+    await assert.rejects(provider.validate(context(server, { provider: 'vllm-metrics', basePath: '/redirect' })));
+    await assert.rejects(provider.read(ok, 'queue'), /Unknown runtime action/);
+    await assert.rejects(provider.read(ok, 'summary extra'), /exactly one action/);
   });
 });

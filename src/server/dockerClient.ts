@@ -1,31 +1,20 @@
-import http from 'node:http';
-import https from 'node:https';
 import { describeDockerReadActions, dockerReadActionNames } from '../shared/docker.js';
+import { resolveContainerLogPath, validateGrepPattern } from './containerLogScript.js';
+import { demuxDockerLogStream, readDockerContainerLogFile } from './dockerExec.js';
+import { DockerHttpError, dockerRequest, JSON_LIMIT, TRUNCATED_MARKER, type DockerConnection, type DockerResponse } from './dockerHttp.js';
 
-export type DockerConnection =
-  | { transport: 'socket'; socketPath: string; signal: AbortSignal }
-  | { transport: 'tcp'; scheme: 'http' | 'https'; host: string; port: number; caCert?: string; tlsServerName?: string; signal: AbortSignal };
+export { DockerHttpError, JSON_LIMIT } from './dockerHttp.js';
+export { demuxDockerLogStream } from './dockerExec.js';
+export type { DockerConnection, DockerResponse } from './dockerHttp.js';
 
-export type DockerResponse = { status: number; contentType: string; body: Buffer; truncated: boolean };
-
-export class DockerHttpError extends Error {
-  readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-export const JSON_LIMIT = 512 * 1024;
 const LOG_FETCH_LIMIT = 256 * 1024;
 const LOG_OUTPUT_LIMIT = 32 * 1024;
 const LIST_LIMIT = 100;
 const EVENTS_LIMIT = 80;
 const TOP_LIMIT = 50;
-const REQUEST_TIMEOUT_MS = 8000;
 const HEALTH_LOG_LIMIT = 5;
+const GREP_MATCH_LIMIT = 50;
 const CONTAINER_REF = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
-const TRUNCATED_MARKER = Buffer.from('\n[OUTPUT TRUNCATED]');
 
 type Json = Record<string, unknown>;
 const asObject = (value: unknown): Json => value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {};
@@ -33,59 +22,9 @@ const asArray = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 const asString = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;
 const asNumber = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
-function describeTarget(conn: DockerConnection) {
-  return conn.transport === 'socket' ? `socket ${conn.socketPath}` : `${conn.scheme}://${conn.host}:${conn.port}`;
-}
-
 /** Bounded read-only GET against the Docker Engine API. Redirects are refused. */
 export function dockerGet(conn: DockerConnection, pathSuffix: string, query: Record<string, string> | undefined, maxBytes: number): Promise<DockerResponse> {
-  conn.signal.throwIfAborted();
-  const search = query && Object.keys(query).length ? `?${new URLSearchParams(query).toString()}` : '';
-  const path = `${pathSuffix}${search}`;
-  const target = describeTarget(conn);
-  return new Promise((resolve, reject) => {
-    const signal = AbortSignal.any([conn.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
-    const httpsOptions = conn.transport === 'tcp' && conn.scheme === 'https'
-      ? { ...(conn.caCert ? { ca: [conn.caCert] } : {}), servername: conn.tlsServerName }
-      : {};
-    const options: http.RequestOptions = conn.transport === 'socket'
-      ? { socketPath: conn.socketPath, path, method: 'GET', headers: { Host: 'docker' }, signal }
-      : { host: conn.host, port: conn.port, path, method: 'GET', signal, ...httpsOptions };
-    const transport = conn.transport === 'tcp' && conn.scheme === 'https' ? https : http;
-    const request = transport.request(options, response => {
-      const status = response.statusCode ?? 0;
-      const contentType = String(response.headers['content-type'] ?? '');
-      const rejectStatus = (error: Error) => { response.resume(); reject(error); };
-      if (status >= 300 && status < 400) { rejectStatus(new Error('Docker Engine 返回重定向（HTTP 3xx），已拒绝')); return; }
-      if (status === 401) { rejectStatus(new DockerHttpError(status, 'Docker Engine 返回 401：认证失败（daemon 可能配置了 TLS 客户端校验或认证代理）')); return; }
-      if (status === 403) { rejectStatus(new DockerHttpError(status, 'Docker Engine 返回 403：拒绝访问（daemon 配置了权限限制）')); return; }
-      if (status === 404) { rejectStatus(new DockerHttpError(status, 'Docker Engine 返回 404：资源不存在（HTTP 404）')); return; }
-      if (status < 200 || status >= 300) { rejectStatus(new DockerHttpError(status, `Docker Engine 返回 HTTP ${status}`)); return; }
-      if (contentType.includes('text/html')) { rejectStatus(new Error('Docker Engine 返回 HTML 页面，地址可能指向了非 Docker Engine 服务')); return; }
-      const chunks: Buffer[] = [];
-      let size = 0;
-      let truncated = false;
-      const finish = () => resolve({ status, contentType, body: truncated ? Buffer.concat([...chunks, TRUNCATED_MARKER]) : Buffer.concat(chunks), truncated });
-      response.on('data', (data: Buffer) => {
-        const room = maxBytes - size;
-        if (room <= 0) { truncated = true; response.destroy(); finish(); return; }
-        const slice = data.length > room ? data.subarray(0, room) : data;
-        chunks.push(slice);
-        size += slice.length;
-        if (data.length > room) { truncated = true; response.destroy(); finish(); }
-      });
-      response.on('end', finish);
-      response.on('error', reject);
-    });
-    request.on('error', error => {
-      const name = (error as NodeJS.ErrnoException).name;
-      const code = (error as NodeJS.ErrnoException).code;
-      if (name === 'TimeoutError' || name === 'AbortError') reject(new Error(conn.signal.aborted ? 'Docker Engine 请求已取消' : 'Docker Engine 请求超时或已取消'));
-      else if (code === 'ECONNREFUSED' || code === 'ENOENT' || code === 'ENOTSOCK') reject(new Error(`无法连接 Docker Engine（${target}）：${error.message}`));
-      else reject(error);
-    });
-    request.end();
-  });
+  return dockerRequest(conn, { method: 'GET', pathSuffix, ...(query ? { query } : {}), maxBytes });
 }
 
 function parseJson(response: DockerResponse, what: string): unknown {
@@ -231,29 +170,6 @@ async function resolveContainer(conn: DockerConnection, ref: string, scope: read
   return { id, name, inspect };
 }
 
-/** Decodes the Docker log stream: multiplexed 8-byte headers when the container has no TTY, raw text otherwise. */
-export function demuxDockerLogStream(raw: Buffer, tty: boolean): { stdout: string; stderr: string } {
-  if (tty) return { stdout: raw.toString('utf8'), stderr: '' };
-  if (!raw.length) return { stdout: '', stderr: '' };
-  const frames: Array<{ type: number; payload: Buffer }> = [];
-  let offset = 0;
-  while (offset + 8 <= raw.length) {
-    const type = raw[offset];
-    const size = raw.readUInt32BE(offset + 4);
-    if ((type !== 1 && type !== 2) || raw[offset + 1] !== 0 || raw[offset + 2] !== 0 || raw[offset + 3] !== 0) {
-      return { stdout: raw.toString('utf8'), stderr: '' };
-    }
-    const start = offset + 8;
-    if (start + size > raw.length) break;
-    frames.push({ type, payload: raw.subarray(start, start + size) });
-    offset = start + size;
-  }
-  if (!frames.length) return { stdout: raw.toString('utf8'), stderr: '' };
-  const stdout = Buffer.concat(frames.filter(frame => frame.type === 1).map(frame => frame.payload)).toString('utf8');
-  const stderr = Buffer.concat(frames.filter(frame => frame.type === 2).map(frame => frame.payload)).toString('utf8');
-  return { stdout, stderr };
-}
-
 function tailLimit(text: string, limit: number) {
   return text.length > limit ? { text: text.slice(-limit), truncated: true } : { text, truncated: false };
 }
@@ -385,7 +301,7 @@ function summarizeStats(stats: Json) {
 }
 
 /** Dispatches one whitelisted docker_read action. Paths and query parameters are built server-side only. */
-export async function readDocker(conn: DockerConnection, argument: string | undefined, scope: readonly string[] = []): Promise<string> {
+export async function readDocker(conn: DockerConnection, argument: string | undefined, scope: readonly string[] = [], logFiles: readonly string[] = []): Promise<string> {
   const tokens = (argument ?? '').trim().split(/\s+/).filter(Boolean);
   const action = tokens[0] ?? '';
   if (!dockerReadActionNames().includes(action)) {
@@ -437,6 +353,64 @@ export async function readDocker(conn: DockerConnection, argument: string | unde
         tty,
         truncatedBefore: response.truncated || limited.truncated,
         log: limited.text,
+      });
+    }
+    case 'filelogs': {
+      if (args.length !== 2) throw new Error('docker_read filelogs expects: <container> <path>');
+      if (!logFiles.length) throw new Error('未配置 Docker 日志路径白名单 logFiles，请在环境管理中编辑该 Docker 资源并填写容器内日志路径');
+      resolveContainerLogPath(logFiles, args[1]);
+      const resolved = await resolveContainer(conn, args[0], scope);
+      const result = await readDockerContainerLogFile(conn, { containerId: resolved.id, containerName: resolved.name, path: args[1] }, logFiles);
+      if (result.kind === 'files') {
+        return JSON.stringify({
+          kind: 'directory', container: resolved.name, path: args[1], files: result.files,
+          note: result.files.length
+            ? 'call filelogs again with one of the concrete file paths in files'
+            : 'no regular files matched; check the logFiles allowlist of the docker resource',
+        });
+      }
+      return JSON.stringify({ kind: 'log', container: resolved.name, path: args[1], truncated: result.truncated, log: result.text });
+    }
+    case 'grepfilelogs': {
+      if (args.length < 3) throw new Error('docker_read grepfilelogs expects: <container> <path> <pattern...>');
+      if (!logFiles.length) throw new Error('未配置 Docker 日志路径白名单 logFiles，请在环境管理中编辑该 Docker 资源并填写容器内日志路径');
+      const pattern = validateGrepPattern(args.slice(2).join(' '));
+      resolveContainerLogPath(logFiles, args[1]);
+      const resolved = await resolveContainer(conn, args[0], scope);
+      const result = await readDockerContainerLogFile(conn, { containerId: resolved.id, containerName: resolved.name, path: args[1], mode: 'grep', pattern }, logFiles);
+      if (result.kind === 'files') {
+        return JSON.stringify({
+          kind: 'directory', container: resolved.name, path: args[1], files: result.files,
+          note: result.files.length
+            ? 'call grepfilelogs again with one of the concrete file paths in files'
+            : 'no regular files matched; check the logFiles allowlist of the docker resource',
+        });
+      }
+      const matchedLines = result.text ? result.text.split('\n').filter(Boolean).length : 0;
+      return JSON.stringify({
+        kind: 'grep', container: resolved.name, path: args[1], pattern, matchedLines,
+        truncated: result.truncated, log: result.text,
+        ...(matchedLines ? {} : { note: 'no matching lines' }),
+      });
+    }
+    case 'greplogs': {
+      if (args.length < 2) throw new Error('docker_read greplogs expects: <container> <pattern...>');
+      const pattern = validateGrepPattern(args.slice(1).join(' '));
+      const resolved = await resolveContainer(conn, args[0], scope);
+      const tty = asObject(resolved.inspect.Config).Tty === true;
+      const response = await dockerGet(conn, `/containers/${encodeURIComponent(resolved.id)}/logs`, { stdout: '1', stderr: '1', timestamps: '1', tail: '5000' }, LOG_FETCH_LIMIT);
+      const raw = response.truncated ? response.body.subarray(0, response.body.length - TRUNCATED_MARKER.length) : response.body;
+      const { stdout, stderr } = demuxDockerLogStream(raw, tty);
+      const lines = `${stdout}${stderr ? `${stdout && !stdout.endsWith('\n') ? '\n' : ''}${stderr}` : ''}`.split('\n').filter(Boolean);
+      const needle = pattern.toLowerCase();
+      const matches = lines.filter(line => line.toLowerCase().includes(needle));
+      const shown = matches.slice(-GREP_MATCH_LIMIT);
+      let log = shown.join('\n');
+      let truncated = response.truncated;
+      if (log.length > LOG_OUTPUT_LIMIT) { log = log.slice(-LOG_OUTPUT_LIMIT); truncated = true; }
+      return JSON.stringify({
+        container: resolved.name, pattern, scannedLines: lines.length, totalMatches: matches.length, shown: shown.length,
+        truncatedBefore: response.truncated, truncated, log,
       });
     }
     case 'stats': {

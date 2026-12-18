@@ -39,6 +39,10 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 
 运行时诊断当前支持 Go 的 `net/http/pprof`：填写 http(s) 地址、诊断路径（默认 `/debug/pprof`）和认证方式（无认证 / Basic / Bearer）。保存前会请求 pprof 索引页校验连通性，失败不入库。Agent 只能调用 `runtime_status` 和 `runtime_read` 的固定动作（`heap`、`allocs`、`goroutine`、`block`、`mutex`），不能拼接任意路径或查询参数；heap / allocs 以 `?debug=1` 文本解析为按分配点聚合的 Top 列表。profile 是采样数据，结论需结合 SSH 主机内存、cgroup 与容器统计交叉验证。
 
+运行时诊断还支持 `vllm-metrics`（vLLM 的 Prometheus `/metrics`）：选择「vLLM Metrics」provider，填写上游实例的 http(s) 地址、端口与路径（默认 `/metrics`），按需选择认证方式，并可通过同资源组的 SSH 跳板机转发。保存前会请求该路径并校验响应是 Prometheus 指标文本。Agent 只能调用固定动作 `runtime_read summary`：返回请求排队（running / waiting / swapped）、KV cache 使用率、抢占次数、成功请求数（按 `finished_reason` 分组）、prompt / generation token 总数、TTFT / TPOT / 端到端延迟的 p50 / p95 / p99、进程内存与 CPU，以及按 `model_name` 聚合的 `byModel`；端点未暴露的指标列入 `absent`。指标名兼容 `gpu_cache_usage_perc` / `kv_cache_usage_perc`、`num_preemptions_total` / `num_preemptions` 等新旧别名。
+
+多上游场景：每个 vLLM 上游实例（host:port）配置一个 `vllm-metrics` 资源，可放在同一资源组，资源名建议与网关渠道名 / 实例名一致。诊断时 Agent 先从网关数据库（如 newapi 的渠道表 `base_url`，常带 `/v1` 后缀）取得上游地址，去掉路径后按 host:port 与 inventory 中该资源的 `endpoint`（或 host+port、资源名）匹配，再调用 `runtime_read summary`；不会请求未在 inventory 中配置的地址，未匹配的上游会记入报告 `gaps`。
+
 ## Kubernetes 诊断
 
 支持通过官方 [Kubernetes Dashboard](https://github.com/kubernetes/dashboard) 的只读 API 接入集群：在“环境管理”选择「Kubernetes · Dashboard」，填写 Dashboard 地址（`https://`、主机、端口，默认 443，支持 `basePath`，例如 ingress 子路径 `/dashboard`）、要诊断的 namespace（默认 `default`）以及可选的相关工作负载名称（`workloads`，如 `order-service, payment-api`），并在凭据框粘贴登录 Dashboard 页面时使用的 Token。Dashboard 使用自签证书或私有 CA 时填写 CA 证书 PEM；通过 `kubectl port-forward` 或 IP 访问导致证书主机名不匹配时填写 TLS 主机名。保存前会请求 `/api/v1/namespace` 校验地址与 Token，失败不入库。
@@ -47,14 +51,14 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 
 - Token 获取：Dashboard 登录页或 ServiceAccount 的 Token（`kubectl create token <sa> -n kubernetes-dashboard --duration=8h`，或从 Secret 读取）。Token 过期会返回 401，重新获取后在资源编辑中更新即可（Token 留空保留原凭据）。
 - 建议使用只读 ClusterRole：对 `pods`、`pods/log`、`events`、`deployments`、`nodes`、`namespaces` 和 `metrics.k8s.io` 仅授予 `get`、`list`。
-- Agent 只能调用固定只读动作：`k8s_status`（连通性、命名空间数、异常 Pod 计数）与 `k8s_read`（`namespaces`、`pods`、`pod <pod>`、`events [pod]`、`logs <pod> [container] [previous]`、`deployments`、`nodes`、`metrics [pod]`），kube-apiserver 连接另支持 `filelogs <pod> <container> <path>`。路径与查询参数由服务端按模板拼接，模型无法注入任意 URL 或参数；只发送 GET 请求（`filelogs` 为受限 WebSocket exec），不读取 Secret。
+- Agent 只能调用固定只读动作：`k8s_status`（连通性、命名空间数、异常 Pod 计数）与 `k8s_read`（`namespaces`、`pods`、`pod <pod>`、`events [pod]`、`logs <pod> [container] [previous]`、`greplogs <pod> <container> <current|previous> <pattern...>`、`deployments`、`nodes`、`metrics [pod]`），kube-apiserver 连接另支持 `filelogs <pod> <container> <path>` 与 `grepfilelogs <pod> <container> <path> <pattern...>`。路径与查询参数由服务端按模板拼接，模型无法注入任意 URL 或参数；只发送 GET 请求（`filelogs` / `grepfilelogs` 为受限 WebSocket exec），不读取 Secret。`greplogs` 抓取最近 5000 行日志并在服务端按字面量（不区分大小写）过滤，返回最后 50 条命中及扫描/命中行数。
 - Dashboard 的 `/api/v1/...` 属于其内部接口，不同大版本路径或字段可能略有差异；若返回 404 或解析失败会给出明确提示。metrics 动作在未安装 metrics-server 或未启用时返回不可用说明。
 
 ### kube-apiserver 接入与容器内日志文件
 
 - API 类型选 `kube-apiserver`（字段 `api: apiserver`）：填写 apiserver 地址与端口（默认 `https`/`6443`），Token 使用同一 ServiceAccount Token。诊断使用标准 Kubernetes API（`/api/v1/namespaces/{ns}/pods`、`/apis/apps/v1/...`、`/apis/metrics.k8s.io/v1beta1/...`），保存前以 `GET /api/v1/namespaces/{ns}/pods?limit=1` 校验。
 - 可同时添加 Dashboard 与 kube-apiserver 两个资源（同一项目或同一资源组均可）；旧资源缺少 `api` 字段时按 `dashboard` 处理。
-- `logFiles`：每行一个容器内绝对路径，支持目录与 `*` / `?` 通配，仅 kube-apiserver 连接的 `filelogs` 动作使用。`filelogs <pod> <container> <path>` 通过 kube-apiserver 的 WebSocket exec（`v4.channel.k8s.io`）执行服务端固定的只读命令（`/bin/sh` 解析符号链接后校验位于白名单根目录下）：`<path>` 为具体文件时 `tail -n 200 | tail -c 32768`；`<path>` 为配置的目录、glob 条目的根目录，或带通配符的路径（归约到其目录层级）时列举目录中的常规文件（最多 50 个，返回 `files` 列表），再用列表中的具体文件路径调用 `filelogs` 读取。不接受任意命令；无 `tty`、无 `stdin`，输出尾部上限 32 KiB，15 秒超时。路径末尾的 `/` 会自动归一化（`/aegis/logs/` 等同于 `/aegis/logs`）；exec 成功结束时错误通道回传的 `Status: Success` 不视为失败。
+- `logFiles`：每行一个容器内绝对路径，支持目录与 `*` / `?` 通配，仅 kube-apiserver 连接的 `filelogs` / `grepfilelogs` 动作使用。`filelogs <pod> <container> <path>` 通过 kube-apiserver 的 WebSocket exec（`v4.channel.k8s.io`）执行服务端固定的只读命令（`/bin/sh` 解析符号链接后校验位于白名单根目录下）：`<path>` 为具体文件时 `tail -n 200 | tail -c 32768`；`<path>` 为配置的目录、glob 条目的根目录，或带通配符的路径（归约到其目录层级）时列举目录中的常规文件（最多 50 个，返回 `files` 列表），再用列表中的具体文件路径调用 `filelogs` 读取。`grepfilelogs <pod> <container> <path> <pattern...>` 在同一脚本中执行 `grep -F -n -i -m 50 -- "$2" "$r"`（pattern 经 argv 传入、不拼 shell 字符串，字面量、不区分大小写、最多 50 条命中，带行号），目录 / glob 路径同样先列举文件。不接受任意命令；无 `tty`、无 `stdin`，输出尾部上限 32 KiB，15 秒超时。路径末尾的 `/` 会自动归一化（`/aegis/logs/` 等同于 `/aegis/logs`）；exec 成功结束时错误通道回传的 `Status: Success` 不视为失败。
 - `filelogs` 需要 Token 具备 `pods/exec` 的 `create` 权限；建议使用仅授权目标 namespace 内 `pods/exec create` 与上述只读权限的专用 ServiceAccount Token。容器需要存在 `/bin/sh`（distroless / scratch 镜像不支持），执行失败时错误通道消息与容器内 stderr 一并返回；文件不是常规文件时提示改传目录路径重新列举。
 
 ## Docker 诊断
@@ -65,11 +69,35 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
   - `socket`：通过 Unix socket 连接 Docker daemon，`socketPath` 默认 `/var/run/docker.sock`；Windows 下填写命名管道（如 `\\.\pipe\docker_engine`）。留空 SSH 跳板机表示本机 daemon；选择同资源组的 SSH 跳板机时，经 sshd 的 streamlocal 转发（`direct-streamlocal`）访问远端主机上的 socket，需要跳板机 sshd 允许 `AllowStreamLocalForwarding`。
   - `tcp`：直连或经 SSH 跳板机连接 `host:port`（默认 `http`/2375），支持 `https` 与自签 CA（`caCert`）、TLS 主机名（`tlsServerName`）。v1 不支持 mTLS 客户端证书。
 - `containers`：可选容器名白名单（精确匹配完整容器名，最多 50 个，留空表示全部容器）。配置后 `docker_status`、`containers` 只返回这些容器，容器级动作对范围外容器直接拒绝。
+- `logFiles`：可选容器内日志路径白名单（每行一个绝对路径，支持目录与 `*` / `?` 通配，最多 20 项），仅 `filelogs` / `grepfilelogs` 使用。配置后 Agent 可经固定只读 exec 列举目录、读取文件尾部或按关键字 grep（如 vLLM 日志与 CANN plog）。
 - Docker 资源无连接凭据，不需要填写密码或 Token。
-- Agent 只能调用固定只读动作：`docker_status`（连通性、Docker 版本、异常容器计数）与 `docker_read`（`containers`、`container <container>`、`logs <container> [lines]`、`stats <container>`、`top <container>`、`events [window]`、`images`）。路径与查询参数由服务端按固定模板拼接，模型无法注入任意命令、过滤条件或 URL；只发送 GET 请求，输出不包含容器环境变量（`Config.Env`），容器详情只保留 Compose 项目 / 服务标签。
-- 动作约束：`logs` 行数默认 200、上限 500，按容器是否 TTY 解复用 Docker 日志流，抓取 256 KiB、输出保留末尾 32 KiB；`events` 的 `window` 形如 `30m` / `1h`（默认 `1h`，最大 `24h`），返回最新 80 条容器事件；`top` 最多 50 行；`images` 最多 100 条；列表 JSON 上限 512 KiB，单请求 8 秒超时并拒绝 3xx 重定向。
-- 首版不开放：容器 exec / shell、start/stop/restart/kill/rm、pull/build/push、Compose 操作、容器创建、`/system/df` 全量扫描、`networks` / `volumes`，以及容器内日志文件读取（`filelogs`）。
+- Agent 只能调用固定只读动作：`docker_status`（连通性、Docker 版本、异常容器计数）与 `docker_read`（`containers`、`container <container>`、`logs <container> [lines]`、`greplogs <container> <pattern...>`、`stats <container>`、`top <container>`、`events [window]`、`images`、`filelogs <container> <path>`、`grepfilelogs <container> <path> <pattern...>`）。路径与查询参数由服务端按固定模板拼接，模型无法注入任意命令、过滤条件或 URL；除受限 exec 的 create/start 外只发送 GET 请求，输出不包含容器环境变量（`Config.Env`），容器详情只保留 Compose 项目 / 服务标签。
+- 动作约束：`logs` 行数默认 200、上限 500，按容器是否 TTY 解复用 Docker 日志流，抓取 256 KiB、输出保留末尾 32 KiB；`greplogs` 抓取最近 5000 行（上限 256 KiB）并在服务端按字面量（不区分大小写）过滤，返回最后 50 条命中及扫描/命中行数；`filelogs` / `grepfilelogs` 通过 `POST /containers/{id}/exec`（`/bin/sh -c <服务端固定脚本> sh <path> [pattern]`，无 TTY / 无 stdin）与 `POST /exec/{id}/start` 读取输出，目录 / glob 路径先列举文件（最多 50 个），具体文件 `tail -n 200 | tail -c 32768` 或 `grep -F -n -i -m 50 -- <pattern>`；路径必须命中 `logFiles` 白名单且 `readlink -f` 后不越出允许根目录，容器必须在 `containers` 范围内，15 秒超时、输出尾部 32 KiB，容器未运行（409）或缺少 `/bin/sh`（distroless）会给出明确提示；`events` 的 `window` 形如 `30m` / `1h`（默认 `1h`，最大 `24h`），返回最新 80 条容器事件；`top` 最多 50 行；`images` 最多 100 条；列表 JSON 上限 512 KiB，单请求 8 秒超时并拒绝 3xx 重定向。
+- 不开放：任意容器 exec / shell、start/stop/restart/kill/rm、pull/build/push、Compose 操作、容器创建、`/system/df` 全量扫描、`networks` / `volumes`；`filelogs` / `grepfilelogs` 只执行服务端固定的只读脚本，不接受任意命令。
 - 注意：Docker daemon 本身是 root 等价权限，`docker_status` / `containers` 对未设置 `containers` 范围的资源会列出 daemon 上全部容器。生产环境请限制 socket / TCP 暴露面，或填写 `containers` 范围。
+
+## newapi + vLLM-Ascend 诊断配置示例
+
+典型场景为 newapi（接入网关，Go）→ 自部署的 vLLM（vllm-ascend 镜像，运行在 Ascend NPU 主机的 Docker 中）。在同一资源组（如 `prod`）下配置：
+
+- 仓库：newapi 仓库（可选再添加 vllm-ascend 仓库）；建议在仓库描述里写明网关数据库的渠道表名 / 请求日志表名与用途。
+- SSH（newapi 主机）：`logs` 填 newapi 日志文件 / 目录，`units` 填 newapi 的 systemd unit。
+- MySQL / PostgreSQL（newapi 数据库，只读账号），可选 Redis。
+- Runtime `go-pprof`：newapi 的 `/debug/pprof`。
+- Docker（NPU 主机）：`containers` 填 vLLM 容器名，`logFiles` 填要读取的容器内日志路径，如 `/root/ascend/log/debug/plog`（CANN plog 目录）与 `/var/log/vllm/*.log`。
+- 每个 vLLM 上游实例一个 Runtime `vllm-metrics` 资源：host / port 取自 newapi 渠道表的 `base_url`（去掉 `/v1` 等路径），`basePath` 默认 `/metrics`，资源名建议与渠道 / 实例名一致。
+- SSH（NPU 主机）：用于 `host_read npu_smi` 查看 NPU 健康、温度、HBM 与占卡进程，也可读取宿主机日志。
+
+Agent 的排查顺序（由统一的 `CROSS_LAYER_GUIDE` 引导，无需额外配置）：网关层（仓库、SSH 日志 grep、数据库渠道 / 请求日志、pprof）→ 上游指标匹配（库中 `base_url` 归一化后按 inventory `endpoint` 匹配 `vllm-metrics` 资源）→ 推理层（Docker 状态 / 日志 grep、容器内 vLLM 日志与 plog 的 `filelogs` / `grepfilelogs`、`runtime_read summary`）→ 硬件层（`host_read npu_smi`），再按时间窗、模型名与请求 ID 关联证据。
+
+## SSH `host_read` 配方补充
+
+除原有的进程、端口、磁盘、内存、负载、日志等配方外，`host_read` 增加：
+
+- `grep_log <path> <literal pattern>`：对配置的日志文件执行 `grep -F -n -i -m 50`（字面量、不区分大小写、最多 50 条命中，带行号）；路径必须在 SSH 资源的 `logs` 白名单内。
+- `journal_grep <unit> <literal pattern>`：对配置 unit 最近 2 小时、最近 2000 行 journal 日志做同样的字面量过滤。
+- `docker_grep_logs <container> <literal pattern>`：对宿主机上容器最近 2000 行 `docker logs` 做字面量过滤，保留最后 50 条。
+- `npu_smi`：在 Ascend NPU 主机执行 `npu-smi info`（最高 200 行），查看 NPU 健康、温度、HBM 使用与进程占卡；主机没有 `npu-smi` 时返回明确提示。
 
 ## 模型兼容性
 
@@ -88,14 +116,14 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 
 ## 诊断安全边界
 
-- Agent 只获得列出的只读证据采集工具，不提供任意 Shell 或数据库写操作。SSH 主机通过固定的只读采集配方（进程、端口、磁盘、内存、负载、systemd 状态、容器、localhost 探活、日志 tail/grep）访问，参数由服务端校验；日志读取限制在配置的文件、目录或 glob 内。单次 SSH 采集的整体预算为 60 秒（含连接与执行），超时报错会建议改用更轻的配方重试；日志路径在主机上不是常规文件时，报错引导用 `host_read list_logs` 探测实际存在的文件。
+- Agent 只获得列出的只读证据采集工具，不提供任意 Shell 或数据库写操作。SSH 主机通过固定的只读采集配方（进程、端口、磁盘、内存、负载、systemd 状态、容器、localhost 探活、日志 tail/grep、journal grep、docker 日志 grep、npu_smi）访问，参数由服务端校验；日志读取限制在配置的文件、目录或 glob 内。单次 SSH 采集的整体预算为 60 秒（含连接与执行），超时报错会建议改用更轻的配方重试；日志路径在主机上不是常规文件时，报错引导用 `host_read list_logs` 探测实际存在的文件。
 - SQL 必须为单条只读语句（SELECT / WITH / SHOW / EXPLAIN，MySQL 另支持 DESC / DESCRIBE），可查询任意表和系统视图；服务端拒绝写语句、多个语句、注释、加锁读和会话终止类函数，并应用只读事务、15 秒语句超时与 500 行输出上限。只读数据库账号仍是第一道防线。
 - 数据库诊断提供命名分区 `slow_queries`、`locks`、`activity`、`tables`，分别覆盖按累计耗时排序的慢 SQL、锁等待与被阻塞会话、当前会话和表大小/访问统计。MySQL 的锁与全量会话视图需要 `PROCESS` 和 `performance_schema` 读权限（锁分区需 MySQL 8.0+）；PostgreSQL 需要 `pg_monitor` 角色查看全量会话与锁，历史慢 SQL 需要安装 `pg_stat_statements` 扩展，未安装时降级为当前长耗时语句。
 - Redis 诊断提供 `redis_status`（INFO 概览）和 `redis_read`（单条白名单只读命令）。允许 SCAN/HSCAN/SSCAN/ZSCAN、GET/MGET/GETRANGE、TYPE/TTL/PTTL/STRLEN/EXISTS、HGET/HMGET/HLEN、LLEN/LRANGE、SCARD/SISMEMBER、ZCARD/ZSCORE/ZRANGE、XLEN/XRANGE、SLOWLOG GET、DBSIZE、MEMORY USAGE；禁止 KEYS、HGETALL/SMEMBERS 等无界全量导出、写入、脚本以及 CONFIG/CLIENT/MONITOR 管理命令。SCAN 的 COUNT 上限 200，LRANGE/ZRANGE 区间上限 100 个元素，XRANGE 必须带 COUNT（上限 50），标量值预览上限 4 KiB。SCAN 是增量游标，不是一致性快照，适合定位而非精确盘点。建议为诊断单独创建只读 ACL 用户（例如 `+@read -keys -monitor -config -client -eval -script -function`），代码白名单不能替代最小权限账号。
 - SSH 主机密钥通过 SHA256 指纹验证。数据库、Redis 和运行时诊断端点可选择直连或通过配置的 SSH 主机转发。
-- 运行时诊断只暴露固定动作与固定 profile 路径，模型无法注入任意 URL、路径或查询参数；请求拒绝重定向以免认证头被带走，响应有字节上限，单次请求 8 秒超时，并沿用统一的脱敏与 8 KiB 证据截断。pprof 端点通常无认证，建议仅在内网或网关鉴权后暴露。
-- Kubernetes 诊断只调用固定只读 GET 路径（Dashboard 或 kube-apiserver）；`filelogs` 仅支持 kube-apiserver，经 WebSocket exec 执行服务端固定 `tail` / 目录列举命令，路径必须命中 `logFiles` 白名单且解析符号链接后不越出允许根目录，无 stdin/tty、15 秒超时、尾部 32 KiB 截断。动作与 Pod / 容器名称经正则白名单校验；请求拒绝重定向，单请求 8 秒超时并有字节上限（列表 JSON 512 KiB、日志抓取 256 KiB，日志摘要保留尾部 32 KiB），始终校验 TLS 证书（可选自签 CA），不回传 Token。Token 保存在系统密钥库。
-- Docker 诊断只调用固定只读 GET 路径（`/version`、`/containers/json`、`/containers/{id}/json|logs|stats|top`、`/events`、`/images/json`），不接受任意命令、过滤条件或写操作；容器名经正则校验并解析为真实容器名后校验 `containers` 白名单；请求拒绝重定向，单请求 8 秒超时并有字节上限（列表 JSON 512 KiB、日志抓取 256 KiB、日志输出保留尾部 32 KiB）；容器详情不输出环境变量；`https` 始终校验证书（可选自签 CA）；不回传凭据。
+- 运行时诊断只暴露固定动作与固定路径，模型无法注入任意 URL、路径或查询参数；请求拒绝重定向以免认证头被带走，响应有字节上限，单次请求 8 秒超时，并沿用统一的脱敏与 8 KiB 证据截断。pprof 端点通常无认证，建议仅在内网或网关鉴权后暴露；`vllm-metrics` 只读取配置资源自身地址的 `/metrics`（或 `basePath`）并解析为摘要，不请求其他地址。
+- Kubernetes 诊断只调用固定只读 GET 路径（Dashboard 或 kube-apiserver）；`filelogs` / `grepfilelogs` 仅支持 kube-apiserver，经 WebSocket exec 执行服务端固定 `tail` / `grep` / 目录列举命令，路径必须命中 `logFiles` 白名单且解析符号链接后不越出允许根目录，无 stdin/tty、15 秒超时、尾部 32 KiB 截断。动作与 Pod / 容器名称经正则白名单校验；请求拒绝重定向，单请求 8 秒超时并有字节上限（列表 JSON 512 KiB、日志抓取 256 KiB，日志摘要保留尾部 32 KiB），始终校验 TLS 证书（可选自签 CA），不回传 Token。Token 保存在系统密钥库。
+- Docker 诊断只调用固定只读 GET 路径（`/version`、`/containers/json`、`/containers/{id}/json|logs|stats|top`、`/events`、`/images/json`）与受限 exec（`POST /containers/{id}/exec` 固定只读脚本、`POST /exec/{id}/start` 读取输出），不接受任意命令、过滤条件或写操作；容器名经正则校验并解析为真实容器名后校验 `containers` 白名单；`filelogs` / `grepfilelogs` 路径必须命中 `logFiles` 白名单、`readlink -f` 后不越出允许根目录、无 stdin/tty、15 秒超时；请求拒绝重定向，单请求 8 秒超时并有字节上限（列表 JSON 512 KiB、日志抓取 256 KiB、日志输出保留尾部 32 KiB）；容器详情不输出环境变量；`https` 始终校验证书（可选自签 CA）；不回传凭据。
 - 配置变更仅输出操作草案，不会自动执行。
 
 ## CodeAI 集成

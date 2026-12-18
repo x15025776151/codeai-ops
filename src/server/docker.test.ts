@@ -170,7 +170,7 @@ test('docker socket transport connects over a Unix socket', async () => {
   const server = createServer((req, res) => dockerFixtures(req, res, requests));
   await new Promise<void>(resolve => server.listen(socketPath, resolve));
   try {
-    const resource: DockerResource = { id: 'dock', kind: 'docker', name: 'local', transport: 'socket', socketPath, containers: [], environment: 'default' };
+    const resource: DockerResource = { id: 'dock', kind: 'docker', name: 'local', transport: 'socket', socketPath, containers: [], logFiles: [], environment: 'default' };
     const project: Project = { id: 'p', name: 'p', repositories: [], resources: [resource] };
     const { connection: conn, close } = await openDockerConnection(project, resource, secrets, AbortSignal.timeout(5000));
     try {
@@ -185,9 +185,9 @@ test('docker socket transport connects over a Unix socket', async () => {
 
 test('docker connection rejects a missing SSH jump host for socket and tcp transports', async () => {
   const project: Project = { id: 'p', name: 'p', repositories: [], resources: [] };
-  const socket: DockerResource = { id: 'dock', kind: 'docker', name: 'remote', transport: 'socket', socketPath: '/var/run/docker.sock', via: 'missing-ssh', containers: [], environment: 'default' };
+  const socket: DockerResource = { id: 'dock', kind: 'docker', name: 'remote', transport: 'socket', socketPath: '/var/run/docker.sock', via: 'missing-ssh', containers: [], logFiles: [], environment: 'default' };
   await assert.rejects(openDockerConnection(project, socket, secrets, AbortSignal.timeout(5000)), /所选 SSH 跳板机不存在/);
-  const tcp: DockerResource = { id: 'dock2', kind: 'docker', name: 'remote', transport: 'tcp', host: '127.0.0.1', port: 2375, scheme: 'http', via: 'missing-ssh', containers: [], environment: 'default' };
+  const tcp: DockerResource = { id: 'dock2', kind: 'docker', name: 'remote', transport: 'tcp', host: '127.0.0.1', port: 2375, scheme: 'http', via: 'missing-ssh', containers: [], logFiles: [], environment: 'default' };
   await assert.rejects(openDockerConnection(project, tcp, secrets, AbortSignal.timeout(5000)), /所选 SSH 跳板机不存在/);
 });
 
@@ -341,7 +341,7 @@ test('stats, top, events and images actions return bounded summaries', async () 
 test('docker resource validates and saves without a credential', async () => {
   await withServer((req, res) => dockerFixtures(req, res, []), async server => {
     const { port } = server.address() as AddressInfo;
-    const resource: DockerResource = { id: 'dock', kind: 'docker', name: 'local', transport: 'tcp', host: '127.0.0.1', port, scheme: 'http', containers: [], environment: 'default' };
+    const resource: DockerResource = { id: 'dock', kind: 'docker', name: 'local', transport: 'tcp', host: '127.0.0.1', port, scheme: 'http', containers: [], logFiles: [], environment: 'default' };
     const project: Project = { id: 'p', name: 'p', repositories: [], resources: [] };
     const validation = await validateResource(project, resource, '', secrets, AbortSignal.timeout(5000));
     assert.equal(validation.status, 'available');
@@ -356,7 +356,7 @@ test('docker resource validates and saves without a credential', async () => {
 test('docker collector dispatches docker_status and docker_read', async () => {
   await withServer((req, res) => dockerFixtures(req, res, []), async server => {
     const { port } = server.address() as AddressInfo;
-    const resource: DockerResource = { id: 'dock', kind: 'docker', name: 'local', transport: 'tcp', host: '127.0.0.1', port, scheme: 'http', containers: ['web-1'], environment: 'default' };
+    const resource: DockerResource = { id: 'dock', kind: 'docker', name: 'local', transport: 'tcp', host: '127.0.0.1', port, scheme: 'http', containers: ['web-1'], logFiles: [], environment: 'default' };
     const ssh: Resource = { id: 'ssh', kind: 'ssh', name: 'host', host: '127.0.0.1', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, logs: [], units: [], environment: 'default' };
     const project: Project = { id: 'p', name: 'p', repositories: [], resources: [resource, ssh] };
     assert.equal(dockerCollector.supports(resource), true);
@@ -368,5 +368,121 @@ test('docker collector dispatches docker_status and docker_read', async () => {
     assert.equal(containers.total, 1);
     await assert.rejects(dockerCollector.collect(project, { operation: 'docker_status', resourceId: resource.id, argument: 'x' }, secrets, AbortSignal.timeout(5000)), /takes no argument/);
     await assert.rejects(dockerCollector.collect(project, { operation: 'docker_read', resourceId: ssh.id, argument: 'containers' }, secrets, AbortSignal.timeout(5000)), /does not belong to this project/);
+  });
+});
+
+test('docker resource schema accepts logFiles and rejects unsafe paths', () => {
+  const socket = resourceInput.parse({ kind: 'docker', name: 'local', transport: 'socket' });
+  assert.equal(socket.kind === 'docker' && socket.logFiles.length, 0);
+  const withFiles = resourceInput.parse({ kind: 'docker', name: 'remote', transport: 'tcp', host: '10.0.0.5', port: 2375, logFiles: ['/root/ascend/log/debug/plog', '/var/log/vllm/*.log'] });
+  assert.equal(withFiles.kind === 'docker' && withFiles.logFiles.length, 2);
+  assert.throws(() => resourceInput.parse({ kind: 'docker', name: 'bad', transport: 'socket', logFiles: ['relative/path'] }));
+  assert.throws(() => resourceInput.parse({ kind: 'docker', name: 'bad', transport: 'socket', logFiles: ['/var/log/../etc/passwd'] }));
+});
+
+test('filelogs lists directories and tails files through a constrained Docker exec', async () => {
+  const execBodies: Array<{ Cmd?: string[] }> = [];
+  let mode: 'listing' | 'file' | 'not-running' = 'listing';
+  const requests: string[] = [];
+  await withServer((req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    const url = new URL(req.url ?? '/', 'http://docker');
+    const json = (value: unknown, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+    if (req.method === 'GET' && url.pathname === '/containers/web-1/json') return json(WEB_INSPECT);
+    if (req.method === 'POST' && url.pathname === `/containers/${WEB_ID}/exec`) {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => { execBodies.push(JSON.parse(body) as { Cmd?: string[] }); json({ Id: 'exec1' }); });
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/exec/exec1/start') {
+      req.resume();
+      if (mode === 'not-running') return json({ message: 'Container is paused' }, 409);
+      res.writeHead(200, { 'content-type': 'application/vnd.docker.raw-stream' });
+      res.end(frame(1, mode === 'listing' ? '__OPS_FILES__\n/root/ascend/log/debug/plog/plog-1.log\n' : 'y'.repeat(40_000)));
+      return;
+    }
+    json({ message: 'No such container' }, 404);
+  }, async server => {
+    const conn = connection(server);
+    const allow = ['/root/ascend/log/debug/plog'];
+    const listing = JSON.parse(await readDocker(conn, 'filelogs web-1 /root/ascend/log/debug/plog', ['web-1'], allow));
+    assert.equal(listing.kind, 'directory');
+    assert.deepEqual(listing.files, ['/root/ascend/log/debug/plog/plog-1.log']);
+    assert.match(listing.note, /call filelogs again/);
+    assert.equal(execBodies[0].Cmd?.[0], '/bin/sh');
+    assert.equal(execBodies[0].Cmd?.[1], '-c');
+    assert.match(execBodies[0].Cmd?.[2] ?? '', /find "\$r" -maxdepth 1/);
+    assert.deepEqual(execBodies[0].Cmd?.slice(3, 5), ['sh', '/root/ascend/log/debug/plog']);
+
+    mode = 'file';
+    const file = JSON.parse(await readDocker(conn, 'filelogs web-1 /root/ascend/log/debug/plog/plog-1.log', ['web-1'], allow));
+    assert.equal(file.kind, 'log');
+    assert.equal(file.log.length, 32 * 1024);
+    assert.equal(file.truncated, true);
+    assert.match(execBodies[1].Cmd?.[2] ?? '', /tail -n 200 -- "\$r" \| tail -c 32768/);
+
+    const before = requests.length;
+    await assert.rejects(readDocker(conn, 'filelogs web-1 /etc/passwd', ['web-1'], allow), /Log path not allowed/);
+    assert.equal(requests.length, before);
+    await assert.rejects(readDocker(conn, 'filelogs web-1 /root/ascend/log/debug/plog/plog-1.log', ['db-1'], allow), /不在配置的 containers 范围/);
+    await assert.rejects(readDocker(conn, 'filelogs web-1 /root/ascend/log/debug/plog/plog-1.log', [], []), /未配置 Docker 日志路径白名单/);
+    await assert.rejects(readDocker(conn, 'filelogs web-1', ['web-1'], allow), /filelogs expects/);
+
+    mode = 'not-running';
+    await assert.rejects(readDocker(conn, 'filelogs web-1 /root/ascend/log/debug/plog/plog-1.log', ['web-1'], allow), /未运行/);
+  });
+});
+
+test('grepfilelogs greps container log files and rejects invalid patterns before any request', async () => {
+  const execBodies: Array<{ Cmd?: string[] }> = [];
+  await withServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://docker');
+    const json = (value: unknown, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+    if (req.method === 'GET' && url.pathname === '/containers/web-1/json') return json(WEB_INSPECT);
+    if (req.method === 'POST' && url.pathname === `/containers/${WEB_ID}/exec`) {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => { execBodies.push(JSON.parse(body) as { Cmd?: string[] }); json({ Id: 'exec1' }); });
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/exec/exec1/start') {
+      req.resume();
+      res.writeHead(200, { 'content-type': 'application/vnd.docker.raw-stream' });
+      res.end(frame(1, '12:ERROR ACL check failed\n45:npu error\n'));
+      return;
+    }
+    json({ message: 'No such container' }, 404);
+  }, async server => {
+    const conn = connection(server);
+    const allow = ['/var/log/vllm/*.log'];
+    const out = JSON.parse(await readDocker(conn, 'grepfilelogs web-1 /var/log/vllm/vllm.log ACL failed', ['web-1'], allow));
+    assert.equal(out.kind, 'grep');
+    assert.equal(out.pattern, 'ACL failed');
+    assert.equal(out.matchedLines, 2);
+    assert.match(out.log, /ACL check failed/);
+    assert.equal(execBodies[0].Cmd?.[5], 'ACL failed');
+    assert.match(execBodies[0].Cmd?.[2] ?? '', /grep -F -n -i -m 50 -- "\$2" "\$r"/);
+    await assert.rejects(readDocker(conn, 'grepfilelogs web-1 /var/log/vllm/vllm.log bad\u0007pattern', ['web-1'], allow), /control characters/);
+    await assert.rejects(readDocker(conn, 'grepfilelogs web-1 /var/log/vllm/vllm.log', ['web-1'], allow), /grepfilelogs expects/);
+    assert.equal(execBodies.length, 1);
+  });
+});
+
+test('greplogs filters container stdout/stderr and enforces arguments and scope', async () => {
+  const requests: string[] = [];
+  await withServer((req, res) => dockerFixtures(req, res, requests), async server => {
+    const conn = connection(server);
+    const out = JSON.parse(await readDocker(conn, 'greplogs web-1 boom'));
+    assert.equal(out.container, 'web-1');
+    assert.equal(out.pattern, 'boom');
+    assert.equal(out.scannedLines, 3);
+    assert.equal(out.totalMatches, 1);
+    assert.equal(out.shown, 1);
+    assert.match(out.log, /boom/);
+    const logRequest = requests.find(request => request.includes('/logs?'));
+    assert.ok(logRequest && logRequest.includes('tail=5000'));
+    await assert.rejects(readDocker(conn, 'greplogs web-1'), /greplogs expects/);
+    await assert.rejects(readDocker(conn, 'greplogs worker-1 boom', ['web-1']), /不在配置的 containers 范围/);
   });
 });

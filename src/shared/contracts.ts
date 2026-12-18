@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { RUNTIME_PROVIDER_IDS } from './runtime.js';
+import { runtimeDefaultBasePath, type RuntimeProviderId } from './runtime.js';
 import { K8S_API_TYPES } from './kubernetes.js';
 
 const name = z.string().trim().min(1).max(120);
@@ -58,6 +58,7 @@ const dockerSocketPath = z.string().trim().min(1).max(512)
 const dockerBase = {
   name,
   containers: z.array(dockerContainerName).max(50).default([]),
+  logFiles: z.array(logEntry).max(20).default([]),
   environment: environmentName.default(DEFAULT_ENVIRONMENT),
 };
 const dockerSocketInput = z.object({ kind: z.literal('docker'), ...dockerBase, transport: z.literal('socket'), socketPath: dockerSocketPath, via: z.uuid().optional() }).strict();
@@ -68,15 +69,20 @@ const dockerTcpInput = z.object({
   tlsServerName: z.string().trim().regex(/^[a-zA-Z0-9._-]{1,253}$/).optional(),
   caCert: z.string().trim().max(16384).optional(),
 }).strict();
+/** runtime 资源按 provider 区分默认 basePath：go-pprof 为 /debug/pprof，vllm-metrics 为 /metrics。 */
+const runtimeSchema = <P extends RuntimeProviderId>(provider: P, defaultBasePath: string) => z.object({
+  kind: z.literal('runtime'), ...runtimeTarget, provider: z.literal(provider),
+  scheme: z.enum(['http', 'https']).default('http'), basePath: runtimeBasePath.default(defaultBasePath),
+  auth: z.enum(['none', 'basic', 'bearer']).default('none'),
+}).strict();
 export const resourceInput = z.union([
-  z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('ssh'), ...target, fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/), logs: z.array(logEntry).max(20).default([]), units: z.array(z.string().regex(/^[a-zA-Z0-9_.@:-]+\.service$/)).max(20).default([]) }).strict(),
-    z.object({ kind: z.literal('mysql'), ...sqlTarget }),
-    z.object({ kind: z.literal('postgresql'), ...sqlTarget }),
-    z.object({ kind: z.literal('redis'), ...redisTarget }),
-    z.object({ kind: z.literal('runtime'), ...runtimeTarget, provider: z.enum(RUNTIME_PROVIDER_IDS), scheme: z.enum(['http', 'https']).default('http'), basePath: runtimeBasePath.default('/debug/pprof'), auth: z.enum(['none', 'basic', 'bearer']).default('none') }).strict(),
-    z.object({ kind: z.literal('kubernetes'), ...k8sTarget }).strict(),
-  ]),
+  z.object({ kind: z.literal('ssh'), ...target, fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/), logs: z.array(logEntry).max(20).default([]), units: z.array(z.string().regex(/^[a-zA-Z0-9_.@:-]+\.service$/)).max(20).default([]) }).strict(),
+  z.object({ kind: z.literal('mysql'), ...sqlTarget }),
+  z.object({ kind: z.literal('postgresql'), ...sqlTarget }),
+  z.object({ kind: z.literal('redis'), ...redisTarget }),
+  runtimeSchema('go-pprof', runtimeDefaultBasePath('go-pprof')),
+  runtimeSchema('vllm-metrics', runtimeDefaultBasePath('vllm-metrics')),
+  z.object({ kind: z.literal('kubernetes'), ...k8sTarget }).strict(),
   dockerSocketInput,
   dockerTcpInput,
 ]);
@@ -91,7 +97,7 @@ export const runInput = z.object({ projectId: z.uuid(), symptom: z.string().trim
 export const runFollowupInput = z.object({ message: z.string().trim().min(1).max(4000) }).strict();
 export const REDIS_READ_COMMANDS = ['SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'GET', 'MGET', 'GETRANGE', 'TYPE', 'TTL', 'PTTL', 'STRLEN', 'EXISTS', 'HGET', 'HMGET', 'HLEN', 'LLEN', 'LRANGE', 'SCARD', 'SISMEMBER', 'ZCARD', 'ZSCORE', 'ZRANGE', 'XLEN', 'XRANGE', 'SLOWLOG', 'DBSIZE', 'MEMORY'] as const;
 export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'docker_status', 'docker_read'] as const;
-export const HOST_READ_RECIPES = ['processes', 'sockets', 'disk', 'memory', 'load', 'sysinfo', 'systemd_status', 'journal', 'docker_ps', 'docker_stats', 'docker_logs', 'http_probe', 'list_logs', 'tail_log', 'grep_log'] as const;
+export const HOST_READ_RECIPES = ['processes', 'sockets', 'disk', 'memory', 'load', 'sysinfo', 'systemd_status', 'journal', 'docker_ps', 'docker_stats', 'docker_logs', 'http_probe', 'list_logs', 'tail_log', 'grep_log', 'journal_grep', 'docker_grep_logs', 'npu_smi'] as const;
 export const DATABASE_READ_SECTIONS = ['slow_queries', 'locks', 'activity', 'tables'] as const;
 export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(), repoId: z.string().trim().min(1).max(120).describe('Repository id or unique repository name from inventory; omit when only one repository is configured').optional(), argument: z.string().max(2048).optional(), pathGlob: z.string().trim().max(300).describe('Optional path glob filter for repo_search (e.g. relay/**/*.go)').optional(), regex: z.boolean().describe('For repo_search: treat argument as an extended regular expression').optional(), contextLines: z.number().int().min(0).max(3).describe('For repo_search: context lines around each match (0-3, default 0)').optional() }).strict();
 export const changeDraftSchema = z.union([

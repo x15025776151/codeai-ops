@@ -3,6 +3,7 @@ import https from 'node:https';
 import type { Resource } from '../shared/contracts.js';
 import type { K8sApiType } from '../shared/kubernetes.js';
 import { describeK8sReadActions, k8sReadActionNames } from '../shared/kubernetes.js';
+import { validateGrepPattern } from './containerLogScript.js';
 import { readContainerLogFile } from './kubernetesExec.js';
 
 export type KubernetesResource = Extract<Resource, { kind: 'kubernetes' }>;
@@ -287,6 +288,20 @@ export function summarizeEvents(text: string, accept?: (involvedName: string | u
 
 export function summarizeLogs(text: string, meta: { pod: string; container?: string; previous?: boolean; path?: string; kind?: 'log' }, truncatedBefore = text.length > LOG_OUTPUT_LIMIT): string {
   return JSON.stringify({ ...meta, truncatedBefore, log: truncatedBefore && text.length > LOG_OUTPUT_LIMIT ? text.slice(-LOG_OUTPUT_LIMIT) : text });
+}
+
+const GREP_MATCH_LIMIT = 50;
+
+/** 对已抓取的日志文本按字面量（不区分大小写）过滤，保留最后 50 条命中，拼接结果限制在 LOG_OUTPUT_LIMIT 以内。 */
+export function summarizeGreplogs(text: string, pattern: string, meta: { pod: string; container: string; previous: boolean }, truncatedBefore: boolean): string {
+  const lines = text.replace(/\n\[OUTPUT TRUNCATED\]$/, '').split('\n').filter(Boolean);
+  const needle = pattern.toLowerCase();
+  const matches = lines.filter(line => line.toLowerCase().includes(needle));
+  const shown = matches.slice(-GREP_MATCH_LIMIT);
+  let log = shown.join('\n');
+  let truncated = truncatedBefore;
+  if (log.length > LOG_OUTPUT_LIMIT) { log = log.slice(-LOG_OUTPUT_LIMIT); truncated = true; }
+  return JSON.stringify({ ...meta, pattern, scannedLines: lines.length, totalMatches: matches.length, shown: shown.length, truncated, log });
 }
 
 export function summarizeDeployments(text: string, workloads: readonly string[] = []): string {
@@ -603,6 +618,48 @@ export async function readKubernetes(conn: K8sConnection, argument: string | und
         });
       }
       return summarizeLogs(result.text, { kind: 'log', pod, container, path: logPath }, result.truncated || result.text.length > LOG_OUTPUT_LIMIT);
+    }
+    case 'grepfilelogs': {
+      if (args.length < 4) throw new Error('k8s_read grepfilelogs expects: <pod> <container> <path> <pattern...>');
+      const pod = requirePodName(args[0], workloads);
+      const container = args[1];
+      if (!CONTAINER_NAME.test(container)) throw new Error('Invalid container name; expected: grepfilelogs <pod> <container> <path> <pattern...>');
+      const logPath = args[2];
+      const pattern = validateGrepPattern(args.slice(3).join(' '));
+      const result = await readContainerLogFile(conn, { pod, container, path: logPath }, logFiles, conn.signal, { mode: 'grep', pattern });
+      if (result.kind === 'files') {
+        return JSON.stringify({
+          kind: 'directory',
+          pod,
+          container,
+          path: logPath,
+          files: result.files,
+          note: result.files.length
+            ? `"${logPath}" is a directory; call grepfilelogs again with one of the concrete file paths in files`
+            : 'no regular files matched in this directory; check the logFiles allowlist of the kubernetes resource',
+        });
+      }
+      const matchedLines = result.text ? result.text.split('\n').filter(Boolean).length : 0;
+      return JSON.stringify({
+        kind: 'grep', pod, container, path: logPath, pattern, matchedLines,
+        truncated: result.truncated || result.text.length > LOG_OUTPUT_LIMIT,
+        log: result.text,
+        ...(matchedLines ? {} : { note: 'no matching lines' }),
+      });
+    }
+    case 'greplogs': {
+      if (args.length < 4) throw new Error('k8s_read greplogs expects: <pod> <container> <current|previous> <pattern...>');
+      const pod = requirePodName(args[0], workloads);
+      const container = args[1];
+      if (!CONTAINER_NAME.test(container)) throw new Error('Invalid container name; expected: greplogs <pod> <container> <current|previous> <pattern...>');
+      const which = args[2];
+      if (which !== 'current' && which !== 'previous') throw new Error('greplogs log selection must be "current" or "previous"');
+      const previous = which === 'previous';
+      const pattern = validateGrepPattern(args.slice(3).join(' '));
+      const query: Record<string, string> = { tailLines: '5000', container };
+      if (previous) query.previous = 'true';
+      const text = (await k8sGet(conn, paths.podLog(pod), query, LOG_LIMIT)).text;
+      return summarizeGreplogs(text, pattern, { pod, container, previous }, text.endsWith('\n[OUTPUT TRUNCATED]'));
     }
     case 'deployments': {
       noArgs();

@@ -1,6 +1,6 @@
 import { Fingerprint, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { RUNTIME_PROVIDERS, type RuntimeProviderId } from '../../shared/runtime.js';
+import { RUNTIME_PROVIDERS, runtimeDefaultBasePath, type RuntimeProviderId } from '../../shared/runtime.js';
 import type { Resource } from '../../shared/contracts.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label, textarea } from '../styles.js';
@@ -360,6 +360,18 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                         </label>
 
                         <label className={`${label} space-y-1.5 md:col-span-2`}>
+                          <span>{t('ops.environments.dockerLogFiles')}</span>
+                          <textarea
+                            aria-label={t('ops.environments.dockerLogFiles')}
+                            className={`${textarea} min-h-20 font-mono`}
+                            placeholder={t('ops.environments.dockerLogFilesPlaceholder')}
+                            value={ops.resourceLogFiles}
+                            onChange={event => ops.setResourceLogFiles(event.target.value)}
+                          />
+                          <small className={hint}>{t('ops.environments.dockerLogFilesHelp')}</small>
+                        </label>
+
+                        <label className={`${label} space-y-1.5 md:col-span-2`}>
                           <span>{t('ops.environments.connectionMode')}</span>
                           <select
                             className={input}
@@ -395,7 +407,17 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
 
                         {ops.resourceKind === 'runtime' && (
                           <>
-                            <select aria-label={t('ops.environments.runtimeProvider')} className={input} value={ops.resourceProvider} onChange={event => ops.setResourceProvider(event.target.value as RuntimeProviderId)}>
+                            <select
+                              aria-label={t('ops.environments.runtimeProvider')}
+                              className={input}
+                              value={ops.resourceProvider}
+                              onChange={event => {
+                                const previous = ops.resourceProvider;
+                                const next = event.target.value as RuntimeProviderId;
+                                ops.setResourceProvider(next);
+                                if (!ops.resourceBasePath || ops.resourceBasePath === runtimeDefaultBasePath(previous)) ops.setResourceBasePath(runtimeDefaultBasePath(next));
+                              }}
+                            >
                               {Object.entries(RUNTIME_PROVIDERS).map(([id, meta]) => <option key={id} value={id}>{meta.label}</option>)}
                             </select>
                             <select aria-label={t('ops.environments.scheme')} className={input} value={ops.resourceScheme} onChange={event => ops.setResourceScheme(event.target.value as 'http' | 'https')}>
@@ -408,7 +430,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                               <option value="basic">{t('ops.environments.authBasic')}</option>
                               <option value="bearer">{t('ops.environments.authBearer')}</option>
                             </select>
-                            <p className={`${hint} md:col-span-2`}>{t('ops.environments.runtimeHelp')}</p>
+                            <p className={`${hint} md:col-span-2`}>{t(ops.resourceProvider === 'vllm-metrics' ? 'ops.environments.runtimeHelpVllmMetrics' : 'ops.environments.runtimeHelp')}</p>
                           </>
                         )}
 

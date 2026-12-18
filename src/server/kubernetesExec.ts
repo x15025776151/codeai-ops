@@ -2,52 +2,17 @@ import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import type { Duplex } from 'node:stream';
-import { logEntryMatches, logStaticRoot, shellQuote } from './collectors/ssh.js';
+import {
+  containerLogScript, EXEC_OUTPUT_LIMIT, LIST_MARKER, resolveContainerLogPath, validateGrepPattern,
+  type ContainerLogResult, type ContainerLogTarget,
+} from './containerLogScript.js';
 import type { K8sConnection } from './kubernetesClient.js';
 
-export const EXEC_OUTPUT_LIMIT = 32 * 1024;
+export { EXEC_OUTPUT_LIMIT, LIST_MARKER, resolveContainerLogPath, validateGrepPattern };
+export type { ContainerLogResult, ContainerLogTarget };
+
 const EXEC_TIMEOUT_MS = 15_000;
-const CONCRETE_LOG_PATH = /^\/[A-Za-z0-9_./-]+$/;
-const SAFE_GLOB_ENTRY = /^\/[A-Za-z0-9_./*?-]+$/;
-const GLOB = /[*?]/;
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const LIST_MARKER = '__OPS_FILES__';
-const LIST_LIMIT = 50;
-
-export type ContainerLogTarget = { entry: string; listing: boolean; scriptPath: string };
-
-/** 校验容器内日志路径：命中白名单的具体文件/目录；带 * / ? 的路径归约到其目录层级并列举该目录。 */
-export function resolveContainerLogPath(allowedEntries: readonly string[], candidate: string): ContainerLogTarget {
-  const normalized = candidate.replace(/\/+$/, '');
-  if (!normalized || !normalized.startsWith('/') || candidate.split('/').includes('..')) {
-    throw new Error(`Invalid container log path: ${candidate}`);
-  }
-  if (GLOB.test(normalized)) {
-    const root = logStaticRoot(normalized);
-    const rootEntry = allowedEntries.find(item => logEntryMatches(item, root) || logStaticRoot(item) === root);
-    if (rootEntry) return { entry: rootEntry, listing: false, scriptPath: root };
-    throw new Error(`Log path not allowed. Configured container log entries: ${allowedEntries.join(', ') || '(none)'}. Pass a concrete log file path, or a configured directory path to list its files`);
-  }
-  if (!CONCRETE_LOG_PATH.test(normalized)) throw new Error(`Invalid container log path: ${candidate}`);
-  const direct = allowedEntries.find(item => logEntryMatches(item, normalized));
-  if (direct) return { entry: direct, listing: false, scriptPath: normalized };
-  const rootEntry = allowedEntries.find(item => logStaticRoot(item) === normalized);
-  if (rootEntry) return { entry: rootEntry, listing: GLOB.test(rootEntry), scriptPath: normalized };
-  throw new Error(`Log path not allowed. Configured container log entries: ${allowedEntries.join(', ') || '(none)'}. Pass a concrete log file path, or a configured directory path to list its files`);
-}
-
-/** 服务端生成的固定只读脚本：路径只经 $1 传入；目录则列举文件（带 __OPS_FILES__ 标记），文件则 tail。 */
-export function containerLogScript(entry: string, listing: boolean) {
-  const root = logStaticRoot(entry);
-  const guard = root === '/'
-    ? 'case "$r" in /*) ;; *) echo "log path outside configured root /" >&2; exit 4;; esac'
-    : `case "$r" in ${shellQuote(root)}|${shellQuote(root)}/*) ;; *) echo "log path outside configured root ${root}" >&2; exit 4;; esac`;
-  if (listing) {
-    if (!SAFE_GLOB_ENTRY.test(entry) || !GLOB.test(entry)) throw new Error(`Invalid container log glob: ${entry}`);
-    return `p="$1"; r=$(readlink -f -- "$p" 2>/dev/null || printf '%s' "$p"); ${guard}; [ -d "$r" ] || { echo "not a directory: $p. Call filelogs with the directory path ${root} to list existing files" >&2; exit 3; }; printf '${LIST_MARKER}\\n'; for f in ${entry}; do [ -f "$f" ] && printf '%s\\n' "$f"; done | sort -u | head -n ${LIST_LIMIT} | cut -c 1-400`;
-  }
-  return `p="$1"; r=$(readlink -f -- "$p" 2>/dev/null || printf '%s' "$p"); ${guard}; if [ -d "$r" ]; then printf '${LIST_MARKER}\\n'; find "$r" -maxdepth 1 -type f -print 2>/dev/null | sort -u | head -n ${LIST_LIMIT} | cut -c 1-400; exit 0; fi; [ -f "$r" ] || { echo "not a regular file: $p. Call filelogs with the directory path ${root} to list existing files" >&2; exit 3; }; tail -n 200 -- "$r" | tail -c 32768`;
-}
 
 type Frame = { fin: boolean; opcode: number; payload: Buffer };
 
@@ -132,17 +97,18 @@ function describeUpgradeFailure(status: number, body: string) {
   return `kube-apiserver 拒绝 exec（HTTP ${status}）${detail ? `：${detail}` : ''}`;
 }
 
-export type ContainerLogResult =
-  | { kind: 'log'; text: string; truncated: boolean }
-  | { kind: 'files'; files: string[] };
+export type ContainerLogOptions = { mode?: 'tail' | 'grep'; pattern?: string };
 
-/** 通过 kube-apiserver 的 WebSocket exec（v4.channel.k8s.io）执行固定只读命令：目录列举文件，文件读取尾部。 */
+/** 通过 kube-apiserver 的 WebSocket exec（v4.channel.k8s.io）执行固定只读命令：目录列举文件，文件读取尾部或按关键字 grep。 */
 export function readContainerLogFile(
   conn: K8sConnection,
   target: { pod: string; container: string; path: string },
   allowedEntries: readonly string[],
   signal: AbortSignal,
+  options: ContainerLogOptions = {},
 ): Promise<ContainerLogResult> {
+  const mode = options.mode ?? 'tail';
+  const pattern = mode === 'grep' ? validateGrepPattern(options.pattern ?? '') : undefined;
   const resolved = resolveContainerLogPath(allowedEntries, target.path);
   if ((conn.api ?? 'dashboard') !== 'apiserver') {
     throw new Error('k8s_read filelogs 仅支持 kube-apiserver 连接（Dashboard 资源不提供 exec）；请配置 API 类型为 kube-apiserver 的 Kubernetes 资源');
@@ -152,9 +118,10 @@ export function readContainerLogFile(
   const query = new URLSearchParams();
   query.append('command', '/bin/sh');
   query.append('command', '-c');
-  query.append('command', containerLogScript(resolved.entry, resolved.listing));
+  query.append('command', containerLogScript(resolved.entry, resolved.listing, mode));
   query.append('command', 'sh');
   query.append('command', resolved.scriptPath);
+  if (pattern !== undefined) query.append('command', pattern);
   query.set('container', target.container);
   query.set('stdout', 'true');
   query.set('stderr', 'true');

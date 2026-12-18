@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Project, Resource } from '../shared/contracts.js';
 import { DEFAULT_ENVIRONMENT } from '../shared/contracts.js';
-import type { RuntimeProviderId } from '../shared/runtime.js';
+import { runtimeDefaultBasePath, type RuntimeProviderId } from '../shared/runtime.js';
 import type { K8sApiType } from '../shared/kubernetes.js';
 
 export type ApiRequest = <T>(url: string, init?: RequestInit) => Promise<T>;
@@ -50,6 +50,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
         kind: 'docker' as const,
         name: resourceName,
         containers: resourceContainers.split(/[,\s]+/).map(item => item.trim()).filter(Boolean),
+        logFiles: resourceLogFiles.split('\n').map(item => item.trim()).filter(Boolean),
         environment: resourceGroup.trim() || DEFAULT_ENVIRONMENT,
         ...(via ? { via } : {}),
       };
@@ -102,7 +103,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   }
   function resetResourceForm() {
     setResourceKind('ssh'); setResourcePort(22); setEditingResource(undefined); setResourceName(''); setResourceHost(''); setResourceUser(''); setResourceSecret(''); setFingerprint(''); setLogs(''); setUnits(''); setVia(''); setDatabase(''); setResourceDb(0); setResourceValidation('');
-    setResourceProvider('go-pprof'); setResourceScheme('http'); setResourceBasePath('/debug/pprof'); setResourceAuth('none');
+    setResourceProvider('go-pprof'); setResourceScheme('http'); setResourceBasePath(runtimeDefaultBasePath('go-pprof')); setResourceAuth('none');
     setResourceNamespace('default'); setResourceWorkloads(''); setResourceTlsServerName(''); setResourceCaCert('');
     setResourceApi('dashboard'); setResourceLogFiles('');
     setResourceDockerTransport('socket'); setResourceSocketPath('/var/run/docker.sock'); setResourceContainers('');
@@ -137,6 +138,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
         setResourceTlsServerName(resource.tlsServerName ?? ''); setResourceCaCert(resource.caCert ?? '');
       }
       setResourceContainers(resource.containers.join(', '));
+      setResourceLogFiles((resource.logFiles ?? []).join('\n'));
     }
     setResourceSecret(''); setResourceValidation('');
   }

@@ -110,6 +110,19 @@ function hostReadCommand(host: Host, argument: string) {
       if (!file || !pattern) throw new Error('grep_log expects "<path> <pattern>"');
       return grepCommand(requireLogEntry(host, file), file, pattern);
     }
+    case 'journal_grep': {
+      const [unit, ...patternParts] = rest;
+      const pattern = patternParts.join(' ');
+      if (!unit || !pattern) throw new Error('journal_grep expects "<unit> <pattern>"');
+      return `journalctl --no-pager -r -n 2000 --since '2 hours ago' -u ${shellQuote(requireUnit(unit))} | LC_ALL=C grep -F -n -i -m 50 -- ${shellQuote(pattern)}; c=$?; [ "$c" -le 1 ] || exit "$c"`;
+    }
+    case 'docker_grep_logs': {
+      const [container, ...patternParts] = rest;
+      const pattern = patternParts.join(' ');
+      if (!container || !pattern) throw new Error('docker_grep_logs expects "<container> <pattern>"');
+      return `docker logs --tail 2000 --timestamps ${shellQuote(requireContainer(container))} 2>&1 | LC_ALL=C grep -F -i -- ${shellQuote(pattern)} | tail -n 50`;
+    }
+    case 'npu_smi': noTarget(); return "command -v npu-smi >/dev/null 2>&1 || { echo 'npu-smi not found on this host' >&2; exit 127; }; npu-smi info 2>&1 | head -n 200";
     default: throw new Error(`Unknown host_read recipe "${recipe}". Recipes: ${HOST_READ_RECIPES.join(', ')}`);
   }
 }
@@ -131,8 +144,8 @@ export const sshCollector: Collector = {
   id: 'ssh',
   operations: ['host_status', 'log_tail', 'journal_tail', 'host_read'],
   supports: resource => resource.kind === 'ssh',
-  describe: () => 'On SSH hosts use host_read recipes for read-only inspection; log_tail only accepts concrete paths covered by configured log entries (use host_read list_logs to discover files).',
-  describeTool: () => `host_status (resourceId=<SSH resource id from inventory>); host_read (resourceId=<SSH resource id from inventory>, argument="<recipe> [target]"); log_tail (resourceId=<SSH resource id from inventory>, argument=concrete path covered by a configured log entry); journal_tail (resourceId=<SSH resource id from inventory>, argument=configured systemd unit). host_read recipes: ${HOST_READ_RECIPES.join(', ')}. systemd_status/journal take a unit, docker_logs takes a container name, http_probe takes port[/path], tail_log takes a concrete log path, grep_log takes "<path> <literal pattern>". Configured log entries may be exact files, directories, or globs using * and ?; call host_read list_logs to discover concrete files. argument is plain tokens: no quotes, pipes, redirection, or writes. A failed collection returns the real exit code and stderr; correct the argument and retry.`,
+  describe: () => 'On SSH hosts use host_read recipes for read-only inspection; log_tail only accepts concrete paths covered by configured log entries (use host_read list_logs to discover files). Use host_read grep_log <path> <pattern> to search a configured log file (literal, case-insensitive, max 50 matches), journal_grep <unit> <pattern> to search recent systemd journal lines, and docker_grep_logs <container> <pattern> to search recent container stdout/stderr lines. On an Ascend NPU host, host_read npu_smi reports NPU health, temperature, HBM usage and processes.',
+  describeTool: () => `host_status (resourceId=<SSH resource id from inventory>); host_read (resourceId=<SSH resource id from inventory>, argument="<recipe> [target]"); log_tail (resourceId=<SSH resource id from inventory>, argument=concrete path covered by a configured log entry); journal_tail (resourceId=<SSH resource id from inventory>, argument=configured systemd unit). host_read recipes: ${HOST_READ_RECIPES.join(', ')}. systemd_status/journal take a unit, docker_logs takes a container name, http_probe takes port[/path], tail_log takes a concrete log path, grep_log takes "<path> <literal pattern>", journal_grep takes "<unit> <literal pattern>", docker_grep_logs takes "<container> <literal pattern>", npu_smi takes no argument. grep recipes are literal, case-insensitive and return at most 50 matching lines. Configured log entries may be exact files, directories, or globs using * and ?; call host_read list_logs to discover concrete files. argument is plain tokens: no quotes, pipes, redirection, or writes. A failed collection returns the real exit code and stderr; correct the argument and retry.`,
   async collect(project, input, secrets, parent) {
     const resource = project.resources.find(entry => entry.id === input.resourceId);
     if (!resource || resource.kind !== 'ssh') throw new Error('Resource does not belong to this project');

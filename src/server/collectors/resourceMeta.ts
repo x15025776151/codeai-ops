@@ -18,7 +18,7 @@ const PUBLIC_KEYS: Record<Resource['kind'], readonly string[]> = {
   redis: ['id', 'kind', 'name', 'host', 'port', 'username', 'via', 'db', 'environment'],
   runtime: ['id', 'kind', 'name', 'host', 'port', 'username', 'provider', 'scheme', 'basePath', 'auth', 'via', 'environment'],
   kubernetes: ['id', 'kind', 'name', 'host', 'port', 'api', 'scheme', 'basePath', 'namespace', 'workloads', 'logFiles', 'tlsServerName', 'caCert', 'environment'],
-  docker: ['id', 'kind', 'name', 'transport', 'host', 'port', 'scheme', 'socketPath', 'via', 'containers', 'tlsServerName', 'caCert', 'environment'],
+  docker: ['id', 'kind', 'name', 'transport', 'host', 'port', 'scheme', 'socketPath', 'via', 'containers', 'logFiles', 'tlsServerName', 'caCert', 'environment'],
 };
 
 export function publicResource(resource: Resource) {

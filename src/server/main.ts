@@ -579,9 +579,15 @@ function migrateProject(raw: LegacyProject): Project | undefined {
     : legacyPath ? [makeRepository({ name: raw.name, ...(legacyCommit ? { productionCommit: legacyCommit } : {}) }, legacyPath)] : [];
   const resources = (rawResources ?? []).map(resource => {
     const normalized = { ...resource, environment: (resource as { environment?: string }).environment ?? DEFAULT_ENVIRONMENT };
-    if (normalized.kind !== 'kubernetes') return normalized as Resource;
-    const k8s = normalized as { api?: string; logFiles?: string[] };
-    return { ...normalized, api: k8s.api ?? 'dashboard', logFiles: k8s.logFiles ?? [] } as Resource;
+    if (normalized.kind === 'kubernetes') {
+      const k8s = normalized as { api?: string; logFiles?: string[] };
+      return { ...normalized, api: k8s.api ?? 'dashboard', logFiles: k8s.logFiles ?? [] } as Resource;
+    }
+    if (normalized.kind === 'docker') {
+      const docker = normalized as { logFiles?: string[] };
+      return { ...normalized, logFiles: docker.logFiles ?? [] } as Resource;
+    }
+    return normalized as Resource;
   });
   return { ...rest, resources, repositories };
 }

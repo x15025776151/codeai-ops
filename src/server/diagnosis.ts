@@ -79,16 +79,24 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   const inventory = scopedProject.resources.map(resource => {
     const base = { id: resource.id, kind: resource.kind, name: resource.name, environment: resource.environment ?? DEFAULT_ENVIRONMENT };
     if (resource.kind === 'docker') {
+      const logFiles = resource.logFiles ?? [];
       return {
         ...base, transport: resource.transport,
         ...(resource.transport === 'socket' ? { socketPath: resource.socketPath } : { scheme: resource.scheme }),
         ...(resource.via ? { via: resource.via } : {}),
-        containers: resource.containers, actions: dockerReadActionNames(),
+        containers: resource.containers, logFiles, execAvailable: logFiles.length > 0, actions: dockerReadActionNames(),
       };
     }
     const scoped = { ...base, host: resource.host, port: resource.port };
     if (resource.kind === 'ssh') return { ...scoped, logs: resource.logs, units: resource.units };
-    if (resource.kind === 'runtime') return { ...scoped, provider: resource.provider, scheme: resource.scheme, basePath: resource.basePath, auth: resource.auth, actions: RUNTIME_PROVIDERS[resource.provider].actions.map(action => action.name) };
+    if (resource.kind === 'runtime') {
+      const hostPart = resource.host.includes(':') ? `[${resource.host}]` : resource.host;
+      return {
+        ...scoped, provider: resource.provider, scheme: resource.scheme, basePath: resource.basePath, auth: resource.auth,
+        endpoint: `${resource.scheme}://${hostPart}:${resource.port}${resource.basePath}`,
+        actions: RUNTIME_PROVIDERS[resource.provider].actions.map(action => action.name),
+      };
+    }
     if (resource.kind === 'kubernetes') {
       const api = resource.api ?? 'dashboard';
       const logFiles = resource.logFiles ?? [];

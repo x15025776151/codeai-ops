@@ -77,3 +77,17 @@ test('prompt states the selected resource group for first and follow-up turns', 
   assert.match(buildPrompt(base), /Only resources listed in this environment's inventory are available/);
   assert.match(buildPrompt({ ...base, isFollowup: true }), /Selected resource group \(environment\): "prod"/);
 });
+
+test('shared tool policy injects cross-layer guidance on first and follow-up prompts', () => {
+  const base = { symptom: '调用自部署模型超时', repositories: [], environment: 'default', userMessage: '调用自部署模型超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [] };
+  const prompts = [
+    buildPrompt({ ...base, mode: 'incident' }),
+    buildPrompt({ ...base, mode: 'general' }),
+    buildPrompt({ ...base, mode: 'incident', isFollowup: true }),
+  ];
+  for (const prompt of prompts) {
+    for (const marker of ['Gateway layer', 'Upstream metrics', 'filelogs', 'grepfilelogs', 'greplogs', 'vllm-metrics', 'npu_smi', 'gaps']) {
+      assert.match(prompt, new RegExp(marker), marker);
+    }
+  }
+});
