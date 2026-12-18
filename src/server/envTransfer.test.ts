@@ -178,3 +178,50 @@ test('applyEnvBundle restores in-memory state when persist fails', async () => {
     assert.equal(existing.projects.has('p1'), false);
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
+
+test('env bundle round-trips disabled environments and repository enabled flags', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-env-toggle-'));
+  try {
+    const source = project('p-toggle', {
+      repositories: [
+        { id: 'r-on', name: 'repo-on', path: '/ok/repo-on' },
+        { id: 'r-off', name: 'repo-off', path: '/ok/repo-off', enabled: false },
+      ],
+      resources: [runtimeResource('res-toggle')],
+      disabledEnvironments: ['prod'],
+    });
+    const { store } = memoryStore();
+    const bundle = await buildEnvBundle({ projects: [source], secrets: store, modelConfig: fakeModelConfig, includeModelConfig: false, includeSecrets: false });
+    assert.deepEqual(bundle.projects[0].disabledEnvironments, ['prod']);
+    assert.equal(bundle.projects[0].repositories.find(item => item.id === 'r-off')?.enabled, false);
+    assert.equal(bundle.projects[0].repositories.find(item => item.id === 'r-on')?.enabled, undefined);
+
+    const existing = { projects: new Map<string, Project>(), runs: new Map<string, Run>(), evaluations: new Map<string, Run>() };
+    await applyEnvBundle({
+      bundle, mode: 'merge', repoPaths: {}, existing, secrets: store,
+      modelConfig: { save: async () => undefined },
+      persist: async () => {}, dataDir,
+      resolveRepo: async input => input,
+    });
+    const applied = existing.projects.get('p-toggle')!;
+    assert.deepEqual(applied.disabledEnvironments, ['prod']);
+    assert.equal(applied.repositories.find(item => item.id === 'r-off')?.enabled, false);
+
+    const legacyBundle: EnvBundle = {
+      format: ENV_BUNDLE_FORMAT, version: ENV_BUNDLE_VERSION, exportedAt: '',
+      projects: [{ id: 'p-legacy', name: '旧包', repositories: [{ id: 'r-legacy', name: 'repo', path: '/ok/repo' }], resources: [] }],
+    };
+    const legacyExisting = { projects: new Map<string, Project>(), runs: new Map<string, Run>(), evaluations: new Map<string, Run>() };
+    await applyEnvBundle({
+      bundle: legacyBundle, mode: 'merge', repoPaths: {}, existing: legacyExisting, secrets: store,
+      modelConfig: { save: async () => undefined },
+      persist: async () => {}, dataDir,
+      resolveRepo: async input => input,
+    });
+    const legacyApplied = legacyExisting.projects.get('p-legacy')!;
+    assert.deepEqual(legacyApplied.disabledEnvironments, []);
+    assert.equal(legacyApplied.repositories[0].enabled, undefined);
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import express from 'express';
-import { AGENT_ENGINES, DEFAULT_ENVIRONMENT, projectInput, repositoryInput, repositoryUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Repository, type Resource, type Run, type RunStatus, type RunSummary } from '../shared/contracts.js';
+import { AGENT_ENGINES, DEFAULT_ENVIRONMENT, environmentToggleInput, isRepositoryEnabled, projectEnvironmentNames, projectInput, repositoryInput, repositoryUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Repository, type Resource, type Run, type RunStatus, type RunSummary } from '../shared/contracts.js';
 import { modelConfigInput } from '../shared/modelConfig.js';
 import { envExportInput, envImportInput, envImportValidateInput } from '../shared/envTransfer.js';
 import { storageMigrateInput, type StorageSource } from '../shared/storage.js';
@@ -191,7 +191,7 @@ function makeRepository(input: { name: string; description?: string; productionC
   };
 }
 function launchDiagnosis(run: Run, project: Project, controller: AbortController, userMessage: string, followup: boolean) {
-  const agent = configuredAgent ?? (run.engine === 'codeai' ? new CodeAIDiagnosticAgent(path.join(dataDir, 'agent-runtime'), modelConfig) : claudeAgent(project.repositories[0]?.path ?? process.cwd(), modelConfig, dataDir));
+  const agent = configuredAgent ?? (run.engine === 'codeai' ? new CodeAIDiagnosticAgent(path.join(dataDir, 'agent-runtime'), modelConfig) : claudeAgent(project.repositories.find(isRepositoryEnabled)?.path ?? project.repositories[0]?.path ?? process.cwd(), modelConfig, dataDir));
   void diagnose(run, project, agent, secrets, controller.signal, event => {
     publish(run, event);
     if (event.type === 'turn') void persist().catch(() => undefined);
@@ -290,9 +290,26 @@ app.patch('/api/v1/projects/:id/repositories/:repoId', async (req, res) => {
   const next: Repository = { ...repository };
   if (input.description !== undefined) { if (input.description) next.description = input.description; else delete next.description; }
   if (input.productionCommit !== undefined) { if (input.productionCommit) next.productionCommit = input.productionCommit; else delete next.productionCommit; }
+  if (input.enabled !== undefined) next.enabled = input.enabled;
   project.repositories = previous.map(item => item.id === next.id ? next : item);
   try { await persist(); } catch (error) { project.repositories = previous; throw error; }
   res.json({ data: next });
+});
+app.patch('/api/v1/projects/:id/environments', async (req, res) => {
+  const project = projects.get(req.params.id);
+  if (!project || environment.isTestProject(project.id)) { res.status(404).json({ error: 'Project not found' }); return; }
+  let input: ReturnType<typeof environmentToggleInput.parse>;
+  try { input = environmentToggleInput.parse(req.body); }
+  catch { res.status(400).json({ error: '请提供有效的环境名称与开关状态' }); return; }
+  if (!projectEnvironmentNames(project).includes(input.name)) { res.status(404).json({ error: 'Environment not found' }); return; }
+  if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
+  const previous = project.disabledEnvironments ?? [];
+  const nextDisabled = input.enabled
+    ? previous.filter(group => group !== input.name)
+    : Array.from(new Set([...previous, input.name]));
+  project.disabledEnvironments = nextDisabled;
+  try { await persist(); } catch (error) { project.disabledEnvironments = previous; throw error; }
+  res.json({ data: { name: input.name, enabled: input.enabled } });
 });
 app.delete('/api/v1/projects/:id/repositories/:repoId', async (req, res) => {
   const project = projects.get(req.params.id);
@@ -451,9 +468,11 @@ app.post('/api/v1/runs', async (req, res) => {
     if (input.scenarioId && input.projectId !== environment.projectId) { res.status(403).json({ error: 'Scenarios can only be attached to the isolated test project' }); return; }
     const engine = input.engine ?? defaultEngine;
     const mode = input.mode ?? 'incident';
-    const selectedEnvironment = input.environment;
-    if (selectedEnvironment !== DEFAULT_ENVIRONMENT && !project.resources.some(resource => resource.environment === selectedEnvironment)) {
-      res.status(400).json({ error: '所选资源组不存在' }); return;
+    const selectedEnvironments = Array.from(new Set(input.environments ?? (input.environment ? [input.environment] : [DEFAULT_ENVIRONMENT])));
+    const knownEnvironments = projectEnvironmentNames(project);
+    for (const selectedEnvironment of selectedEnvironments) {
+      if (!knownEnvironments.includes(selectedEnvironment)) { res.status(400).json({ error: '所选资源组不存在' }); return; }
+      if ((project.disabledEnvironments ?? []).includes(selectedEnvironment)) { res.status(400).json({ error: `环境「${selectedEnvironment}」已关闭，请在环境管理中开启后再诊断` }); return; }
     }
     if (input.scenarioId && mode !== 'incident') { res.status(400).json({ error: 'Scenarios require incident mode' }); return; }
     const modelError = await modelProblem(engine);
@@ -463,7 +482,7 @@ app.post('/api/v1/runs', async (req, res) => {
       const currentScenario = await environment.scenarioStatus() as { active?: string };
       if (currentScenario.active !== input.scenarioId) { res.status(409).json({ error: 'Inject and trigger this scenario before starting its evaluation' }); return; }
     }
-    const run: Run = { id: randomUUID(), projectId: project.id, symptom: input.symptom, engine, mode, environment: selectedEnvironment, ...(input.scenarioId ? { scenarioId: input.scenarioId } : {}), createdAt: eventTime(), status: 'running', events: [] };
+    const run: Run = { id: randomUUID(), projectId: project.id, symptom: input.symptom, engine, mode, environments: selectedEnvironments, ...(input.scenarioId ? { scenarioId: input.scenarioId } : {}), createdAt: eventTime(), status: 'running', events: [] };
     run.turns = [];
     const controller = new AbortController();
     runs.set(run.id, run);

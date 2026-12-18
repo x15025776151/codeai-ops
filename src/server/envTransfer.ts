@@ -47,6 +47,7 @@ const repositoryBundleSchema = z.object({
   path: z.string().min(1).max(4096),
   description: z.string().max(500).optional(),
   productionCommit: z.string().regex(/^[0-9a-fA-F]{7,40}$/).optional(),
+  enabled: z.boolean().optional(),
 });
 
 const envBundleSchema = z.object({
@@ -58,6 +59,7 @@ const envBundleSchema = z.object({
     name: z.string().min(1).max(120),
     repositories: z.array(repositoryBundleSchema),
     resources: z.array(z.record(z.string(), z.unknown())),
+    disabledEnvironments: z.array(z.string()).optional(),
   })),
   modelConfig: z.object({ provider: z.string().min(1).max(120), baseUrl: z.string().min(1).max(500), model: z.string().min(1).max(180) }).optional(),
   secrets: z.object({ encrypted: z.literal(true), data: z.string().min(1) }).optional(),
@@ -90,8 +92,10 @@ export async function buildEnvBundle(options: {
       path: repository.path,
       ...(repository.description ? { description: repository.description } : {}),
       ...(repository.productionCommit ? { productionCommit: repository.productionCommit } : {}),
+      ...(repository.enabled !== undefined ? { enabled: repository.enabled } : {}),
     })),
     resources: project.resources.map(resource => ({ ...resource }) as Record<string, unknown>),
+    disabledEnvironments: project.disabledEnvironments ?? [],
   }));
   const model = options.includeModelConfig ? await options.modelConfig.read() : undefined;
   const modelConfig = model?.stored ? { provider: model.stored.provider, baseUrl: model.stored.baseUrl, model: model.stored.model } : undefined;
@@ -184,6 +188,7 @@ export async function applyEnvBundle(options: {
         path: root,
         ...(rawRepository.description ? { description: rawRepository.description } : {}),
         ...(rawRepository.productionCommit ? { productionCommit: rawRepository.productionCommit } : {}),
+        ...(rawRepository.enabled !== undefined ? { enabled: rawRepository.enabled } : {}),
       });
     }
     if (!repositories.length) {
@@ -200,7 +205,7 @@ export async function applyEnvBundle(options: {
       }
       resources.push({ ...parsed.data, id: typeof id === 'string' && id ? id : randomUUID() } as Resource);
     }
-    imported.push({ id: rawProject.id, name: rawProject.name, repositories, resources });
+    imported.push({ id: rawProject.id, name: rawProject.name, repositories, resources, disabledEnvironments: rawProject.disabledEnvironments ?? [] });
   }
 
   const { existing } = options;

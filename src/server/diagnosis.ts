@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, reportSchema, toolInput } from '../shared/contracts.js';
+import { type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, isRepositoryEnabled, reportSchema, runEnvironments, toolInput } from '../shared/contracts.js';
 import { RUNTIME_PROVIDERS } from '../shared/runtime.js';
 import { k8sReadActionNames } from '../shared/kubernetes.js';
 import type { DiagnosticAgentPort } from './agent.js';
@@ -63,15 +63,20 @@ function sanitizeEvidenceIds(candidate: unknown, evidenceIds: Set<string>): unkn
 
 export async function diagnose(run: Run, project: Project, agent: DiagnosticAgentPort, secrets: SecretStore, signal: AbortSignal, emit: (event: EventFields) => void, userMessage = run.symptom, isFollowup = false): Promise<RunStatus> {
   const evidenceIds = new Set(run.events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').map(event => event.evidence.id));
-  const environment = run.environment ?? DEFAULT_ENVIRONMENT;
-  const scopedProject: Project = { ...project, resources: project.resources.filter(resource => (resource.environment ?? DEFAULT_ENVIRONMENT) === environment) };
-  const repositories = project.repositories.map(repository => ({
+  const environments = runEnvironments(run);
+  const enabledRepositories = project.repositories.filter(isRepositoryEnabled);
+  const scopedProject: Project = {
+    ...project,
+    repositories: enabledRepositories,
+    resources: project.resources.filter(resource => environments.includes(resource.environment ?? DEFAULT_ENVIRONMENT)),
+  };
+  const repositories = enabledRepositories.map(repository => ({
     id: repository.id, name: repository.name,
     ...(repository.description ? { description: repository.description } : {}),
     ...(repository.productionCommit ? { productionCommit: repository.productionCommit } : {}),
   }));
   const inventory = scopedProject.resources.map(resource => {
-    const base = { id: resource.id, kind: resource.kind, name: resource.name, host: resource.host, port: resource.port };
+    const base = { id: resource.id, kind: resource.kind, name: resource.name, environment: resource.environment ?? DEFAULT_ENVIRONMENT, host: resource.host, port: resource.port };
     if (resource.kind === 'ssh') return { ...base, logs: resource.logs, units: resource.units };
     if (resource.kind === 'runtime') return { ...base, provider: resource.provider, scheme: resource.scheme, basePath: resource.basePath, auth: resource.auth, actions: RUNTIME_PROVIDERS[resource.provider].actions.map(action => action.name) };
     if (resource.kind === 'kubernetes') {
@@ -88,7 +93,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   const lastReport = [...run.events].reverse().find(event => event.type === 'report');
   const previousEvidence = run.events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').slice(-30).map(event => ({ ...event.evidence, excerpt: event.evidence.excerpt.slice(0, 2000) }));
   const prompt = buildPrompt({
-    mode, symptom: run.symptom, repositories, environment, userMessage, isFollowup, history,
+    mode, symptom: run.symptom, repositories, environments, userMessage, isFollowup, history,
     lastReport: lastReport?.type === 'report' ? lastReport.report : null, previousEvidence,
   });
   if (!run.turns) run.turns = [];
@@ -134,7 +139,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       let value: unknown;
       try {
         switch (input.operation) {
-          case 'inventory': value = { resources: inventory, repositories: await Promise.all(project.repositories.map(async repository => {
+          case 'inventory': value = { resources: inventory, repositories: await Promise.all(enabledRepositories.map(async repository => {
             const summary = { id: repository.id, name: repository.name, ...(repository.description ? { description: repository.description } : {}), productionCommit: repository.productionCommit ?? null };
             try { return { ...summary, scan: await scanRepo(repository.path, signal) }; }
             catch (error) {
@@ -159,7 +164,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       evidenceIds.add(evidence.id);
       emit({ type: 'evidence', callId, evidence });
       return JSON.stringify(evidence);
-    }, signal, project.repositories[0]?.path, onText, { mode }, usage => emit({ type: 'usage', usage }), denial => emit({
+    }, signal, enabledRepositories[0]?.path ?? process.cwd(), onText, { mode }, usage => emit({ type: 'usage', usage }), denial => emit({
       type: 'permission_denied',
       toolName: excerpt(denial.toolName, 120),
       ...(denial.toolInput !== undefined ? { toolInput: excerpt(JSON.stringify(denial.toolInput), 600) } : {}),

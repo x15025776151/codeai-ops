@@ -33,8 +33,9 @@ export type EnvBundle = {
   projects: Array<{
     id: string;
     name: string;
-    repositories: Array<{ id: string; name: string; path: string; description?: string; productionCommit?: string }>;
+    repositories: Array<{ id: string; name: string; path: string; description?: string; productionCommit?: string; enabled?: boolean }>;
     resources: Array<Record<string, unknown>>;
+    disabledEnvironments?: string[];
   }>;
   modelConfig?: { provider: string; baseUrl: string; model: string };
   secrets?: { encrypted: true; data: string };

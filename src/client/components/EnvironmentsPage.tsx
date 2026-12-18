@@ -51,13 +51,28 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
               <div className="mt-3 space-y-3">
                 {groups.map(group => {
                   const resources = item.resources.filter(resource => (resource.environment ?? 'default') === group);
+                  const enabled = !(item.disabledEnvironments ?? []).includes(group);
                   return (
                     <div key={group} className="space-y-2">
-                      <div className="flex items-center justify-between px-0.5">
-                        <span className="font-mono text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      <div className="flex items-center justify-between gap-2 px-0.5">
+                        <span className={`font-mono text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 ${enabled ? '' : 'opacity-60 line-through'}`}>
                           {group === 'default' ? t('ops.environments.defaultGroup') : group}
                         </span>
-                        <span className="font-mono text-[9px] text-slate-400 dark:text-slate-500">{resources.length}</span>
+                        <span className="ml-auto flex items-center gap-2">
+                          <span className="font-mono text-[9px] text-slate-400 dark:text-slate-500">{resources.length}</span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={enabled}
+                            aria-label={enabled ? t('ops.environments.toggleEnvironmentOn', { name: group }) : t('ops.environments.toggleEnvironmentOff', { name: group })}
+                            title={enabled ? t('ops.environments.toggleEnvironmentOn', { name: group }) : t('ops.environments.toggleEnvironmentOff', { name: group })}
+                            disabled={ops.busy}
+                            onClick={() => void ops.toggleEnvironment(item.id, group, !enabled)}
+                            className={`relative h-4 w-7 shrink-0 rounded-full transition-colors disabled:opacity-50 ${enabled ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-600'}`}
+                          >
+                            <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-all ${enabled ? 'left-3.5' : 'left-0.5'}`} />
+                          </button>
+                        </span>
                       </div>
                       {resources.map(resource => (
                         <div key={resource.id} className="flex items-center gap-2.5 rounded-lg border border-slate-100 px-2.5 py-2 dark:border-slate-700/40">

@@ -1,11 +1,11 @@
 import { ArrowUpRight, Download, FolderGit2, Loader2, MessageSquare, Play, Sparkles, Square } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { RUN_MODES, type Report } from '../../shared/contracts.js';
+import { RUN_MODES, runEnvironments, type Report } from '../../shared/contracts.js';
 import { CollectionTrace } from '../CollectionTrace.js';
 import { CONTEXT_WINDOW_TOKENS, contextUsage, formatTokens } from '../trace.js';
 import { ContextSidebar } from './ContextSidebar.js';
 import type { OpsState } from '../useOpsApp.js';
-import { btnPrimary, card, cardMuted, eyebrow, hint, input, sectionTitle, textarea } from '../styles.js';
+import { btnPrimary, card, cardMuted, eyebrow, hint, sectionTitle, textarea } from '../styles.js';
 
 const CONFIDENCE_STYLE: Record<Report['findings'][number]['confidence'], string> = {
   high: 'border-emerald-200 text-emerald-600 dark:border-emerald-500/30 dark:text-emerald-400',
@@ -65,18 +65,31 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                   </button>
                 ))}
               </div>
-              <label className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400" htmlFor="diagnosis-environment">
-                {t('ops.diagnosis.environmentLabel')}
-                <select
-                  id="diagnosis-environment"
-                  className={`${input} w-auto`}
-                  value={ops.environment}
-                  onChange={event => ops.setEnvironment(event.target.value)}
-                >
-                  {ops.projectEnvironments.map(group => <option key={group} value={group}>{group}</option>)}
-                </select>
-              </label>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>{t('ops.diagnosis.environmentLabel')}</span>
+                {ops.enabledEnvironments.map(group => {
+                  const selected = ops.selectedEnvironments.includes(group);
+                  return (
+                    <button
+                      key={group}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => ops.setSelectedEnvironments(selected ? ops.selectedEnvironments.filter(item => item !== group) : [...ops.selectedEnvironments, group])}
+                      className={`rounded-md border px-2 py-1 font-mono text-[11px] font-medium transition-colors ${
+                        selected
+                          ? 'border-blue-300 bg-white text-blue-600 shadow-sm dark:border-blue-500/40 dark:bg-obsidian-700 dark:text-blue-400'
+                          : 'border-slate-200 bg-slate-50 text-slate-500 hover:text-slate-700 dark:border-slate-700/50 dark:bg-obsidian-900 dark:text-slate-400 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {group}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+            {ops.enabledEnvironments.length === 0 && (
+              <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400">{t('ops.diagnosis.environmentNoneEnabled')}</p>
+            )}
             <p className={`${hint} mt-1.5`}>{t('ops.diagnosis.environmentHelp')}</p>
             <label htmlFor="symptom" className="mt-4 block text-xs font-medium text-slate-600 dark:text-slate-300">
               {general ? t('ops.diagnosis.symptomLabelGeneral') : t('ops.diagnosis.symptomLabel')}
@@ -101,7 +114,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                   })}
                 </span>
               </label>
-              <button className={`${btnPrimary} h-9 shrink-0`} disabled={!ops.project || !ops.modelConsent || ops.busy}>
+              <button className={`${btnPrimary} h-9 shrink-0`} disabled={!ops.project || !ops.modelConsent || ops.busy || ops.selectedEnvironments.length === 0}>
                 <Play size={13} />
                 {general ? t('ops.diagnosis.startGeneral') : t('ops.diagnosis.start')}
               </button>
@@ -143,7 +156,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
               </div>
               <div className="flex items-center">
                 <span className="rounded-md border border-slate-200 px-2 py-1 font-mono text-[10px] text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
-                  {t('ops.diagnosis.environmentBound', { environment: ops.run.environment ?? 'default' })}
+                  {t('ops.diagnosis.environmentBound', { environment: runEnvironments(ops.run).join(', ') })}
                 </span>
                 <span className="ml-2 rounded-md border border-slate-200 px-2 py-1 font-mono text-[10px] text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
                   {t('ops.diagnosis.rounds', { count: Math.floor(ops.run.turns.length / 2) })}

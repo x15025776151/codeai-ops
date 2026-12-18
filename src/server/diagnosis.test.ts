@@ -529,3 +529,70 @@ test('diagnosis inventory and resource resolution are scoped to the selected res
   assert.doesNotMatch(crossEnvResult, /host-default/);
   assert.equal(run.events.some(event => event.type === 'evidence' && event.evidence.operation === 'host_read'), false);
 });
+
+test('multiple selected environments merge inventory with environment names', async () => {
+  const defaultHost = sshResource('11111111-1111-4111-8111-111111111112', 'host-default');
+  const prodHost: Resource = { ...sshResource('44444444-4444-4444-8444-444444444445', 'host-prod'), environment: 'prod' };
+  const stagingHost: Resource = { ...sshResource('66666666-6666-4666-8666-666666666666', 'host-staging'), environment: 'staging' };
+  const scopedProject: Project = { ...project, resources: [defaultHost, prodHost, stagingHost] };
+  const run: Run = { ...createRun(), environments: ['prod', 'staging'] };
+  let inventoryExcerpt = '';
+  let defaultEnvResult = '';
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run(_prompt, collect) {
+      inventoryExcerpt = (JSON.parse(await collect({ operation: 'inventory' })) as { excerpt: string }).excerpt;
+      defaultEnvResult = await collect({ operation: 'host_read', resourceId: defaultHost.id, argument: 'load' });
+      return JSON.stringify(report);
+    },
+  };
+  const status = await diagnose(run, scopedProject, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  assert.equal(status, 'completed');
+  const resources = (JSON.parse(inventoryExcerpt) as { resources: Array<{ name: string; environment: string }> }).resources;
+  assert.deepEqual(resources.map(resource => [resource.name, resource.environment]), [['host-prod', 'prod'], ['host-staging', 'staging']]);
+  assert.match(defaultEnvResult, /Invalid resourceId/);
+  assert.doesNotMatch(defaultEnvResult, /host-default/);
+});
+
+test('disabled repository is hidden from the agent', async () => {
+  const repoA = await mkdtemp(path.join(os.tmpdir(), 'ops-repo-enabled-'));
+  const repoB = await mkdtemp(path.join(os.tmpdir(), 'ops-repo-disabled-'));
+  try {
+    for (const dir of [repoA, repoB]) {
+      await writeFile(path.join(dir, 'index.js'), 'export const ok = true;');
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn('git', ['-C', dir, 'init'], { stdio: 'ignore' });
+        child.once('error', reject); child.once('close', code => code === 0 ? resolve() : reject(new Error('git failed')));
+      });
+    }
+    const projectWithRepos: Project = {
+      ...project,
+      repositories: [
+        { id: 'repo-enabled', name: 'enabled-repo', path: repoA },
+        { id: 'repo-disabled', name: 'disabled-repo', path: repoB, enabled: false },
+      ],
+    };
+    const run = createRun();
+    let inventoryExcerpt = '';
+    let disabledRepoResult = '';
+    let promptText = '';
+    const agent: DiagnosticAgentPort = {
+      engine: 'test',
+      async run(prompt, collect) {
+        promptText = prompt;
+        inventoryExcerpt = (JSON.parse(await collect({ operation: 'inventory' })) as { excerpt: string }).excerpt;
+        disabledRepoResult = await collect({ operation: 'repo_search', repoId: 'disabled-repo', argument: 'ok' });
+        return JSON.stringify(report);
+      },
+    };
+    const status = await diagnose(run, projectWithRepos, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+    assert.equal(status, 'completed');
+    const repositories = (JSON.parse(inventoryExcerpt) as { repositories: Array<{ id: string; name: string }> }).repositories;
+    assert.deepEqual(repositories.map(repository => repository.name), ['enabled-repo']);
+    assert.match(disabledRepoResult, /Unknown repoId/);
+    assert.doesNotMatch(promptText, /disabled-repo/);
+  } finally {
+    await rm(repoA, { recursive: true, force: true });
+    await rm(repoB, { recursive: true, force: true });
+  }
+});

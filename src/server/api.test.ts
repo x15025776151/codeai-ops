@@ -345,17 +345,57 @@ test('runs bind the selected resource group and reject unknown groups', async ()
     const unknown = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '未知资源组', modelConsent: true, environment: 'nope' }) });
     assert.equal(unknown.status, 400);
 
-    const createdRun = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '生产环境诊断', modelConsent: true, environment: 'prod' }) });
+    const createdRun = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '生产环境诊断', modelConsent: true, environments: ['prod'] }) });
     assert.equal(createdRun.status, 202);
     const run = (await createdRun.json() as { data: Run }).data;
-    assert.equal(run.environment, 'prod');
+    assert.deepEqual(run.environments, ['prod']);
     for (let attempt = 0; attempt < 100; attempt++) {
       const saved = (await (await fetch(`${url}/api/v1/runs/${run.id}`, { headers })).json() as { data: Run }).data;
-      if (saved.status !== 'running') { assert.equal(saved.status, 'completed'); return; }
+      if (saved.status !== 'running') { assert.equal(saved.status, 'completed'); break; }
       await new Promise(resolve => setTimeout(resolve, 10));
     }
-    throw new Error('diagnosis timed out');
+
+    const disabled = await fetch(`${url}/api/v1/projects/${project.id}/environments`, { method: 'PATCH', headers, body: JSON.stringify({ name: 'prod', enabled: false }) });
+    assert.equal(disabled.status, 200);
+    assert.deepEqual((await disabled.json() as { data: { name: string; enabled: boolean } }).data, { name: 'prod', enabled: false });
+    const listedAfterDisable = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === project.id)!;
+    assert.deepEqual(listedAfterDisable.disabledEnvironments, ['prod']);
+
+    const rejected = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '关闭的环境', modelConsent: true, environments: ['prod'] }) });
+    assert.equal(rejected.status, 400);
+    assert.match((await rejected.json() as { error: string }).error, /已关闭/);
+
+    const missingEnvironment = await fetch(`${url}/api/v1/projects/${project.id}/environments`, { method: 'PATCH', headers, body: JSON.stringify({ name: 'nope', enabled: false }) });
+    assert.equal(missingEnvironment.status, 404);
+
+    const reenabled = await fetch(`${url}/api/v1/projects/${project.id}/environments`, { method: 'PATCH', headers, body: JSON.stringify({ name: 'prod', enabled: true }) });
+    assert.equal(reenabled.status, 200);
+    const listedAfterEnable = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === project.id)!;
+    assert.deepEqual(listedAfterEnable.disabledEnvironments, []);
+
+    const multi = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '多环境诊断', modelConsent: true, environments: ['prod', 'default'] }) });
+    assert.equal(multi.status, 202);
+    const multiRun = (await multi.json() as { data: Run }).data;
+    assert.deepEqual(multiRun.environments, ['prod', 'default']);
   } finally { await new Promise<void>(resolve => pprof.close(() => resolve())); }
+});
+
+test('repository toggle persists the enabled flag', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const created = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'toggle-repo', repositories: [{ name: 'repo-a', path: repo }, { name: 'repo-b', path: repo2 }] }) });
+  assert.equal(created.status, 201);
+  const project = (await created.json() as { data: Project }).data;
+  const repoA = project.repositories[0];
+  const patched = await fetch(`${url}/api/v1/projects/${project.id}/repositories/${repoA.id}`, { method: 'PATCH', headers, body: JSON.stringify({ enabled: false }) });
+  assert.equal(patched.status, 200);
+  assert.equal((await patched.json() as { data: Project['repositories'][number] }).data.enabled, false);
+  const listed = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === project.id)!;
+  assert.equal(listed.repositories.find(item => item.id === repoA.id)?.enabled, false);
+  const reenabled = await fetch(`${url}/api/v1/projects/${project.id}/repositories/${repoA.id}`, { method: 'PATCH', headers, body: JSON.stringify({ enabled: true }) });
+  assert.equal(reenabled.status, 200);
+  assert.equal((await reenabled.json() as { data: Project['repositories'][number] }).data.enabled, true);
+  const empty = await fetch(`${url}/api/v1/projects/${project.id}/repositories/${repoA.id}`, { method: 'PATCH', headers, body: JSON.stringify({}) });
+  assert.equal(empty.status, 400);
 });
 
 test('legacy resources and runs without an environment default to default', async () => {

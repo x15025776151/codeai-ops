@@ -80,17 +80,40 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
             </div>
 
             <div className="mt-3 space-y-2">
-              {item.repositories.map(repository => (
-                <div key={repository.id} className="rounded-lg border border-slate-100 p-3 dark:border-slate-700/40">
-                  <div className="min-w-0">
-                    <b className="block truncate text-xs font-semibold text-slate-700 dark:text-slate-200">{repository.name}</b>
-                    <p className={`mt-1 text-[11px] leading-relaxed ${repository.description ? 'text-slate-500 dark:text-slate-400' : 'text-slate-400 dark:text-slate-500'}`}>
-                      {repository.description || t('ops.repositories.descriptionEmpty')}
-                    </p>
-                    <p className="mt-1 break-all font-mono text-[10px] text-slate-400 dark:text-slate-500">{repository.path}</p>
-                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                      {t('ops.repositories.productionCommitValue', { commit: repository.productionCommit ?? t('ops.common.notRecorded') })}
-                    </p>
+              {item.repositories.map(repository => {
+                const enabled = repository.enabled !== false;
+                return (
+                <div key={repository.id} className={`rounded-lg border border-slate-100 p-3 dark:border-slate-700/40 ${enabled ? '' : 'opacity-60'}`}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <b className="flex items-center gap-1.5 truncate text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        {repository.name}
+                        {!enabled && (
+                          <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium text-slate-500 dark:bg-obsidian-700 dark:text-slate-400">
+                            {t('ops.repositories.repositoryDisabled')}
+                          </span>
+                        )}
+                      </b>
+                      <p className={`mt-1 text-[11px] leading-relaxed ${repository.description ? 'text-slate-500 dark:text-slate-400' : 'text-slate-400 dark:text-slate-500'}`}>
+                        {repository.description || t('ops.repositories.descriptionEmpty')}
+                      </p>
+                      <p className="mt-1 break-all font-mono text-[10px] text-slate-400 dark:text-slate-500">{repository.path}</p>
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        {t('ops.repositories.productionCommitValue', { commit: repository.productionCommit ?? t('ops.common.notRecorded') })}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={enabled}
+                      aria-label={enabled ? t('ops.repositories.toggleRepositoryOn', { name: repository.name }) : t('ops.repositories.toggleRepositoryOff', { name: repository.name })}
+                      title={enabled ? t('ops.repositories.toggleRepositoryOn', { name: repository.name }) : t('ops.repositories.toggleRepositoryOff', { name: repository.name })}
+                      disabled={ops.busy}
+                      onClick={() => void ops.toggleRepository(item.id, repository.id, !enabled)}
+                      className={`relative mt-0.5 h-4 w-7 shrink-0 rounded-full transition-colors disabled:opacity-50 ${enabled ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-600'}`}
+                    >
+                      <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-all ${enabled ? 'left-3.5' : 'left-0.5'}`} />
+                    </button>
                   </div>
 
                   <div className="mt-2 flex flex-wrap gap-2">
@@ -158,7 +181,8 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </article>
         ))}
