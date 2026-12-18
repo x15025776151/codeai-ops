@@ -1,8 +1,5 @@
 import type { RunMode } from '../shared/contracts.js';
 
-/** 跨层排查引导：适用于「API 网关 → 自部署推理服务 → 加速卡硬件」场景，每轮诊断随工具策略一起注入。 */
-const GATEWAY_VLLM_NPU_GUIDE = 'When the system under diagnosis is an API gateway (such as newapi) in front of a self-hosted vLLM inference service on an Ascend NPU host, investigate layer by layer and correlate evidence by time window, model name and request ID. (1) Gateway layer: inspect the gateway repository, service logs (SSH log_tail, host_read grep_log, host_read journal_grep, host_read docker_grep_logs), gateway database tables (channels such as base_url/models/status, request logs with channel_id/model_name/errors) via database_read and sql_query, and Go runtime profiles (go-pprof). (2) Upstream metrics matching: read upstream base_url values from the gateway database (they often include a /v1 suffix), strip the path to host:port, and match them against runtime resources with provider vllm-metrics in the inventory using endpoint or host+port (and the resource name when helpful); only call runtime_read summary on matched resources, never request addresses that are not configured in the inventory, and record unmatched upstreams in gaps. (3) Inference layer: docker_status and docker_read containers/container/logs/greplogs/stats/top/events; read or grep log files inside the container (vLLM logs and CANN plog) with docker_read filelogs or grepfilelogs — a configured directory or glob path first lists files, then call again with a concrete file path — and prefer keyword grep (errors, OOM, ACL, timeout, model name, request ID) before reading context; use runtime_read summary for queueing, KV cache usage, preemptions and TTFT/TPOT/end-to-end latency percentiles. (4) Hardware layer: on the NPU host SSH resource call host_read npu_smi for NPU health, temperature, HBM usage and processes. Decide which layer failed (gateway auth/quota/routing, upstream overload or metrics anomaly, inference OOM/ACL/NPU error) before assigning a root cause. Skip layers that are not configured in the inventory, and never claim a layer finding without evidence collected from that layer.';
-
 /** 场景（诊断模式）规格：角色、采集策略、报告语义与界面文案全部配置化。新增场景只需追加一份规格。 */
 export interface ScenarioSpec {
   id: RunMode;
@@ -19,8 +16,6 @@ export interface ScenarioSpec {
   subject: string;
   /** 追问首句引用的原始输入称谓。 */
   originalLabel: string;
-  /** 附加方法学指南，以空格拼接到工具策略后。 */
-  guides: readonly string[];
   /** 轮次摘要里的动作名（如「诊断」/「分析」）。 */
   turnLabel: string;
   /** 失败占位的 assistant 文案。 */
@@ -40,7 +35,6 @@ const INCIDENT: ScenarioSpec = {
   followupClosing: 'Give remediation drafts with verification and rollback guidance.',
   subject: 'Incident symptom',
   originalLabel: 'symptom',
-  guides: [GATEWAY_VLLM_NPU_GUIDE],
   turnLabel: '诊断',
   failurePlaceholder: '本轮诊断失败',
   failureFallback: '诊断失败。请检查引擎认证、网络及报告格式。',
@@ -57,7 +51,6 @@ const GENERAL: ScenarioSpec = {
   followupClosing: 'Give change drafts with expected impact, verification and rollback.',
   subject: 'Analysis question',
   originalLabel: 'question',
-  guides: [GATEWAY_VLLM_NPU_GUIDE],
   turnLabel: '分析',
   failurePlaceholder: '本轮分析失败',
   failureFallback: '分析失败。请检查引擎认证、网络及报告格式。',

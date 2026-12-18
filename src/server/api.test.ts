@@ -215,6 +215,30 @@ test('repository accepts, updates and clears a description and production commit
   assert.equal(clearedData.description, undefined);
 });
 
+test('project knowledge is saved, cleared and length-validated', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const created = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'knowledge', repositories: [{ name: 'repo-knowledge', path: repo2 }] }) });
+  assert.equal(created.status, 201);
+  const project = (await created.json() as { data: Project }).data;
+  assert.equal(project.knowledge, undefined);
+  const knowledgeUrl = `${url}/api/v1/projects/${project.id}/knowledge`;
+  const saved = await fetch(knowledgeUrl, { method: 'PATCH', headers, body: JSON.stringify({ knowledge: 'newapi 网关 + vLLM NPU' }) });
+  assert.equal(saved.status, 200);
+  const savedData = (await saved.json() as { data: Project }).data;
+  assert.equal(savedData.knowledge, 'newapi 网关 + vLLM NPU');
+  const listed = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
+  assert.equal(listed.find(item => item.id === project.id)?.knowledge, 'newapi 网关 + vLLM NPU');
+  const tooLong = await fetch(knowledgeUrl, { method: 'PATCH', headers, body: JSON.stringify({ knowledge: 'x'.repeat(4001) }) });
+  assert.equal(tooLong.status, 400);
+  const extraField = await fetch(knowledgeUrl, { method: 'PATCH', headers, body: JSON.stringify({ knowledge: 'ok', other: 1 }) });
+  assert.equal(extraField.status, 400);
+  const cleared = await fetch(knowledgeUrl, { method: 'PATCH', headers, body: JSON.stringify({ knowledge: '' }) });
+  assert.equal(cleared.status, 200);
+  assert.equal((await cleared.json() as { data: Project }).data.knowledge, undefined);
+  const missing = await fetch(`${url}/api/v1/projects/nope/knowledge`, { method: 'PATCH', headers, body: JSON.stringify({ knowledge: 'x' }) });
+  assert.equal(missing.status, 404);
+});
+
 test('projects manage multiple repositories with uniqueness and last-repository guards', async () => {
   const headers = { 'Content-Type': 'application/json' };
   const created = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'multi', repositories: [{ name: 'order-service', path: repo, description: '订单履约' }] }) });

@@ -263,6 +263,10 @@ const en = {
       clues: '{{count}} deployment clues',
       services: 'Service candidates {{services}}',
       noServices: 'None found',
+      knowledge: 'Project knowledge',
+      editKnowledge: 'Edit knowledge',
+      knowledgeEmpty: 'No project knowledge provided',
+      knowledgePlaceholder: 'Optional: deployment topology, key tables/logs, troubleshooting conventions — injected into diagnosis/analysis (max 4000 chars)',
     },
     environments: {
       eyebrow: 'ENVIRONMENT MANAGEMENT',

@@ -76,12 +76,11 @@ test('scenarios registry matches RUN_MODES', () => {
     for (const field of ['role', 'initialStrategy', 'followupLead', 'followupRules', 'modeRules', 'reportMeaning', 'followupClosing', 'subject', 'originalLabel', 'turnLabel', 'failurePlaceholder', 'failureFallback'] as const) {
       assert.ok(typeof scenario[field] === 'string' && scenario[field].trim().length > 0, `${mode}.${field}`);
     }
-    assert.ok(Array.isArray(scenario.guides));
   }
 });
 
 test('prompts are driven by scenario specs', () => {
-  const baseInput = { symptom: '问题', repositories: [], environment: 'default', userMessage: '问题', isFollowup: false, history: '[]', lastReport: null, previousEvidence: [] };
+  const baseInput = { symptom: '问题', repositories: [], environment: 'default', projectKnowledge: '', userMessage: '问题', isFollowup: false, history: '[]', lastReport: null, previousEvidence: [] };
   for (const mode of RUN_MODES) {
     const scenario = scenarioFor(mode);
     const system = agentSystemPrompt(mode);

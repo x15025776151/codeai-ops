@@ -18,6 +18,8 @@ export const repositoryUpdateInput = z.object({
   enabled: z.boolean().optional(),
 }).strict().refine(value => value.description !== undefined || value.productionCommit !== undefined || value.enabled !== undefined, { message: '至少修改描述、生产 commit 或启用状态一项' });
 export const projectInput = z.object({ name, repositories: z.array(repositoryInput).min(1).max(20) }).strict();
+export const PROJECT_KNOWLEDGE_MAX = 4000;
+export const projectKnowledgeInput = z.object({ knowledge: z.string().trim().max(PROJECT_KNOWLEDGE_MAX) }).strict();
 export const DEFAULT_ENVIRONMENT = 'default';
 export const environmentName = z.string().trim().min(1).max(40);
 export const resourceToggleInput = z.object({ enabled: z.boolean() }).strict();
@@ -136,7 +138,7 @@ export const TOOL_NAME = 'mcp__ops_diagnostic__collect';
 export type ToolInput = z.infer<typeof toolInput>;
 export type Resource = z.infer<typeof resourceInput> & { id: string; enabled?: boolean };
 export type Repository = z.infer<typeof repositoryInput> & { id: string; enabled?: boolean };
-export type Project = { id: string; name: string; repositories: Repository[]; resources: Resource[] };
+export type Project = { id: string; name: string; repositories: Repository[]; resources: Resource[]; knowledge?: string };
 export const isResourceEnabled = (resource: Resource) => resource.enabled !== false;
 export const isRepositoryEnabled = (repository: Repository) => repository.enabled !== false;
 export const projectEnvironmentNames = (project: Pick<Project, 'resources'>) =>

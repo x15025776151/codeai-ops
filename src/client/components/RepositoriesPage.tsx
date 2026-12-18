@@ -1,5 +1,6 @@
-import { FolderGit2, GitCommitHorizontal, RefreshCw, Trash2 } from 'lucide-react';
+import { BookOpen, FolderGit2, GitCommitHorizontal, RefreshCw, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { PROJECT_KNOWLEDGE_MAX } from '../../shared/contracts.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnDanger, btnPrimary, btnSecondary, card, cardMuted, eyebrow, input, label } from '../styles.js';
 
@@ -72,11 +73,40 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
               </div>
               <div className="flex shrink-0 flex-wrap gap-2">
                 <button className={btnSecondary} onClick={() => { ops.setSelected(item.id); ops.setScans({}); }}>{t('ops.common.select')}</button>
+                <button className={btnSecondary} onClick={() => ops.setKnowledgeEditor({ projectId: item.id, knowledge: item.knowledge ?? '' })}>
+                  <BookOpen size={12} />
+                  {t('ops.repositories.editKnowledge')}
+                </button>
                 <button className={btnDanger} onClick={() => void ops.removeProject(item.id)}>
                   <Trash2 size={12} />
                   {t('ops.common.remove')}
                 </button>
               </div>
+            </div>
+
+            <div className="mt-3 rounded-lg border border-slate-100 p-3 dark:border-slate-700/40">
+              <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">{t('ops.repositories.knowledge')}</span>
+              {ops.knowledgeEditor?.projectId === item.id ? (
+                <form className="mt-2 flex flex-col gap-2" onSubmit={ops.updateProjectKnowledge}>
+                  <textarea
+                    autoFocus
+                    className={`${input} min-h-24 resize-y`}
+                    maxLength={PROJECT_KNOWLEDGE_MAX}
+                    placeholder={t('ops.repositories.knowledgePlaceholder')}
+                    aria-label={t('ops.repositories.knowledge')}
+                    value={ops.knowledgeEditor.knowledge}
+                    onChange={event => ops.setKnowledgeEditor({ ...ops.knowledgeEditor!, knowledge: event.target.value })}
+                  />
+                  <div className="flex gap-2">
+                    <button className={btnPrimary} disabled={ops.busy}>{t('ops.common.save')}</button>
+                    <button type="button" className={btnSecondary} disabled={ops.busy} onClick={() => ops.setKnowledgeEditor(undefined)}>{t('ops.common.cancel')}</button>
+                  </div>
+                </form>
+              ) : (
+                <p className={`mt-1 whitespace-pre-wrap break-words text-[11px] leading-relaxed ${item.knowledge ? 'text-slate-600 dark:text-slate-300' : 'text-slate-400 dark:text-slate-500'}`}>
+                  {item.knowledge || t('ops.repositories.knowledgeEmpty')}
+                </p>
+              )}
             </div>
 
             <div className="mt-3 space-y-2">

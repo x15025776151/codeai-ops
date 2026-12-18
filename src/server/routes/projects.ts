@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { isResourceEnabled, projectInput, repositoryInput, repositoryUpdateInput, resourceRequest, resourceToggleInput, resourceUpdateRequest, resourceValidationRequest, type Project, type Repository, type Resource } from '../../shared/contracts.js';
+import { isResourceEnabled, PROJECT_KNOWLEDGE_MAX, projectInput, projectKnowledgeInput, repositoryInput, repositoryUpdateInput, resourceRequest, resourceToggleInput, resourceUpdateRequest, resourceValidationRequest, type Project, type Repository, type Resource } from '../../shared/contracts.js';
 import { publicResource, readSshHostFingerprint, validateResource } from '../connectors.js';
 import { repoRoot } from '../repository.js';
 import { saveResource } from '../resourceService.js';
@@ -88,6 +88,18 @@ export function registerProjectRoutes(deps: RouteDeps) {
     project.repositories = previous.map(item => item.id === next.id ? next : item);
     try { await persist(); } catch (error) { project.repositories = previous; throw error; }
     res.json({ data: next });
+  });
+  app.patch('/api/v1/projects/:id/knowledge', async (req, res) => {
+    const project = projects.get(req.params.id);
+    if (!project || deps.environment().isTestProject(project.id)) { res.status(404).json({ error: 'Project not found' }); return; }
+    if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
+    let input: ReturnType<typeof projectKnowledgeInput.parse>;
+    try { input = projectKnowledgeInput.parse(req.body); }
+    catch { res.status(400).json({ error: `项目知识必须是不超过 ${PROJECT_KNOWLEDGE_MAX} 字的文本` }); return; }
+    const previous = project.knowledge;
+    if (input.knowledge) project.knowledge = input.knowledge; else delete project.knowledge;
+    try { await persist(); } catch (error) { if (previous === undefined) delete project.knowledge; else project.knowledge = previous; throw error; }
+    res.json({ data: publicProject(project) });
   });
   app.delete('/api/v1/projects/:id/repositories/:repoId', async (req, res) => {
     const project = projects.get(req.params.id);

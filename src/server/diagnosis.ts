@@ -81,7 +81,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   if (!run.turns) restoreConversation(run);
   const context = buildConversationContext(run);
   const prompt = buildPrompt({
-    mode, symptom: run.symptom, repositories, environment, userMessage, isFollowup,
+    mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '', userMessage, isFollowup,
     history: context.history, lastReport: context.lastReport, previousEvidence: context.previousEvidence,
   });
   const userTurn: ConversationTurn = { id: randomUUID(), role: 'user', content: isFollowup ? userMessage : run.symptom, at: eventTime(), status: 'pending' };

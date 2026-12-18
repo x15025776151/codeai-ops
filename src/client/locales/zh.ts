@@ -263,6 +263,10 @@ const zh = {
       clues: '部署线索 {{count}} 项',
       services: '服务候选 {{services}}',
       noServices: '未发现',
+      knowledge: '项目知识',
+      editKnowledge: '编辑知识',
+      knowledgeEmpty: '未填写项目知识',
+      knowledgePlaceholder: '可选：部署拓扑、关键表与日志含义、排查约定等，诊断或分析时作为背景注入 Agent（最多 4000 字）',
     },
     environments: {
       eyebrow: 'ENVIRONMENT MANAGEMENT',

@@ -77,6 +77,7 @@ export function useOpsApp() {
     productionCommit: proj.productionCommit, setProductionCommit: proj.setProductionCommit,
     projectName: proj.projectName, setProjectName: proj.setProjectName, targetProject: proj.targetProject, setTargetProject: proj.setTargetProject,
     repoEditor: proj.repoEditor, setRepoEditor: proj.setRepoEditor,
+    knowledgeEditor: proj.knowledgeEditor, setKnowledgeEditor: proj.setKnowledgeEditor, updateProjectKnowledge: proj.updateProjectKnowledge,
     symptom: diagnosis.symptom, setSymptom: diagnosis.setSymptom, modelConsent: diagnosis.modelConsent, setModelConsent: diagnosis.setModelConsent,
     events: diagnosis.events, setEvents: diagnosis.setEvents, run: diagnosis.run, setRun: diagnosis.setRun,
     scans: proj.scans, setScans: proj.setScans, busy, error,

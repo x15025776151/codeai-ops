@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync }
 import { copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { resourceInput, type Project, type Repository, type Resource, type Run } from '../shared/contracts.js';
+import { PROJECT_KNOWLEDGE_MAX, resourceInput, type Project, type Repository, type Resource, type Run } from '../shared/contracts.js';
 import { ENV_BUNDLE_FORMAT, ENV_BUNDLE_VERSION, MODEL_SECRET_ID, type EnvBundle, type EnvImportResult, type EnvImportSummary } from '../shared/envTransfer.js';
 import type { SecretStore } from './connectors.js';
 import type { ModelConfigService } from './modelConfig.js';
@@ -59,6 +59,7 @@ const envBundleSchema = z.object({
     name: z.string().min(1).max(120),
     repositories: z.array(repositoryBundleSchema),
     resources: z.array(z.record(z.string(), z.unknown())),
+    knowledge: z.string().max(PROJECT_KNOWLEDGE_MAX).optional(),
   })),
   modelConfig: z.object({ provider: z.string().min(1).max(120), baseUrl: z.string().min(1).max(500), model: z.string().min(1).max(180) }).optional(),
   secrets: z.object({ encrypted: z.literal(true), data: z.string().min(1) }).optional(),
@@ -94,6 +95,7 @@ export async function buildEnvBundle(options: {
       ...(repository.enabled !== undefined ? { enabled: repository.enabled } : {}),
     })),
     resources: project.resources.map(resource => ({ ...resource }) as Record<string, unknown>),
+    ...(project.knowledge ? { knowledge: project.knowledge } : {}),
   }));
   const model = options.includeModelConfig ? await options.modelConfig.read() : undefined;
   const modelConfig = model?.stored ? { provider: model.stored.provider, baseUrl: model.stored.baseUrl, model: model.stored.model } : undefined;
@@ -203,7 +205,7 @@ export async function applyEnvBundle(options: {
       }
       resources.push({ ...parsed.data, ...(typeof enabled === 'boolean' ? { enabled } : {}), id: typeof id === 'string' && id ? id : randomUUID() } as Resource);
     }
-    imported.push({ id: rawProject.id, name: rawProject.name, repositories, resources });
+    imported.push({ id: rawProject.id, name: rawProject.name, repositories, resources, ...(rawProject.knowledge ? { knowledge: rawProject.knowledge } : {}) });
   }
 
   const { existing } = options;

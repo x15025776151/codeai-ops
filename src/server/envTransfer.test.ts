@@ -179,6 +179,30 @@ test('applyEnvBundle restores in-memory state when persist fails', async () => {
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
 
+test('env bundle round-trips project knowledge and accepts legacy bundles without it', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-env-knowledge-'));
+  try {
+    const source = project('p-knowledge', { knowledge: '部署拓扑说明' });
+    const { store } = memoryStore();
+    const bundle = await buildEnvBundle({ projects: [source], secrets: store, modelConfig: fakeModelConfig, includeModelConfig: false, includeSecrets: false });
+    assert.equal(bundle.projects[0].knowledge, '部署拓扑说明');
+    const existing = { projects: new Map<string, Project>(), runs: new Map<string, Run>(), evaluations: new Map<string, Run>() };
+    await applyEnvBundle({
+      bundle, mode: 'merge', repoPaths: {}, existing, secrets: store,
+      modelConfig: { save: async () => undefined },
+      persist: async () => {}, dataDir,
+      resolveRepo: async input => input,
+    });
+    assert.equal(existing.projects.get('p-knowledge')?.knowledge, '部署拓扑说明');
+    const legacyBundle: EnvBundle = {
+      format: ENV_BUNDLE_FORMAT, version: ENV_BUNDLE_VERSION, exportedAt: '',
+      projects: [{ id: 'p-legacy-k', name: '旧包', repositories: [{ id: 'r-legacy-k', name: 'repo', path: '/ok/repo' }], resources: [] }],
+    };
+    const legacy = await analyzeEnvBundle(legacyBundle, undefined, async input => input);
+    assert.equal(legacy.bundle.projects[0].knowledge, undefined);
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
+
 test('env bundle round-trips resource and repository enabled flags', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-env-toggle-'));
   try {
