@@ -18,20 +18,21 @@ export type ContainerLogTarget = { entry: string; listing: boolean; scriptPath: 
 
 /** 校验容器内日志路径：命中白名单的具体文件/目录；带 * / ? 的路径归约到其目录层级并列举该目录。 */
 export function resolveContainerLogPath(allowedEntries: readonly string[], candidate: string): ContainerLogTarget {
-  if (!candidate.startsWith('/') || candidate.split('/').includes('..') || candidate.endsWith('/')) {
+  const normalized = candidate.replace(/\/+$/, '');
+  if (!normalized || !normalized.startsWith('/') || candidate.split('/').includes('..')) {
     throw new Error(`Invalid container log path: ${candidate}`);
   }
-  if (GLOB.test(candidate)) {
-    const root = logStaticRoot(candidate);
+  if (GLOB.test(normalized)) {
+    const root = logStaticRoot(normalized);
     const rootEntry = allowedEntries.find(item => logEntryMatches(item, root) || logStaticRoot(item) === root);
     if (rootEntry) return { entry: rootEntry, listing: false, scriptPath: root };
     throw new Error(`Log path not allowed. Configured container log entries: ${allowedEntries.join(', ') || '(none)'}. Pass a concrete log file path, or a configured directory path to list its files`);
   }
-  if (!CONCRETE_LOG_PATH.test(candidate)) throw new Error(`Invalid container log path: ${candidate}`);
-  const direct = allowedEntries.find(item => logEntryMatches(item, candidate));
-  if (direct) return { entry: direct, listing: false, scriptPath: candidate };
-  const rootEntry = allowedEntries.find(item => logStaticRoot(item) === candidate);
-  if (rootEntry) return { entry: rootEntry, listing: GLOB.test(rootEntry), scriptPath: candidate };
+  if (!CONCRETE_LOG_PATH.test(normalized)) throw new Error(`Invalid container log path: ${candidate}`);
+  const direct = allowedEntries.find(item => logEntryMatches(item, normalized));
+  if (direct) return { entry: direct, listing: false, scriptPath: normalized };
+  const rootEntry = allowedEntries.find(item => logStaticRoot(item) === normalized);
+  if (rootEntry) return { entry: rootEntry, listing: GLOB.test(rootEntry), scriptPath: normalized };
   throw new Error(`Log path not allowed. Configured container log entries: ${allowedEntries.join(', ') || '(none)'}. Pass a concrete log file path, or a configured directory path to list its files`);
 }
 
@@ -106,11 +107,14 @@ function parseFrames(state: { buffer: Buffer }, chunk: Buffer, onFrame: (frame: 
   }
 }
 
-function execErrorMessage(payload: Buffer) {
+function execErrorMessage(payload: Buffer): string | undefined {
   const text = payload.toString('utf8');
   try {
-    const parsed = JSON.parse(text) as { message?: unknown };
-    const message = typeof parsed.message === 'string' ? parsed.message : text;
+    const parsed = JSON.parse(text) as { status?: unknown; message?: unknown; reason?: unknown };
+    if (parsed.status === 'Success') return undefined;
+    const message = typeof parsed.message === 'string'
+      ? parsed.message
+      : typeof parsed.reason === 'string' ? parsed.reason : text;
     if (/no such file|not found|executable file not found/i.test(message) && /\/bin\/sh/.test(message)) {
       return `${message}（容器可能缺少 /bin/sh，如 distroless 镜像）`;
     }
@@ -263,7 +267,7 @@ export function readContainerLogFile(
             if (combined.length > EXEC_OUTPUT_LIMIT) truncated = true;
             stdout = combined.slice(-EXEC_OUTPUT_LIMIT);
           } else if (channel === 2) stderr = (stderr + data.toString('utf8')).slice(-4096);
-          else if (channel === 3) execError = execErrorMessage(data);
+          else if (channel === 3) execError = execErrorMessage(data) ?? execError;
         }
       };
       try {

@@ -604,6 +604,32 @@ test('filelogs reduces a glob path to its directory level and lists files there'
   });
 });
 
+test('filelogs normalizes trailing slashes and ignores Status Success from the error channel', async () => {
+  const commands: string[][] = [];
+  await withExecServer((req, socket) => {
+    commands.push(new URL(req.url ?? '', 'http://placeholder').searchParams.getAll('command'));
+    socket.write(channelFrame(1, '__OPS_FILES__\n/aegis/logs/app.log\n'));
+    socket.write(channelFrame(3, JSON.stringify({ metadata: {}, status: 'Success' })));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    const conn = connection(server, { api: 'apiserver' });
+    const dir = JSON.parse(await readKubernetes(conn, 'filelogs web-0 app /aegis/logs/', 'shop', [], ['/aegis/logs/']));
+    assert.equal(dir.kind, 'directory');
+    assert.deepEqual(dir.files, ['/aegis/logs/app.log']);
+    assert.equal(commands[0][4], '/aegis/logs');
+    assert.match(commands[0][2], /if \[ -d "\$r" \]; then/);
+
+    const glob = JSON.parse(await readKubernetes(conn, 'filelogs web-0 app /aegis/logs/*.log', 'shop', [], ['/aegis/logs/*.log']));
+    assert.equal(glob.kind, 'directory');
+    assert.deepEqual(glob.files, ['/aegis/logs/app.log']);
+    assert.equal(commands[1][4], '/aegis/logs');
+
+    await assert.rejects(readKubernetes(conn, 'filelogs web-0 app /aegis/logs/../x.log', 'shop', [], ['/aegis/logs/']), /Invalid container log path/);
+    await assert.rejects(readKubernetes(conn, 'filelogs web-0 app /', 'shop', [], ['/aegis/logs/']), /Invalid container log path/);
+  });
+});
+
 test('filelogs merges exec stderr into non-zero exit errors', async () => {
   await withExecServer((_req, socket) => {
     socket.write(channelFrame(2, 'not a regular file: /aegis/logs/pdk-x.log. Call filelogs with the directory path /aegis/logs to list existing files\n'));
