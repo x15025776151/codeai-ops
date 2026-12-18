@@ -6,9 +6,13 @@ type Operation = ToolInput['operation'];
 
 export const OPERATION_META: Record<Operation, { label: string; category: TraceCategory; short: string }> = {
   inventory: { label: '扫描仓库与环境清单', category: 'repo', short: 'LIST' },
+  repo_list: { label: '列出仓库目录', category: 'repo', short: 'LIST' },
   repo_search: { label: '搜索仓库代码', category: 'repo', short: 'SEARCH' },
   repo_read: { label: '读取仓库文件', category: 'repo', short: 'READ' },
   repo_diff: { label: '对比生产版本差异', category: 'repo', short: 'DIFF' },
+  repo_log: { label: '查看提交历史', category: 'repo', short: 'LOG' },
+  repo_show: { label: '查看提交内容', category: 'repo', short: 'SHOW' },
+  repo_blame: { label: '查看代码行历史', category: 'repo', short: 'BLAME' },
   host_status: { label: '读取主机状态', category: 'host', short: 'STATUS' },
   host_read: { label: '读取主机信息', category: 'host', short: 'HOST' },
   log_tail: { label: '读取日志', category: 'host', short: 'LOG' },

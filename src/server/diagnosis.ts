@@ -147,9 +147,13 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
               return { ...summary, scan: { error: excerpt(error instanceof Error ? error.message : String(error), 500) } };
             }
           })) }; break;
+          case 'repo_list':
           case 'repo_read':
           case 'repo_search':
-          case 'repo_diff': value = await repoCollector.collect(scopedProject, input, secrets, signal); break;
+          case 'repo_diff':
+          case 'repo_log':
+          case 'repo_show':
+          case 'repo_blame': value = await repoCollector.collect(scopedProject, input, secrets, signal); break;
           default: value = await collectRemote(scopedProject, input, secrets, signal);
         }
       } catch (error) {

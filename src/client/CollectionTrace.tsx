@@ -32,9 +32,13 @@ const CATEGORY_KEYS: Record<TraceCategory, string> = {
 
 const OPERATION_KEYS: Record<string, string> = {
   inventory: 'opInventory',
+  repo_list: 'opRepoList',
   repo_search: 'opRepoSearch',
   repo_read: 'opRepoRead',
   repo_diff: 'opRepoDiff',
+  repo_log: 'opRepoLog',
+  repo_show: 'opRepoShow',
+  repo_blame: 'opRepoBlame',
   host_status: 'opHostStatus',
   host_read: 'opHostRead',
   log_tail: 'opLogTail',

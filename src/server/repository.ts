@@ -1,4 +1,4 @@
-import { lstat, open, realpath } from 'node:fs/promises';
+import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -14,38 +14,78 @@ export async function repoRoot(input: string) {
 }
 const allowed = /(?:\.(?:[cm]?[jt]sx?|py|go|java|rb|rs|php|cs|xml|ya?ml|toml|json|md|properties|conf|service|sql|txt|mod|gradle|csproj)|(?:^|\/)(?:Dockerfile|Makefile))$/i;
 const sensitive = /(?:^|\/)(?:\.[^/]+|node_modules|vendor)(?:\/|$)|(?:secret|credential|passwd|private.?key|lock\.json)/i;
+const SECRET_PART = /(?:password|passwd|secret|credential|private.?key|\.env)/i;
+/** 返回路径不可读的原因；可读时返回 undefined。 */
+export function sourceIssue(file: string): string | undefined {
+  if (file.includes('\\')) return '路径不能包含反斜杠';
+  if (file.startsWith('/') || /^[a-zA-Z]:/.test(file)) return '必须是仓库根目录下的相对路径';
+  if (file.split('/').some(part => part === '..' || part === '' || part === '.')) return '不能包含 .. 或空路径段';
+  if (!allowed.test(file)) return '文件扩展名不在可读取源码白名单内';
+  if (sensitive.test(file) || file.split('/').some(part => SECRET_PART.test(part))) return '命中敏感路径规则';
+  return undefined;
+}
 export function isSource(file: string) {
-  if (file.includes('\\') || file.split('/').some(part => part === '..' || part === '' || part === '.') || !allowed.test(file) || sensitive.test(file)) return false;
-  return !file.split('/').some(part => /(?:password|passwd|secret|credential|private.?key|\.env)/i.test(part));
+  return sourceIssue(file) === undefined;
 }
 const SOURCE_LIMIT = 32 * 1024;
 const SCAN_LIMIT = 4 * 1024 * 1024;
 const DIFF_LIMIT = 32 * 1024;
-/** 解析 repo_read 参数：`path` 或 `path:start-end`（start 起、end 止，均为 1 起始行号）。 */
+const SEARCH_LIMIT = 16 * 1024;
+const LIST_LIMIT = 300;
+/** 解析 repo_read 参数：`path`、`path:start-end` 或 `path:start:end`（start 起、end 止，均为 1 起始行号）。 */
 export function parseSourceArgument(argument: string) {
-  const match = /^(.+):(\d+)(?:-(\d+))?$/.exec(argument);
+  const match = /^([^:]+):(\d+)(?:[-:](\d+))?$/.exec(argument);
   if (!match) return { relative: argument };
   const start = Number(match[2]);
   const end = match[3] ? Number(match[3]) : start;
-  if (!Number.isSafeInteger(start) || start < 1 || end < start) throw new Error('行区间必须形如 path:start-end（从 1 起、end ≥ start）');
+  if (!Number.isSafeInteger(start) || start < 1 || end < start) throw new Error('行区间必须形如 path:start-end 或 path:start:end（从 1 起、end ≥ start）');
   return { relative: match[1], range: { start, end } };
 }
-function truncateText(text: string, maxBytes = SOURCE_LIMIT) {
+function truncateText(text: string, maxBytes = SOURCE_LIMIT, notice = '[OUTPUT TRUNCATED]') {
   const buffer = Buffer.from(text);
-  return buffer.length <= maxBytes ? text : `${buffer.subarray(0, maxBytes - 24).toString('utf8')}\n[OUTPUT TRUNCATED]`;
+  const budget = Math.max(0, maxBytes - Buffer.byteLength(`\n${notice}`));
+  return buffer.length <= maxBytes ? text : `${buffer.subarray(0, budget).toString('utf8')}\n${notice}`;
 }
 async function tracked(root: string, signal?: AbortSignal) {
   return (await git(root, ['ls-files', '-z', '--cached'], signal)).split('\0').filter(isSource);
 }
+function pathIssue(relative: string) {
+  if (relative.includes('\\')) return '路径不能包含反斜杠';
+  if (relative.startsWith('/') || /^[a-zA-Z]:/.test(relative)) return '必须是仓库根目录下的相对路径';
+  if (relative.split('/').some(part => part === '..' || part === '' || part === '.' || SECRET_PART.test(part))) return '不能包含 .. 或命中敏感规则';
+  return undefined;
+}
+function directoryIssue(relative: string) {
+  const issue = pathIssue(relative);
+  if (issue) return issue;
+  if (relative.split('/').some(part => part.startsWith('.') || part === 'node_modules' || part === 'vendor')) return '不能访问隐藏目录、node_modules 或 vendor';
+  return undefined;
+}
+async function nearbyPaths(root: string, relative: string) {
+  const files = (await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])).split('\0').filter(isSource);
+  const target = relative.toLowerCase();
+  const base = target.split('/').pop() ?? target;
+  return files
+    .filter(file => { const lower = file.toLowerCase(); return lower === target || lower.endsWith(`/${target}`) || lower.endsWith(`/${base}`); })
+    .sort((a, b) => a.length - b.length)
+    .slice(0, 5);
+}
 async function resolveSource(root: string, relative: string) {
-  if (!isSource(relative)) throw new Error(`路径不在可读取的源码范围内: ${relative}`);
+  const issue = sourceIssue(relative);
+  if (issue) throw new Error(`路径不在可读取的源码范围内: ${relative}（${issue}）`);
   const canonicalRoot = await realpath(root);
   const candidate = path.join(canonicalRoot, relative);
   let resolved: string;
   try { resolved = await realpath(candidate); }
-  catch { throw new Error(`文件不存在: ${relative}`); }
+  catch {
+    const nearby = await nearbyPaths(canonicalRoot, relative).catch(() => []);
+    throw new Error(`文件不存在: ${relative}${nearby.length ? `；相近路径: ${nearby.join(', ')}` : ''}`);
+  }
   const local = path.relative(canonicalRoot, resolved);
-  if (local.split(path.sep).join('/') !== relative || !(await lstat(resolved)).isFile()) throw new Error('文件不在仓库读取范围内');
+  if (local.split(path.sep).join('/') !== relative) throw new Error('文件不在仓库读取范围内');
+  const info = await lstat(resolved);
+  if (info.isDirectory()) throw new Error(`路径是目录，不是文件: ${relative}（请用 repo_list 查看目录内容）`);
+  if (!info.isFile()) throw new Error('文件不在仓库读取范围内');
   return resolved;
 }
 async function readFile(root: string, relative: string) {
@@ -121,19 +161,103 @@ export async function diffSource(root: string, productionCommit: string, signal:
   });
   return truncateText(`${stat}\n\n${diff}`, DIFF_LIMIT);
 }
-export async function searchSource(root: string, needle: string, signal: AbortSignal) {
-  if (!needle.trim() || needle.length > 120 || /[\r\n]/.test(needle)) throw new Error('请输入单行搜索词');
-  const files = (await tracked(root, signal)).slice(0, 1000);
-  const hits: string[] = [];
-  for (const file of files) {
-    signal.throwIfAborted();
-    const content = await readFile(root, file).catch(() => '');
-    for (const [line, text] of content.split('\n').entries()) {
-      if (text.toLowerCase().includes(needle.toLowerCase())) hits.push(`${file}:${line + 1}: ${text.slice(0, 300)}`);
-      if (hits.length >= 20) return hits;
-    }
+export async function listSource(root: string, argument: string, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted();
+  const relative = argument.trim().replace(/\/+$/, '');
+  if (relative) {
+    const issue = directoryIssue(relative);
+    if (issue) throw new Error(`目录路径不可读取: ${relative}（${issue}）`);
   }
-  return hits;
+  const canonicalRoot = await realpath(root);
+  let resolved: string;
+  try { resolved = await realpath(relative ? path.join(canonicalRoot, relative) : canonicalRoot); }
+  catch { throw new Error(`目录不存在: ${relative || '.'}`); }
+  if (path.relative(canonicalRoot, resolved).split(path.sep).join('/') !== relative) throw new Error('目录不在仓库读取范围内');
+  if (!(await lstat(resolved)).isDirectory()) throw new Error(`不是目录: ${relative}`);
+  const entries = await readdir(resolved, { withFileTypes: true });
+  const visible = entries.filter(entry => !entry.isSymbolicLink() && !entry.name.startsWith('.') && entry.name !== 'node_modules' && entry.name !== 'vendor' && !SECRET_PART.test(entry.name));
+  visible.sort((a, b) => (Number(b.isDirectory()) - Number(a.isDirectory())) || a.name.localeCompare(b.name));
+  const names = visible.map(entry => entry.isDirectory() ? `${entry.name}/` : entry.name);
+  return JSON.stringify({ path: relative || '.', total: names.length, truncated: names.length > LIST_LIMIT, entries: names.slice(0, LIST_LIMIT) });
+}
+async function grepOutput(root: string, args: string[], signal: AbortSignal, options: { timeout?: number; maxBuffer?: number }) {
+  try { return await git(root, args, signal, options); }
+  catch (error) {
+    const failure = error as { code?: number; stdout?: string };
+    if (failure.code === 1) return failure.stdout ?? '';
+    throw error;
+  }
+}
+export async function searchSource(root: string, pattern: string, signal: AbortSignal, options: { pathGlob?: string; regex?: boolean; contextLines?: number } = {}): Promise<string> {
+  if (!pattern.trim() || pattern.length > 200 || /[\r\n]/.test(pattern)) throw new Error('请输入单行搜索词');
+  const pathGlob = options.pathGlob?.trim() || undefined;
+  if (pathGlob) {
+    const issue = directoryIssue(pathGlob);
+    if (issue) throw new Error(`路径过滤不可读取: ${pathGlob}（${issue}）`);
+  }
+  const contextLines = Math.min(3, Math.max(0, Math.trunc(options.contextLines ?? 0)));
+  const args = ['grep', '--no-color', '-n', '-I', '-i', '--untracked', '--full-name', options.regex ? '-E' : '-F'];
+  if (contextLines > 0) args.push('-C', String(contextLines));
+  args.push('-e', pattern, '--');
+  if (pathGlob) args.push(`:(glob)${pathGlob}`);
+  args.push(':(exclude,glob).*', ':(exclude,glob)**/.*/**', ':(exclude,glob)**/node_modules/**', ':(exclude,glob)**/vendor/**');
+  let output: string;
+  try {
+    output = await grepOutput(root, args, signal, { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/maxBuffer/i.test(message)) return '[OUTPUT TRUNCATED: too many matches, narrow the pattern or set pathGlob]';
+    const detail = message.split('\n').map(line => line.trim()).find(Boolean) ?? message;
+    throw new Error(`Invalid search pattern or path filter: ${detail.slice(0, 300)}`);
+  }
+  const lines = output.split('\n').filter(line => {
+    const match = /^(.*?)([:-])\d+\2/.exec(line);
+    return match ? isSource(match[1]) : false;
+  });
+  if (!lines.length) {
+    const readable = (await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], signal)).split('\0').filter(isSource).length;
+    return `No matches for "${pattern}" in ${readable} readable source files.`;
+  }
+  return truncateText(lines.join('\n'), SEARCH_LIMIT, '[OUTPUT TRUNCATED: narrow the pattern or set pathGlob]');
+}
+export async function logSource(root: string, argument: string, signal: AbortSignal): Promise<string> {
+  const relative = argument.trim().replace(/\/+$/, '');
+  if (relative) {
+    const issue = pathIssue(relative);
+    if (issue) throw new Error(`路径过滤不可读取: ${relative}（${issue}）`);
+  }
+  const args = ['log', '--no-color', '--date=short', '--format=%h %ad %an %s', '-n', '20'];
+  if (relative) args.push('--', relative);
+  const output = (await git(root, args, signal, { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 })).trim();
+  if (!output) return `No commits found${relative ? ` for ${relative}` : ''}.`;
+  return truncateText(output, SOURCE_LIMIT);
+}
+export async function showSource(root: string, argument: string, signal: AbortSignal): Promise<string> {
+  const match = /^([0-9a-fA-F]{7,40})(?::(.+))?$/.exec(argument.trim());
+  if (!match) throw new Error('repo_show 参数必须为 7–40 位提交 SHA 或 SHA:文件路径');
+  const sha = match[1];
+  const relative = match[2];
+  try { await git(root, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], signal); }
+  catch { throw new Error(`提交 ${sha} 不存在于仓库历史中`); }
+  const options = { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 };
+  if (relative) {
+    const issue = sourceIssue(relative);
+    if (issue) throw new Error(`路径不在可读取的源码范围内: ${relative}（${issue}）`);
+    let content: string;
+    try { content = await git(root, ['show', '--no-color', `${sha}:${relative}`], signal, options); }
+    catch { throw new Error(`对象不存在于提交中: ${sha}:${relative}`); }
+    return truncateText(content);
+  }
+  const output = await git(root, ['show', '--no-color', '--format=fuller', '--stat', '--patch', sha], signal, options);
+  return truncateText(output);
+}
+export async function blameSource(root: string, argument: string, signal: AbortSignal): Promise<string> {
+  const { relative, range } = parseSourceArgument(argument.trim());
+  await resolveSource(root, relative);
+  const args = ['blame'];
+  if (range) args.push('-L', `${range.start},${range.end}`);
+  args.push('--', relative);
+  return truncateText(await git(root, args, signal, { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 }));
 }
 export async function scanRepo(root: string, signal?: AbortSignal) {
   const [files, commit] = await Promise.all([tracked(root, signal), git(root, ['rev-parse', 'HEAD'], signal)]);

@@ -57,6 +57,9 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
         operation: { type: 'string', enum: [...TOOL_OPERATIONS] },
         resourceId: { type: 'string', description: 'Resource id (UUID) copied exactly from the inventory list. Omit for repository operations.' },
         repoId: { type: 'string', description: 'Repository id or unique repository name from inventory; omit when only one repository is configured.' }, argument: { type: 'string', maxLength: 2048 },
+        pathGlob: { type: 'string', maxLength: 300, description: 'Optional path glob filter for repo_search (e.g. relay/**/*.go)' },
+        regex: { type: 'boolean', description: 'For repo_search: treat argument as an extended regular expression' },
+        contextLines: { type: 'integer', minimum: 0, maximum: 3, description: 'For repo_search: context lines around each match (0-3, default 0)' },
       }, required: ['operation'],
     };
     this.host = new AgentHost({
@@ -66,7 +69,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
         name: 'ops_collect', description: toolDescription(), inputSchema: schema, readOnly: true,
         execute: async (input: Record<string, unknown>, ctx: { sessionId: string }) => {
           try {
-            const normalized: ToolInput = { operation: input.operation as ToolInput['operation'], ...(typeof input.resourceId === 'string' ? { resourceId: input.resourceId } : {}), ...(typeof input.repoId === 'string' ? { repoId: input.repoId } : {}), ...(typeof input.argument === 'string' ? { argument: input.argument } : {}) };
+            const normalized: ToolInput = { operation: input.operation as ToolInput['operation'], ...(typeof input.resourceId === 'string' ? { resourceId: input.resourceId } : {}), ...(typeof input.repoId === 'string' ? { repoId: input.repoId } : {}), ...(typeof input.argument === 'string' ? { argument: input.argument } : {}), ...(typeof input.pathGlob === 'string' ? { pathGlob: input.pathGlob } : {}), ...(typeof input.regex === 'boolean' ? { regex: input.regex } : {}), ...(typeof input.contextLines === 'number' ? { contextLines: input.contextLines } : {}) };
             const collector = this.collectors.get(ctx.sessionId);
             if (!collector) return { content: 'Diagnostic collector unavailable', isError: true };
             return { content: await collector(normalized) };

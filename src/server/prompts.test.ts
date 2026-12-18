@@ -43,11 +43,16 @@ test('prompt lists configured repositories with descriptions and repoId guidance
 
 test('tool description and policy guide are aggregated from registered collectors', () => {
   const description = toolDescription();
-  for (const operation of ['inventory', 'repo_search', 'repo_read', 'repo_diff', 'host_status', 'host_read', 'log_tail', 'journal_tail', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'filelogs']) {
+  for (const operation of ['inventory', 'repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'host_status', 'host_read', 'log_tail', 'journal_tail', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'filelogs']) {
     assert.match(description, new RegExp(operation), operation);
   }
   const guide = toolPolicyGuide();
   for (const marker of ['host_read', 'sql_query', 'redis_read', 'runtime_read', 'list_logs']) assert.match(guide, new RegExp(marker), marker);
+});
+
+test('general mode guides the agent to browse, search with filters and use git history operations', () => {
+  const prompt = buildPrompt({ mode: 'general', symptom: '这个接口怎么实现的', repositories: [], environment: 'default', userMessage: '这个接口怎么实现的', isFollowup: false, history: '', lastReport: null, previousEvidence: [] });
+  for (const marker of ['repo_list', 'pathGlob', 'regex=true', 'repo_log', 'repo_show', 'repo_blame']) assert.match(prompt, new RegExp(marker), marker);
 });
 
 test('prompt states the selected resource group for first and follow-up turns', () => {

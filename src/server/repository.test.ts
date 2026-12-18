@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { diffSource, isSource, readSource, searchSource } from './repository.js';
+import { blameSource, diffSource, isSource, listSource, logSource, readSource, searchSource, showSource } from './repository.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,7 +27,7 @@ test('repository evidence reads file contents and finds source snippets', async 
     await git(root, 'init'); await git(root, 'add', '.');
     const content = await readSource(root, 'src/payment.mjs', new AbortController().signal);
     assert.match(content, /PAYMENTS_SIGNING_KEY/);
-    assert.match((await searchSource(root, 'PAYMENTS_SIGNING_KEY', new AbortController().signal)).join('\n'), /src\/payment\.mjs/);
+    assert.match(await searchSource(root, 'PAYMENTS_SIGNING_KEY', new AbortController().signal), /src\/payment\.mjs/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -95,5 +95,102 @@ test('repository diff compares the production commit with HEAD and supports a pa
     await assert.rejects(diffSource(root, 'abcdef1234567', signal), /不存在于仓库历史中/);
     await assert.rejects(diffSource(root, 'not-a-sha', signal), /7–40/);
     await assert.rejects(diffSource(root, base, signal, '../etc/passwd'), /不在可读取/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('repository read accepts path:start:end, explains rejections and suggests nearby paths', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-read-hints-'));
+  try {
+    await mkdir(path.join(root, 'src', 'notes.md'), { recursive: true });
+    const body = Array.from({ length: 20 }, (_, index) => `line-${index + 1}`).join('\n');
+    await writeFile(path.join(root, 'src', 'lines.txt'), `${body}\n`);
+    await writeFile(path.join(root, '.env'), 'SECRET=1\n');
+    await git(root, 'init'); await git(root, 'add', '.');
+    const signal = new AbortController().signal;
+    const colon = await readSource(root, 'src/lines.txt:3:4', signal);
+    assert.match(colon, /src\/lines\.txt \(lines 3-4\)/);
+    assert.match(colon, /line-3\nline-4/);
+    await assert.rejects(readSource(root, 'src/lines.txt:5:2', signal), /path:start-end 或 path:start:end/);
+    await assert.rejects(readSource(root, 'src/missing/lines.txt', signal), /文件不存在.*相近路径: src\/lines\.txt/);
+    await assert.rejects(readSource(root, 'src/notes.md', signal), /路径是目录.*repo_list/);
+    await assert.rejects(readSource(root, '.env', signal), /不在可读取的源码范围.*（.+）/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('repository list browses directories and hides sensitive entries', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-list-'));
+  try {
+    await mkdir(path.join(root, 'src'), { recursive: true });
+    await mkdir(path.join(root, '.hidden'), { recursive: true });
+    await mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true });
+    await writeFile(path.join(root, 'src', 'app.ts'), 'export const a = 1;\n');
+    await writeFile(path.join(root, 'secrets.yaml'), 'key: x\n');
+    await writeFile(path.join(root, 'README.md'), '# hi\n');
+    await git(root, 'init');
+    const signal = new AbortController().signal;
+    const rootListing = JSON.parse(await listSource(root, '', signal)) as { path: string; entries: string[]; truncated: boolean };
+    assert.equal(rootListing.path, '.');
+    assert.ok(rootListing.entries.includes('src/'));
+    assert.ok(rootListing.entries.includes('README.md'));
+    assert.ok(!rootListing.entries.some(entry => entry.includes('hidden') || entry.includes('node_modules') || entry.includes('secrets')));
+    const srcListing = JSON.parse(await listSource(root, 'src/', signal)) as { entries: string[] };
+    assert.deepEqual(srcListing.entries, ['app.ts']);
+    await assert.rejects(listSource(root, '../', signal), /目录路径不可读取/);
+    await assert.rejects(listSource(root, 'missing', signal), /目录不存在/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('repository search supports regex, path globs, context lines, untracked files and explicit truncation', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-search-'));
+  try {
+    await mkdir(path.join(root, 'src'), { recursive: true });
+    await mkdir(path.join(root, 'other'), { recursive: true });
+    await writeFile(path.join(root, 'src', 'payment.mjs'), "const a = 1;\nexport function payment(env) {\n  return env.PAYMENTS_SIGNING_KEY;\n}\n");
+    await writeFile(path.join(root, 'other', 'app.ts'), 'export const PAYMENTS_SIGNING_KEY = 1;\n');
+    await git(root, 'init'); await git(root, 'add', '.');
+    await writeFile(path.join(root, 'src', 'fresh.ts'), 'export const freshUntracked = true;\n');
+    const signal = new AbortController().signal;
+    const regex = await searchSource(root, 'payment\\(env\\)', signal, { regex: true });
+    assert.match(regex, /src\/payment\.mjs:2:/);
+    const scoped = await searchSource(root, 'PAYMENTS_SIGNING_KEY', signal, { pathGlob: 'src/*.mjs' });
+    assert.match(scoped, /src\/payment\.mjs/);
+    assert.doesNotMatch(scoped, /other\/app\.ts/);
+    const untracked = await searchSource(root, 'freshUntracked', signal);
+    assert.match(untracked, /src\/fresh\.ts:1:/);
+    await assert.rejects(searchSource(root, '(', signal, { regex: true }), /Invalid search pattern/);
+    const none = await searchSource(root, 'zzz-not-present', signal);
+    assert.match(none, /No matches for "zzz-not-present" in \d+ readable source files\./);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('repository log, show and blame expose read-only git history', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-gitview-'));
+  try {
+    await mkdir(path.join(root, 'src'), { recursive: true });
+    await writeFile(path.join(root, 'src', 'app.js'), 'export const v = 1;\n');
+    await git(root, 'init'); await git(root, 'add', '.');
+    await git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'first commit');
+    await writeFile(path.join(root, 'src', 'other.js'), 'export const other = true;\n');
+    await git(root, 'add', '.');
+    await git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'second commit');
+    const sha = await gitOut(root, 'rev-parse', 'HEAD');
+    const signal = new AbortController().signal;
+    const log = await logSource(root, '', signal);
+    assert.match(log, /second commit/);
+    assert.match(log, /first commit/);
+    const filtered = await logSource(root, 'src/other.js', signal);
+    assert.match(filtered, /second commit/);
+    assert.doesNotMatch(filtered, /first commit/);
+    const show = await showSource(root, sha, signal);
+    assert.match(show, /src\/other\.js/);
+    const file = await showSource(root, `${sha}:src/other.js`, signal);
+    assert.match(file, /export const other = true;/);
+    await assert.rejects(showSource(root, 'abcdef1234567', signal), /不存在于仓库历史中/);
+    await assert.rejects(showSource(root, `${sha}:../etc/passwd`, signal), /不在可读取的源码范围/);
+    await assert.rejects(showSource(root, 'not-a-sha', signal), /SHA/);
+    const blame = await blameSource(root, 'src/app.js', signal);
+    assert.match(blame, /export const v = 1;/);
+    const range = await blameSource(root, 'src/app.js:1-1', signal);
+    assert.match(range, /^[0-9a-f^]+\s.*\(Test/s);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

@@ -17,7 +17,10 @@ test('collector registry dispatches remote operations by resource kind', () => {
   assert.equal(findRemoteCollector(redis, 'redis_read')?.id, 'redis');
   assert.equal(findRemoteCollector(runtime, 'runtime_status')?.id, 'runtime');
   assert.equal(findRemoteCollector(redis, 'runtime_read'), undefined);
-  assert.ok(COLLECTORS.find(collector => collector.id === 'repo')?.operations.includes('repo_diff'));
+  const repo = COLLECTORS.find(collector => collector.id === 'repo');
+  for (const operation of ['repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame'] as const) {
+    assert.ok(repo?.operations.includes(operation), operation);
+  }
 });
 
 test('resolveRepository matches id and unique name and requires repoId for multiple repositories', () => {
