@@ -31,9 +31,23 @@ export interface ToolDenial {
   toolInput?: unknown;
   reason: string;
 }
+export type AgentCallbacks = {
+  onText?: (text: string) => void;
+  onUsage?: (usage: UsageSnapshot) => void;
+  onDenied?: (denial: ToolDenial) => void;
+};
+export interface AgentRunOptions {
+  prompt: string;
+  collect: (input: ToolInput) => Promise<string>;
+  signal: AbortSignal;
+  /** 默认使用引擎构造时的 cwd。 */
+  cwd?: string;
+  context?: AgentRunContext;
+  callbacks?: AgentCallbacks;
+}
 export interface DiagnosticAgentPort {
   readonly engine: string;
-  run(prompt: string, collect: (input: ToolInput) => Promise<string>, signal: AbortSignal, cwd?: string, onText?: (text: string) => void, context?: AgentRunContext, onUsage?: (usage: UsageSnapshot) => void, onDenied?: (denial: ToolDenial) => void): Promise<string>;
+  run(options: AgentRunOptions): Promise<string>;
 }
 const CLAUDE_ENV_KEYS = ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_REASONING_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'API_TIMEOUT_MS', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'] as const;
 async function configuredClaudeEnv(): Promise<Record<string, string>> {
@@ -53,7 +67,10 @@ async function configuredClaudeEnv(): Promise<Record<string, string>> {
 export function claudeAgent(cwd: string, modelConfig?: ModelConfigService, dataDir?: string): DiagnosticAgentPort {
   return {
     engine: 'claude',
-    async run(prompt, collect, signal, workingDirectory = cwd, onText, context, onUsage, onDenied) {
+    async run(options) {
+      const { prompt, collect, signal, context, callbacks } = options;
+      const workingDirectory = options.cwd ?? cwd;
+      const { onText, onUsage, onDenied } = callbacks ?? {};
       const abortController = new AbortController();
       const abort = () => abortController.abort();
       signal.throwIfAborted();

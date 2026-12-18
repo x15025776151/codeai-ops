@@ -1,10 +1,9 @@
 import { AnthropicMessagesProvider } from '@codeai/agent-core';
 import { AgentHost, createDefaultHostDeps, type AgentEventName, type AgentEventMap, type ModelProviderResolver } from '@codeai/agent-runtime';
-import type { AgentRunContext, DiagnosticAgentPort, ToolDenial } from './agent.js';
-import { log } from './log.js';
+import type { AgentRunOptions, DiagnosticAgentPort } from './agent.js';import { log } from './log.js';
 import { agentSystemPrompt } from './prompts.js';
 import { parseReportJson } from './reportJson.js';
-import { TOOL_OPERATIONS, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
+import { REPORT_OUTPUT_JSON_SCHEMA, TOOL_INPUT_JSON_SCHEMA, toolInput, type ToolInput } from '../shared/contracts.js';
 import { toolDescription } from './collectors/index.js';
 
 /** 运行时 0.7.0 `host/structuredOutput.ts` 的终止工具名（包入口没有导出这个常量）。 */
@@ -51,28 +50,18 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
 
   constructor(home: string, settings: OpsModelSettings, model: ModelProviderResolver = opsModelResolver(settings)) {
     const defaults = createDefaultHostDeps({ home });
-    const schema = {
-      type: 'object', additionalProperties: false,
-      properties: {
-        operation: { type: 'string', enum: [...TOOL_OPERATIONS] },
-        resourceId: { type: 'string', description: 'Resource id (UUID) copied exactly from the inventory list. Omit for repository operations.' },
-        repoId: { type: 'string', description: 'Repository id or unique repository name from inventory; omit when only one repository is configured.' }, argument: { type: 'string', maxLength: 2048 },
-        pathGlob: { type: 'string', maxLength: 300, description: 'Optional path glob filter for repo_search (e.g. relay/**/*.go)' },
-        regex: { type: 'boolean', description: 'For repo_search: treat argument as an extended regular expression' },
-        contextLines: { type: 'integer', minimum: 0, maximum: 3, description: 'For repo_search: context lines around each match (0-3, default 0)' },
-      }, required: ['operation'],
-    };
     this.host = new AgentHost({
       ...defaults,
       model,
       tools: [{ tools: async () => [{
-        name: 'ops_collect', description: toolDescription(), inputSchema: schema, readOnly: true,
+        name: 'ops_collect', description: toolDescription(), inputSchema: TOOL_INPUT_JSON_SCHEMA, readOnly: true,
         execute: async (input: Record<string, unknown>, ctx: { sessionId: string }) => {
           try {
-            const normalized: ToolInput = { operation: input.operation as ToolInput['operation'], ...(typeof input.resourceId === 'string' ? { resourceId: input.resourceId } : {}), ...(typeof input.repoId === 'string' ? { repoId: input.repoId } : {}), ...(typeof input.argument === 'string' ? { argument: input.argument } : {}), ...(typeof input.pathGlob === 'string' ? { pathGlob: input.pathGlob } : {}), ...(typeof input.regex === 'boolean' ? { regex: input.regex } : {}), ...(typeof input.contextLines === 'number' ? { contextLines: input.contextLines } : {}) };
+            const parsed = toolInput.safeParse(input);
+            if (!parsed.success) return { content: `Invalid tool input: ${parsed.error.issues.map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; ')}`, isError: true };
             const collector = this.collectors.get(ctx.sessionId);
             if (!collector) return { content: 'Diagnostic collector unavailable', isError: true };
-            return { content: await collector(normalized) };
+            return { content: await collector(parsed.data) };
           } catch (error) { return { content: `Collection failed: ${error instanceof Error ? error.message : 'unknown error'}`, isError: true }; }
         },
       }] }],
@@ -85,7 +74,9 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
     });
   }
 
-  async run(prompt: string, collect: (input: ToolInput) => Promise<string>, signal: AbortSignal, cwd?: string, onText?: (text: string) => void, context?: AgentRunContext, onUsage?: (usage: UsageSnapshot) => void, onDenied?: (denial: ToolDenial) => void): Promise<string> {
+  async run(options: AgentRunOptions): Promise<string> {
+    const { prompt, collect, signal, cwd, context, callbacks } = options;
+    const { onText, onUsage, onDenied } = callbacks ?? {};
     const sessions = new Set<string>();
     const abort = () => { for (const sessionId of sessions) this.host.abort(sessionId); };
     signal.throwIfAborted();
@@ -149,14 +140,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       // 不放行的话模型永远交不回结构化报告，只会一直撞「工具不可用」。
       toolGate: name => name === 'ops_collect' || name === STRUCTURED_OUTPUT_TOOL ? { behavior: 'allow' } : { behavior: 'deny', message: 'Only the read-only diagnostic tool is available' },
       policy: { reasoning: 'medium', readOnly: true },
-      outputSchema: { type: 'object', additionalProperties: false, properties: {
-        summary: { type: 'string' },
-        findings: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { title: { type: 'string' }, cause: { type: 'string' }, confidence: { type: 'string', enum: ['low', 'medium', 'high'] }, evidenceIds: { type: 'array', items: { type: 'string' } } }, required: ['title', 'cause', 'confidence', 'evidenceIds'] } },
-        gaps: { type: 'array', items: { type: 'string' } }, nextSteps: { type: 'array', items: { type: 'string' } },
-        changeDrafts: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
-          title: { type: 'string' }, target: { type: 'string' }, proposal: { type: 'string' }, impact: { type: 'string' }, verification: { type: 'string' }, rollback: { type: 'string' },
-        }, required: ['title', 'target', 'proposal', 'impact', 'verification', 'rollback'] } },
-      }, required: ['summary', 'findings', 'gaps', 'nextSteps', 'changeDrafts'] },
+      outputSchema: REPORT_OUTPUT_JSON_SCHEMA,
       systemPrompt: context?.systemPrompt ?? agentSystemPrompt(context?.mode ?? 'incident'),
     });
     try {

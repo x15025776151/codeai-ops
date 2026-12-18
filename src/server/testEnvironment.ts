@@ -64,7 +64,7 @@ export class TestEnvironmentService {
         postgres: project.resources.find((resource): resource is Extract<Resource, { kind: 'postgresql' }> => resource.kind === 'postgresql')!,
         redis: project.resources.find((resource): resource is Extract<Resource, { kind: 'redis' }> => resource.kind === 'redis')!,
       };
-      for (const resource of project.resources) this.projects.set(project.id, project);
+      this.projects.set(project.id, project);
       try {
         this.secrets = await this.getStoredSecrets();
         const ps = await this.compose(['ps', '--status', 'running']);

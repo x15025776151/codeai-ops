@@ -140,7 +140,7 @@ async function readLines(resolved: string, range: { start: number; end: number }
     return truncateText(lines.join('\n'));
   } finally { await file.close(); }
 }
-export async function readSource(root: string, argument: string, signal: AbortSignal) {
+export async function readSource(root: string, argument: string, _signal: AbortSignal) {
   const { relative, range } = parseSourceArgument(argument);
   const resolved = await resolveSource(root, relative);
   if (range) return `${relative} (lines ${range.start}-${range.end})\n${await readLines(resolved, range)}`;

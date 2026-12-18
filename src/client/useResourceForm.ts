@@ -3,6 +3,7 @@ import type { Project, Resource } from '../shared/contracts.js';
 import { DEFAULT_ENVIRONMENT } from '../shared/contracts.js';
 import { runtimeDefaultBasePath, type RuntimeProviderId } from '../shared/runtime.js';
 import type { K8sApiType } from '../shared/kubernetes.js';
+import { DOCKER_DEFAULT_SOCKET_PATH, RESOURCE_DEFAULT_PORTS, RESOURCE_FORM_DEFAULTS } from '../shared/resourceKinds.js';
 
 export type ApiRequest = <T>(url: string, init?: RequestInit) => Promise<T>;
 
@@ -14,23 +15,23 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   setBusy: (busy: boolean) => void;
   setError: (error: string) => void;
 }) {
-  const [resourceKind, setResourceKind] = useState<Resource['kind']>('ssh');
-  const [resourceProvider, setResourceProvider] = useState<RuntimeProviderId>('go-pprof');
-  const [resourceScheme, setResourceScheme] = useState<'http' | 'https'>('http');
-  const [resourceBasePath, setResourceBasePath] = useState('/debug/pprof');
-  const [resourceAuth, setResourceAuth] = useState<'none' | 'basic' | 'bearer'>('none');
-  const [resourceNamespace, setResourceNamespace] = useState('default');
+  const [resourceKind, setResourceKind] = useState<Resource['kind']>(RESOURCE_FORM_DEFAULTS.kind);
+  const [resourceProvider, setResourceProvider] = useState<RuntimeProviderId>(RESOURCE_FORM_DEFAULTS.provider);
+  const [resourceScheme, setResourceScheme] = useState<'http' | 'https'>(RESOURCE_FORM_DEFAULTS.scheme);
+  const [resourceBasePath, setResourceBasePath] = useState(runtimeDefaultBasePath(RESOURCE_FORM_DEFAULTS.provider));
+  const [resourceAuth, setResourceAuth] = useState<'none' | 'basic' | 'bearer'>(RESOURCE_FORM_DEFAULTS.auth);
+  const [resourceNamespace, setResourceNamespace] = useState(RESOURCE_FORM_DEFAULTS.namespace);
   const [resourceWorkloads, setResourceWorkloads] = useState('');
-  const [resourceApi, setResourceApi] = useState<K8sApiType>('dashboard');
+  const [resourceApi, setResourceApi] = useState<K8sApiType>(RESOURCE_FORM_DEFAULTS.api);
   const [resourceLogFiles, setResourceLogFiles] = useState('');
-  const [resourceDockerTransport, setResourceDockerTransport] = useState<'socket' | 'tcp'>('socket');
-  const [resourceSocketPath, setResourceSocketPath] = useState('/var/run/docker.sock');
+  const [resourceDockerTransport, setResourceDockerTransport] = useState<'socket' | 'tcp'>(RESOURCE_FORM_DEFAULTS.dockerTransport);
+  const [resourceSocketPath, setResourceSocketPath] = useState(DOCKER_DEFAULT_SOCKET_PATH);
   const [resourceContainers, setResourceContainers] = useState('');
   const [resourceTlsServerName, setResourceTlsServerName] = useState('');
   const [resourceCaCert, setResourceCaCert] = useState('');
   const [resourceName, setResourceName] = useState('');
   const [resourceHost, setResourceHost] = useState('');
-  const [resourcePort, setResourcePort] = useState(22);
+  const [resourcePort, setResourcePort] = useState(RESOURCE_DEFAULT_PORTS.ssh);
   const [resourceUser, setResourceUser] = useState('');
   const [resourceSecret, setResourceSecret] = useState('');
   const [fingerprint, setFingerprint] = useState('');
@@ -55,7 +56,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
         ...(via ? { via } : {}),
       };
       if (resourceDockerTransport === 'socket') {
-        return { ...common, transport: 'socket' as const, socketPath: resourceSocketPath.trim() || '/var/run/docker.sock' };
+        return { ...common, transport: 'socket' as const, socketPath: resourceSocketPath.trim() || DOCKER_DEFAULT_SOCKET_PATH };
       }
       return {
         ...common,
@@ -74,7 +75,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
         api: resourceApi,
         scheme: resourceScheme,
         basePath: resourceBasePath,
-        namespace: resourceNamespace.trim() || 'default',
+        namespace: resourceNamespace.trim() || RESOURCE_FORM_DEFAULTS.namespace,
         workloads: resourceWorkloads.split(/[,\s]+/).map(item => item.trim()).filter(Boolean),
         logFiles: resourceLogFiles.split('\n').map(item => item.trim()).filter(Boolean),
         ...(resourceTlsServerName.trim() ? { tlsServerName: resourceTlsServerName.trim() } : {}),
@@ -102,11 +103,11 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     } catch (reason) { setError(String(reason)); setResourceValidation(String(reason)); } finally { setBusy(false); }
   }
   function resetResourceForm() {
-    setResourceKind('ssh'); setResourcePort(22); setEditingResource(undefined); setResourceName(''); setResourceHost(''); setResourceUser(''); setResourceSecret(''); setFingerprint(''); setLogs(''); setUnits(''); setVia(''); setDatabase(''); setResourceDb(0); setResourceValidation('');
-    setResourceProvider('go-pprof'); setResourceScheme('http'); setResourceBasePath(runtimeDefaultBasePath('go-pprof')); setResourceAuth('none');
-    setResourceNamespace('default'); setResourceWorkloads(''); setResourceTlsServerName(''); setResourceCaCert('');
-    setResourceApi('dashboard'); setResourceLogFiles('');
-    setResourceDockerTransport('socket'); setResourceSocketPath('/var/run/docker.sock'); setResourceContainers('');
+    setResourceKind(RESOURCE_FORM_DEFAULTS.kind); setResourcePort(RESOURCE_DEFAULT_PORTS.ssh); setEditingResource(undefined); setResourceName(''); setResourceHost(''); setResourceUser(''); setResourceSecret(''); setFingerprint(''); setLogs(''); setUnits(''); setVia(''); setDatabase(''); setResourceDb(0); setResourceValidation('');
+    setResourceProvider(RESOURCE_FORM_DEFAULTS.provider); setResourceScheme(RESOURCE_FORM_DEFAULTS.scheme); setResourceBasePath(runtimeDefaultBasePath(RESOURCE_FORM_DEFAULTS.provider)); setResourceAuth(RESOURCE_FORM_DEFAULTS.auth);
+    setResourceNamespace(RESOURCE_FORM_DEFAULTS.namespace); setResourceWorkloads(''); setResourceTlsServerName(''); setResourceCaCert('');
+    setResourceApi(RESOURCE_FORM_DEFAULTS.api); setResourceLogFiles('');
+    setResourceDockerTransport(RESOURCE_FORM_DEFAULTS.dockerTransport); setResourceSocketPath(DOCKER_DEFAULT_SOCKET_PATH); setResourceContainers('');
     setResourceGroup(DEFAULT_ENVIRONMENT);
   }
   function editResource(resource: Resource) {
@@ -132,7 +133,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       setResourceDockerTransport(resource.transport);
       if (resource.transport === 'socket') {
         setResourceSocketPath(resource.socketPath);
-        setResourcePort(2375);
+        setResourcePort(RESOURCE_DEFAULT_PORTS.docker);
       } else {
         setResourceScheme(resource.scheme);
         setResourceTlsServerName(resource.tlsServerName ?? ''); setResourceCaCert(resource.caCert ?? '');

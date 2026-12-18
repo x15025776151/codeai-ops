@@ -92,7 +92,7 @@ test('rejects endpoints that are not a pprof index and reports HTTP status', asy
 });
 
 test('refuses redirects and caps oversized responses', async () => {
-  await withServer((req, res) => {
+  await withServer((_req, res) => {
     res.statusCode = 302;
     res.setHeader('Location', 'http://example.com/steal');
     res.end();

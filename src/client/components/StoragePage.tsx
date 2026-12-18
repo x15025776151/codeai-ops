@@ -2,7 +2,7 @@ import { FolderOpen, HardDrive } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { StorageInfo, StorageMigrationResult } from '../../shared/storage.js';
-import { request } from '../useOpsApp.js';
+import { request } from '../api.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label, sectionTitle } from '../styles.js';
 
 export function StoragePage() {

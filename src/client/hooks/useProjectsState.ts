@@ -1,0 +1,91 @@
+import { useEffect, useState } from 'react';
+import type { Project } from '../../shared/contracts.js';
+import { request } from '../api.js';
+
+export type RepositoryScan = {
+  commit: string;
+  stacks: string[];
+  candidates: string[];
+  services: string[];
+  suggestions: Array<{ kind: 'mysql' | 'postgresql' | 'redis'; name: string; host: string; port: number }>;
+};
+
+/** 项目列表、当前选中项目、代码仓表单与仓库/资源开关。 */
+export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolean) => void; setError: (error: string) => void }) {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selected, setSelected] = useState('');
+  const [path, setPath] = useState('');
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [productionCommit, setProductionCommit] = useState('');
+  const [projectName, setProjectName] = useState('');
+  const [targetProject, setTargetProject] = useState('');
+  const [repoEditor, setRepoEditor] = useState<{ projectId: string; repoId: string; description: string; productionCommit: string }>();
+  const [scans, setScans] = useState<Record<string, RepositoryScan>>({});
+
+  async function refresh() { setProjects(await request<Project[]>('/api/v1/projects')); }
+  useEffect(() => { void refresh().catch(reason => setError(reason.message)); }, []);
+
+  async function addRepository(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setError('');
+    try {
+      const repository = { name, path, ...(description.trim() ? { description: description.trim() } : {}), ...(productionCommit.trim() ? { productionCommit: productionCommit.trim() } : {}) };
+      let projectId = targetProject;
+      if (projectId) {
+        await request(`/api/v1/projects/${projectId}/repositories`, { method: 'POST', body: JSON.stringify(repository) });
+      } else {
+        const created = await request<Project>('/api/v1/projects', { method: 'POST', body: JSON.stringify({ name: projectName.trim() || name, repositories: [repository] }) });
+        projectId = created.id;
+      }
+      await refresh(); setSelected(projectId); setName(''); setPath(''); setDescription(''); setProductionCommit(''); setProjectName(''); setTargetProject('');
+    }
+    catch (reason) { setError(String(reason)); } finally { setBusy(false); }
+  }
+  async function pickRepositoryDirectory() {
+    try {
+      const selectedPath = await request<{ path: string } | undefined>('/api/v1/projects/pick-directory', { method: 'POST' });
+      if (selectedPath?.path) { setPath(selectedPath.path); if (!name) setName(selectedPath.path.split('/').filter(Boolean).at(-1) || '项目'); }
+    } catch (reason) { setError(String(reason)); }
+  }
+  async function removeResource(projectId: string, resourceId: string) {
+    try { await request(`/api/v1/projects/${projectId}/resources/${resourceId}`, { method: 'DELETE' }); await refresh(); }
+    catch (reason) { setError(String(reason)); }
+  }
+  async function removeRepository(projectId: string, repoId: string) {
+    try {
+      await request(`/api/v1/projects/${projectId}/repositories/${repoId}`, { method: 'DELETE' });
+      setScans(previous => { const next = { ...previous }; delete next[repoId]; return next; });
+      await refresh();
+    } catch (reason) { setError(String(reason)); }
+  }
+  async function updateRepository(event: React.FormEvent) {
+    event.preventDefault();
+    if (!repoEditor) return;
+    setBusy(true); setError('');
+    try {
+      await request(`/api/v1/projects/${repoEditor.projectId}/repositories/${repoEditor.repoId}`, { method: 'PATCH', body: JSON.stringify({ description: repoEditor.description.trim(), productionCommit: repoEditor.productionCommit.trim() }) });
+      await refresh(); setRepoEditor(undefined);
+    } catch (reason) { setError(String(reason)); } finally { setBusy(false); }
+  }
+  async function toggleRepository(projectId: string, repoId: string, enabled: boolean) {
+    try {
+      await request(`/api/v1/projects/${projectId}/repositories/${repoId}`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
+      await refresh();
+    } catch (reason) { setError(String(reason)); }
+  }
+  async function toggleResource(projectId: string, resourceId: string, enabled: boolean) {
+    try {
+      await request(`/api/v1/projects/${projectId}/resources/${resourceId}`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
+      await refresh();
+    } catch (reason) { setError(String(reason)); }
+  }
+
+  return {
+    projects, setProjects, selected, setSelected,
+    path, setPath, name, setName, description, setDescription, productionCommit, setProductionCommit,
+    projectName, setProjectName, targetProject, setTargetProject, repoEditor, setRepoEditor, scans, setScans,
+    refresh, addRepository, pickRepositoryDirectory, removeResource, removeRepository, updateRepository, toggleRepository, toggleResource,
+  };
+}
+
+export type ProjectsState = ReturnType<typeof useProjectsState>;

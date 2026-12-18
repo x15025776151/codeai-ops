@@ -1,0 +1,37 @@
+{
+  "runtimeDeps": [
+    "@anthropic-ai/claude-agent-sdk",
+    "@codeai/agent-core",
+    "@codeai/agent-runtime",
+    "@fontsource/noto-sans-sc",
+    "concurrently",
+    "express",
+    "i18next",
+    "ioredis",
+    "lucide-react",
+    "mysql2",
+    "pg",
+    "react",
+    "react-dom",
+    "react-i18next",
+    "ssh2",
+    "zod",
+    "zustand"
+  ],
+  "budgets": {
+    "src/server/main.ts": 220,
+    "src/server/routes/*.ts": 250,
+    "src/server/resourceKinds/*.ts": 80,
+    "src/server/collectors/*.ts": 350,
+    "src/server/scenarios.ts": 250,
+    "src/server/prompts.ts": 250,
+    "src/server/store.ts": 250,
+    "src/server/runEvents.ts": 250,
+    "src/server/projectLock.ts": 250,
+    "src/server/diagnosis.ts": 350,
+    "src/client/hooks/*.ts": 250,
+    "src/client/useOpsApp.ts": 200,
+    "src/client/components/*.tsx": 500
+  },
+  "exceptions": []
+}

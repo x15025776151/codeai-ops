@@ -1,8 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { type ConversationTurn, type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, isRepositoryEnabled, isResourceEnabled, reportSchema, toolInput } from '../shared/contracts.js';
-import { RUNTIME_PROVIDERS } from '../shared/runtime.js';
-import { k8sReadActionNames } from '../shared/kubernetes.js';
-import { dockerReadActionNames } from '../shared/docker.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import { resolveResourceId } from './collectors/index.js';
 import { repoCollector } from './collectors/repo.js';
@@ -11,8 +8,10 @@ import { buildConversationContext } from './conversationContext.js';
 import { log } from './log.js';
 import { excerpt } from './redaction.js';
 import { agentSystemPrompt, buildPrompt } from './prompts.js';
+import { scenarioFor } from './scenarios.js';
 import { parseReportJson } from './reportJson.js';
 import { scanRepo } from './repository.js';
+import { inventoryEntry } from './resourceKinds/index.js';
 
 /** 把诊断异常归类给前端展示；只按错误文案与异常名判断，不依赖具体 SDK 类型。 */
 export function classifyDiagnosisError(error: unknown): ErrorCategory {
@@ -48,7 +47,7 @@ export function restoreConversation(run: Run) {
 
 /** assistant 轮次的正文摘要：findings 细节仅在 turn.report 的折叠报告中展示，避免三重重复。 */
 function turnSummary(report: Report, mode: RunMode): string {
-  return `本轮${mode === 'general' ? '分析' : '诊断'}完成：${report.findings.length} 项发现、${report.nextSteps.length} 个后续步骤`;
+  return `本轮${scenarioFor(mode).turnLabel}完成：${report.findings.length} 项发现、${report.nextSteps.length} 个后续步骤`;
 }
 
 /** 模型可能给出非证据 ID（幻觉/自编号），解析前先按本轮真实证据集合清洗，避免 UUID 校验整轮失败。 */
@@ -77,35 +76,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     ...(repository.description ? { description: repository.description } : {}),
     ...(repository.productionCommit ? { productionCommit: repository.productionCommit } : {}),
   }));
-  const inventory = scopedProject.resources.map(resource => {
-    const base = { id: resource.id, kind: resource.kind, name: resource.name, environment: resource.environment ?? DEFAULT_ENVIRONMENT };
-    if (resource.kind === 'docker') {
-      const logFiles = resource.logFiles ?? [];
-      return {
-        ...base, transport: resource.transport,
-        ...(resource.transport === 'socket' ? { socketPath: resource.socketPath } : { scheme: resource.scheme }),
-        ...(resource.via ? { via: resource.via } : {}),
-        containers: resource.containers, logFiles, execAvailable: logFiles.length > 0, actions: dockerReadActionNames(),
-      };
-    }
-    const scoped = { ...base, host: resource.host, port: resource.port };
-    if (resource.kind === 'ssh') return { ...scoped, logs: resource.logs, units: resource.units };
-    if (resource.kind === 'runtime') {
-      const hostPart = resource.host.includes(':') ? `[${resource.host}]` : resource.host;
-      return {
-        ...scoped, provider: resource.provider, scheme: resource.scheme, basePath: resource.basePath, auth: resource.auth,
-        endpoint: `${resource.scheme}://${hostPart}:${resource.port}${resource.basePath}`,
-        actions: RUNTIME_PROVIDERS[resource.provider].actions.map(action => action.name),
-      };
-    }
-    if (resource.kind === 'kubernetes') {
-      const api = resource.api ?? 'dashboard';
-      const logFiles = resource.logFiles ?? [];
-      return { ...scoped, api, scheme: resource.scheme, basePath: resource.basePath, namespace: resource.namespace, workloads: resource.workloads, logFiles, execAvailable: api === 'apiserver' && logFiles.length > 0, actions: k8sReadActionNames() };
-    }
-    if (resource.kind === 'redis') return { ...scoped, db: resource.db ?? 0 };
-    return { ...scoped, database: resource.database };
-  });
+  const inventory = scopedProject.resources.map(inventoryEntry);
   const mode = run.mode ?? 'incident';
   if (!run.turns) restoreConversation(run);
   const context = buildConversationContext(run);
@@ -126,7 +97,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     markUserTurn(status);
     const placeholder: ConversationTurn = {
       id: randomUUID(), role: 'assistant', at: eventTime(), status,
-      content: status === 'cancelled' ? '本轮已取消' : mode === 'general' ? '本轮分析失败' : '本轮诊断失败',
+      content: status === 'cancelled' ? '本轮已取消' : scenarioFor(mode).failurePlaceholder,
       ...(error ? { error } : {}),
     };
     run.turns!.push(placeholder);
@@ -144,7 +115,9 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   };
   log('info', 'diagnose.turn.start', { runId: run.id, engine: agent.engine, mode, followup: isFollowup });
   try {
-    const result = await agent.run(prompt, async raw => {
+    const result = await agent.run({
+      prompt,
+      collect: async raw => {
       signal.throwIfAborted();
       const parsed = toolInput.safeParse(raw);
       if (!parsed.success) {
@@ -200,12 +173,21 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       evidenceIds.add(evidence.id);
       emit({ type: 'evidence', callId, evidence });
       return JSON.stringify(evidence);
-    }, signal, enabledRepositories[0]?.path ?? process.cwd(), onText, { mode, systemPrompt: agentSystemPrompt(mode) }, usage => emit({ type: 'usage', usage }), denial => emit({
-      type: 'permission_denied',
-      toolName: excerpt(denial.toolName, 120),
-      ...(denial.toolInput !== undefined ? { toolInput: excerpt(JSON.stringify(denial.toolInput), 600) } : {}),
-      reason: excerpt(denial.reason, 1200),
-    }));
+      },
+      signal,
+      cwd: enabledRepositories[0]?.path ?? process.cwd(),
+      context: { mode, systemPrompt: agentSystemPrompt(mode) },
+      callbacks: {
+        onText,
+        onUsage: usage => emit({ type: 'usage', usage }),
+        onDenied: denial => emit({
+          type: 'permission_denied',
+          toolName: excerpt(denial.toolName, 120),
+          ...(denial.toolInput !== undefined ? { toolInput: excerpt(JSON.stringify(denial.toolInput), 600) } : {}),
+          reason: excerpt(denial.reason, 1200),
+        }),
+      },
+    });
     flushText();
     signal.throwIfAborted();
     if (result.length > 65_536) throw new Error('Report too large');
@@ -243,7 +225,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     const category = classifyDiagnosisError(error);
     const detail = error instanceof Error ? error.message : String(error);
     log('error', 'diagnose.turn.failed', { runId: run.id, category, detail });
-    const fallback = mode === 'general' ? '分析失败。请检查引擎认证、网络及报告格式。' : '诊断失败。请检查引擎认证、网络及报告格式。';
+    const fallback = scenarioFor(mode).failureFallback;
     emit({ type: 'error', message: detail ? excerpt(detail, 1500) : fallback, category });
     appendFailureTurn('failed', detail ? excerpt(detail, 1500) : fallback);
     return 'failed';

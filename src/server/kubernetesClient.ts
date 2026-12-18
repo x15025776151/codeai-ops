@@ -4,22 +4,11 @@ import type { Resource } from '../shared/contracts.js';
 import type { K8sApiType } from '../shared/kubernetes.js';
 import { describeK8sReadActions, k8sReadActionNames } from '../shared/kubernetes.js';
 import { validateGrepPattern } from './containerLogScript.js';
-import { readContainerLogFile } from './kubernetesExec.js';
+import { readContainerLogFile, type K8sConnection } from './kubernetesExec.js';
+
+export type { K8sConnection } from './kubernetesExec.js';
 
 export type KubernetesResource = Extract<Resource, { kind: 'kubernetes' }>;
-
-export type K8sConnection = {
-  api?: K8sApiType;
-  scheme: 'http' | 'https';
-  host: string;
-  port: number;
-  basePath: string;
-  namespace: string;
-  caCert?: string;
-  tlsServerName?: string;
-  token: string;
-  signal: AbortSignal;
-};
 
 export type K8sResponse = { status: number; contentType: string; text: string };
 

@@ -19,10 +19,10 @@ let holdAgent = false;
 let failOnce = false;
 const agent: DiagnosticAgentPort = {
   engine: 'test',
-  async run(prompt, _collect, _signal, _cwd, _onText, _context, onUsage) {
+  async run({ prompt, callbacks }) {
     if (holdAgent) await new Promise<void>(resolve => { releaseAgent = resolve; });
     if (failOnce) { failOnce = false; throw new Error('model unavailable'); }
-    onUsage?.({ inputTokens: 1200, cacheReadTokens: 800, outputTokens: 90 });
+    callbacks?.onUsage?.({ inputTokens: 1200, cacheReadTokens: 800, outputTokens: 90 });
     return JSON.stringify({ findings: [{ cause: prompt.includes('Continue the existing') ? '结合上一轮继续排查' : '首轮诊断', confidence: 'low', evidenceIds: [] }], gaps: [], nextSteps: [], changeDrafts: [] });
   },
 };

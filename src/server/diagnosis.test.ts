@@ -25,7 +25,7 @@ test('follow-up reconstructs prior conversation, full report and evidence for ei
   const contexts: Array<{ mode: string; systemPrompt?: string }> = [];
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    run: async (prompt, _collect, _signal, _cwd, _onText, context) => {
+    run: async ({ prompt, context }) => {
       prompts.push(prompt);
       if (context) contexts.push(context);
       return JSON.stringify({ ...report, findings: [{ ...report.findings[0], evidenceIds: [evidenceId] }] });
@@ -55,7 +55,7 @@ test('general mode answers code-and-live questions without incident framing', as
   const contexts: Array<{ mode: string; systemPrompt?: string }> = [];
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    run: async (prompt, _collect, _signal, _cwd, _onText, context) => { prompts.push(prompt); if (context) contexts.push(context); return JSON.stringify(report); },
+    run: async ({ prompt, context }) => { prompts.push(prompt); if (context) contexts.push(context); return JSON.stringify(report); },
   };
   const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
   assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit), 'completed');
@@ -98,7 +98,7 @@ test('diagnosis prompt and inventory expose the production revision', async () =
     const promoted: Project = { ...project, repositories: [{ id: 'repo-1', name: 'repo', path: repo, productionCommit: 'abcdef1234567' }] };
     const prompts: string[] = [];
     let inventory = '';
-    const agent: DiagnosticAgentPort = { engine: 'test', async run(prompt, collect) { prompts.push(prompt); inventory = await collect({ operation: 'inventory' }); return JSON.stringify(report); } };
+    const agent: DiagnosticAgentPort = { engine: 'test', async run({ prompt, collect }) { prompts.push(prompt); inventory = await collect({ operation: 'inventory' }); return JSON.stringify(report); } };
     await diagnose(run, promoted, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
     assert.match(prompts[0], /abcdef1234567/);
     assert.match(inventory, /abcdef1234567/);
@@ -123,7 +123,7 @@ test('repo_diff collects the diff between the production commit and HEAD', async
     const run = createRun();
     const promoted: Project = { ...project, repositories: [{ id: 'repo-1', name: 'repo', path: repo, productionCommit: base }] };
     let evidenceText = '';
-    const agent: DiagnosticAgentPort = { engine: 'test', async run(_prompt, collect) { evidenceText = await collect({ operation: 'repo_diff' }); return JSON.stringify(report); } };
+    const agent: DiagnosticAgentPort = { engine: 'test', async run({ collect }) { evidenceText = await collect({ operation: 'repo_diff' }); return JSON.stringify(report); } };
     await diagnose(run, promoted, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
     assert.match(evidenceText, /src\/app\.ts/);
     assert.match(evidenceText, /\+export const ok = true;/);
@@ -161,7 +161,7 @@ test('multiple repositories are exposed in prompt and inventory and addressed by
     let inventory = '';
     const agent: DiagnosticAgentPort = {
       engine: 'test',
-      async run(prompt, collect) {
+      async run({ prompt, collect }) {
         prompts.push(prompt);
         inventory = await collect({ operation: 'inventory' });
         outputs.push(await collect({ operation: 'repo_read', repoId: 'repo-order', argument: 'src/order.ts' }));
@@ -218,7 +218,7 @@ test('repo_diff uses the selected repository production commit', async () => {
     const outputs: Record<string, string> = {};
     const agent: DiagnosticAgentPort = {
       engine: 'test',
-      async run(_prompt, collect) {
+      async run({ collect }) {
         outputs.order = await collect({ operation: 'repo_diff', repoId: 'repo-order' });
         outputs.pay = await collect({ operation: 'repo_diff', repoId: 'payment-service' });
         return JSON.stringify(report);
@@ -259,8 +259,8 @@ test('permission denials from the engine surface as events', async () => {
   const run = createRun();
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    async run(_prompt, _collect, _signal, _cwd, _onText, _context, _onUsage, onDenied) {
-      onDenied?.({ toolName: 'Bash', toolInput: { command: 'ls /etc' }, reason: 'Tool unavailable' });
+    async run({ callbacks }) {
+      callbacks?.onDenied?.({ toolName: 'Bash', toolInput: { command: 'ls /etc' }, reason: 'Tool unavailable' });
       return JSON.stringify(report);
     },
   };
@@ -315,7 +315,7 @@ test('failed turn is excluded from the next follow-up context', async () => {
   let fail = true;
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    async run(prompt) {
+    async run({ prompt }) {
       prompts.push(prompt);
       if (fail) throw new Error('model unavailable');
       return JSON.stringify(report);
@@ -353,7 +353,7 @@ test('failed collection returns the real reason and keeps the run completed', as
   let invalid = '';
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    async run(_prompt, collect) {
+    async run({ collect }) {
       failed = await collect({ operation: 'log_tail', resourceId: ssh.id, argument: '/etc/passwd' });
       invalid = await collect({ operation: 'bogus' } as unknown as ToolInput);
       return JSON.stringify(report);
@@ -375,7 +375,7 @@ test('collector executes every tool call without a call budget', async () => {
   const results: string[] = [];
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    async run(_prompt, collect) {
+    async run({ collect }) {
       for (let index = 0; index < 20; index++) {
         results.push(await collect({ operation: 'repo_search', argument: '' }));
       }
@@ -396,7 +396,7 @@ test('collection emits tool_start with argument and correlates the outcome by ca
   };
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    async run(_prompt, collect) {
+    async run({ collect }) {
       await collect({ operation: 'log_tail', resourceId: ssh.id, argument: '/etc/passwd' });
       await collect({ operation: 'bogus' } as unknown as ToolInput);
       return JSON.stringify(report);
@@ -419,11 +419,11 @@ test('streaming text deltas are buffered at newline boundaries and flushed at ru
   const run = createRun();
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    async run(_prompt, _collect, _signal, _cwd, onText) {
-      onText?.('正在');
-      onText?.('检查连接池');
-      onText?.('。\n');
-      onText?.('接下来看日志');
+    async run({ callbacks }) {
+      callbacks?.onText?.('正在');
+      callbacks?.onText?.('检查连接池');
+      callbacks?.onText?.('。\n');
+      callbacks?.onText?.('接下来看日志');
       return JSON.stringify(report);
     },
   };
@@ -438,9 +438,9 @@ test('usage snapshots are emitted as events while the agent runs', async () => {
   const run = createRun();
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    async run(_prompt, _collect, _signal, _cwd, _onText, _context, onUsage) {
-      onUsage?.({ inputTokens: 1000, cacheReadTokens: 2000, outputTokens: 50 });
-      onUsage?.({ inputTokens: 3000, cacheReadTokens: 4000, outputTokens: 60 });
+    async run({ callbacks }) {
+      callbacks?.onUsage?.({ inputTokens: 1000, cacheReadTokens: 2000, outputTokens: 50 });
+      callbacks?.onUsage?.({ inputTokens: 3000, cacheReadTokens: 4000, outputTokens: 60 });
       return JSON.stringify(report);
     },
   };
@@ -485,7 +485,7 @@ test('unknown resourceId returns actionable failure instead of Invalid UUID', as
   let collected = '';
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    async run(_prompt, collect) {
+    async run({ collect }) {
       collected = await collect({ operation: 'host_read', resourceId: 'opsdemo-ssh' });
       return JSON.stringify(report);
     },
@@ -506,7 +506,7 @@ test('resourceId given as unique resource name resolves to the resource UUID in 
   let collected = '';
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    async run(_prompt, collect) {
+    async run({ collect }) {
       collected = await collect({ operation: 'log_tail', resourceId: 'opsdemo-ssh', argument: '/etc/passwd' });
       return JSON.stringify(report);
     },
@@ -577,7 +577,7 @@ test('diagnosis inventory and resource resolution are scoped to the selected res
   let crossEnvResult = '';
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    async run(_prompt, collect) {
+    async run({ collect }) {
       inventoryExcerpt = (JSON.parse(await collect({ operation: 'inventory' })) as { excerpt: string }).excerpt;
       crossEnvResult = await collect({ operation: 'host_read', resourceId: defaultHost.id, argument: 'load' });
       return JSON.stringify(report);
@@ -602,7 +602,7 @@ test('disabled resource is hidden from the agent within the selected environment
   let disabledResult = '';
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    async run(_prompt, collect) {
+    async run({ collect }) {
       inventoryExcerpt = (JSON.parse(await collect({ operation: 'inventory' })) as { excerpt: string }).excerpt;
       disabledResult = await collect({ operation: 'sql_query', resourceId: disabledDb.id, argument: 'SELECT 1' });
       return JSON.stringify(report);
@@ -640,7 +640,7 @@ test('disabled repository is hidden from the agent', async () => {
     let promptText = '';
     const agent: DiagnosticAgentPort = {
       engine: 'test',
-      async run(prompt, collect) {
+      async run({ prompt, collect }) {
         promptText = prompt;
         inventoryExcerpt = (JSON.parse(await collect({ operation: 'inventory' })) as { excerpt: string }).excerpt;
         disabledRepoResult = await collect({ operation: 'repo_search', repoId: 'disabled-repo', argument: 'ok' });

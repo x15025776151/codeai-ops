@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EnvBundle, EnvImportResult, EnvImportSummary } from '../../shared/envTransfer.js';
-import { request, type OpsState } from '../useOpsApp.js';
+import { request } from '../api.js';
+import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label, sectionTitle } from '../styles.js';
 
 const checkbox = 'h-4 w-4 rounded border-slate-300 accent-blue-600 dark:border-slate-600';

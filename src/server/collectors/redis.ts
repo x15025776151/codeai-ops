@@ -1,6 +1,5 @@
-import { Redis } from 'ioredis';
 import { executeRedisRead, guardRedisReadCommand } from '../redisGuard.js';
-import { openResourceConnection } from './connection.js';
+import { createRedisClient, openResourceConnection } from './connection.js';
 import type { Collector } from './types.js';
 
 export const redisCollector: Collector = {
@@ -17,8 +16,7 @@ export const redisCollector: Collector = {
     const password = await secrets.get(resource.id);
     const connection = await openResourceConnection(project, resource, secrets, signal);
     try {
-      const redis = new Redis({ host: connection.host, port: connection.port, username: resource.username, password, db: resource.db ?? 0, lazyConnect: true, enableReadyCheck: false, enableOfflineQueue: false, retryStrategy: () => null, commandTimeout: 3000, connectTimeout: 5000 });
-      redis.on('error', () => undefined);
+      const redis = createRedisClient(connection.host, connection.port, { username: resource.username, password, db: resource.db ?? 0 });
       try {
         await redis.connect();
         if (redisPlan) return JSON.stringify(await executeRedisRead(redis, redisPlan));

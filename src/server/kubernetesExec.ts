@@ -2,11 +2,24 @@ import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import type { Duplex } from 'node:stream';
+import type { K8sApiType } from '../shared/kubernetes.js';
 import {
   containerLogScript, EXEC_OUTPUT_LIMIT, LIST_MARKER, resolveContainerLogPath, validateGrepPattern,
   type ContainerLogResult, type ContainerLogTarget,
 } from './containerLogScript.js';
-import type { K8sConnection } from './kubernetesClient.js';
+
+export type K8sConnection = {
+  api?: K8sApiType;
+  scheme: 'http' | 'https';
+  host: string;
+  port: number;
+  basePath: string;
+  namespace: string;
+  caCert?: string;
+  tlsServerName?: string;
+  token: string;
+  signal: AbortSignal;
+};
 
 export { EXEC_OUTPUT_LIMIT, LIST_MARKER, resolveContainerLogPath, validateGrepPattern };
 export type { ContainerLogResult, ContainerLogTarget };

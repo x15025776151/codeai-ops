@@ -104,18 +104,33 @@ export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_search', 'repo_r
 export const HOST_READ_RECIPES = ['processes', 'sockets', 'disk', 'memory', 'load', 'sysinfo', 'systemd_status', 'journal', 'docker_ps', 'docker_stats', 'docker_logs', 'http_probe', 'list_logs', 'tail_log', 'grep_log', 'journal_grep', 'docker_grep_logs', 'npu_smi'] as const;
 export const DATABASE_READ_SECTIONS = ['slow_queries', 'locks', 'activity', 'tables'] as const;
 export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(), repoId: z.string().trim().min(1).max(120).describe('Repository id or unique repository name from inventory; omit when only one repository is configured').optional(), argument: z.string().max(2048).optional(), pathGlob: z.string().trim().max(300).describe('Optional path glob filter for repo_search (e.g. relay/**/*.go)').optional(), regex: z.boolean().describe('For repo_search: treat argument as an extended regular expression').optional(), contextLines: z.number().int().min(0).max(3).describe('For repo_search: context lines around each match (0-3, default 0)').optional() }).strict();
+/** 结构化输出的字段定义（zod 单一源），reportSchema 与其严格版输出契约共用。 */
+const findingFields = { title: z.string().max(200), cause: z.string().max(1800), confidence: z.enum(['low', 'medium', 'high']), evidenceIds: z.array(z.uuid()).max(24) };
+const findingOutputSchema = z.object(findingFields);
+const changeDraftObjectSchema = z.object({
+  title: z.string().max(200),
+  target: z.string().max(500),
+  proposal: z.string().max(1800),
+  impact: z.string().max(1000),
+  verification: z.string().max(1000),
+  rollback: z.string().max(1000),
+});
 export const changeDraftSchema = z.union([
   z.string().max(1800),
-  z.object({
-    title: z.string().max(200),
-    target: z.string().max(500),
-    proposal: z.string().max(1800),
-    impact: z.string().max(1000),
-    verification: z.string().max(1000),
-    rollback: z.string().max(1000),
-  }),
+  changeDraftObjectSchema,
 ]);
-export const reportSchema = z.object({ summary: z.string().max(2000).optional(), findings: z.array(z.object({ title: z.string().max(200).optional(), cause: z.string().max(1800), confidence: z.enum(['low', 'medium', 'high']), evidenceIds: z.array(z.uuid()).max(24) })).max(12), gaps: z.array(z.string().max(1000)).max(12), nextSteps: z.array(z.string().max(1600)).max(12), changeDrafts: z.array(changeDraftSchema).max(8) });
+const reportTail = { gaps: z.array(z.string().max(1000)).max(12), nextSteps: z.array(z.string().max(1600)).max(12) };
+export const reportSchema = z.object({ summary: z.string().max(2000).optional(), findings: z.array(findingOutputSchema.extend({ title: findingFields.title.optional() })).max(12), ...reportTail, changeDrafts: z.array(changeDraftSchema).max(8) });
+/** CodeAI 引擎 StructuredOutput 的严格版报告契约：summary/title/changeDraft 对象均必填。 */
+export const reportOutputSchema = z.object({ summary: z.string().max(2000), findings: z.array(findingOutputSchema).max(12), ...reportTail, changeDrafts: z.array(changeDraftObjectSchema).max(8) });
+const jsonSchemaOf = (schema: z.ZodType) => {
+  const { $schema: _ignored, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
+  return rest;
+};
+/** 由 zod 契约导出的模型工具入参 JSON Schema（CodeAI 引擎使用）。 */
+export const TOOL_INPUT_JSON_SCHEMA = jsonSchemaOf(toolInput);
+/** 由 reportOutputSchema 导出的 StructuredOutput JSON Schema（CodeAI 引擎使用）。 */
+export const REPORT_OUTPUT_JSON_SCHEMA = jsonSchemaOf(reportOutputSchema);
 export type ChangeDraft = z.infer<typeof changeDraftSchema>;
 export const TOOL_NAME = 'mcp__ops_diagnostic__collect';
 export type ToolInput = z.infer<typeof toolInput>;

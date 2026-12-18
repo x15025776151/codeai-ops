@@ -48,7 +48,7 @@ test('codeai engine collects evidence and returns the structured report', async 
     { toolCalls: [{ name: 'StructuredOutput', input: report }] },
   ], async (agent, home) => {
     const collected: ToolInput[] = [];
-    const result = await agent.run('订单接口超时', async input => { collected.push(input); return JSON.stringify({ id: 'evidence-1' }); }, new AbortController().signal, home);
+    const result = await agent.run({ prompt: '订单接口超时', collect: async input => { collected.push(input); return JSON.stringify({ id: 'evidence-1' }); }, signal: new AbortController().signal, cwd: home });
     assert.deepEqual(collected, [{ operation: 'inventory' }]);
     assert.deepEqual(JSON.parse(result), report);
   });
@@ -56,7 +56,7 @@ test('codeai engine collects evidence and returns the structured report', async 
 
 test('codeai engine falls back to the report JSON in plain text', async () => {
   await withAgent([{ text: '```json\n' + JSON.stringify(report) + '\n```' }], async (agent, home) => {
-    const result = await agent.run('订单接口超时', async () => '', new AbortController().signal, home);
+    const result = await agent.run({ prompt: '订单接口超时', collect: async () => '', signal: new AbortController().signal, cwd: home });
     assert.deepEqual(JSON.parse(result), report);
   });
 });
@@ -67,7 +67,7 @@ test('codeai engine reports per-request context usage including cache', async ()
     { usage: { input: 3000, cacheRead: 4000, output: 60 }, toolCalls: [{ name: 'StructuredOutput', input: report }] },
   ], async (agent, home) => {
     const snapshots: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number }[] = [];
-    const result = await agent.run('订单接口超时', async () => JSON.stringify({ id: 'evidence-1' }), new AbortController().signal, home, undefined, undefined, usage => snapshots.push(usage));
+    const result = await agent.run({ prompt: '订单接口超时', collect: async () => JSON.stringify({ id: 'evidence-1' }), signal: new AbortController().signal, cwd: home, callbacks: { onUsage: usage => snapshots.push(usage) } });
     assert.ok(snapshots.length >= 2, `expected >=2 snapshots, got ${snapshots.length}`);
     assert.deepEqual(snapshots.at(-1), { inputTokens: 3000, cacheReadTokens: 4000, outputTokens: 60, cacheWriteTokens: 0 });
     assert.deepEqual(JSON.parse(result), report);
@@ -79,7 +79,7 @@ test('codeai engine asks the model to submit the structured report when the turn
     { text: '无法直接给出结构化报告，先说明思路' },
     { toolCalls: [{ name: 'StructuredOutput', input: report }] },
   ], async (agent, home) => {
-    const result = await agent.run('订单接口超时', async () => '', new AbortController().signal, home);
+    const result = await agent.run({ prompt: '订单接口超时', collect: async () => '', signal: new AbortController().signal, cwd: home });
     assert.deepEqual(JSON.parse(result), report);
   });
 });
@@ -87,7 +87,7 @@ test('codeai engine asks the model to submit the structured report when the turn
 test('codeai engine reports early session close as an engine failure', async () => {
   await withAgent([], async (agent, home) => {
     (agent as unknown as { host: { headlessRun: () => Promise<{ sessionId: string; text: string; incomplete: boolean }> } }).host.headlessRun = async () => ({ sessionId: 's-early', text: '采集中断', incomplete: true });
-    await assert.rejects(agent.run('订单接口超时', async () => '', new AbortController().signal, home), /引擎在采集过程中提前退出/);
+    await assert.rejects(agent.run({ prompt: '订单接口超时', collect: async () => '', signal: new AbortController().signal, cwd: home }), /引擎在采集过程中提前退出/);
   });
 });
 
@@ -110,7 +110,7 @@ test('codeai engine keeps asking for the report until the run is aborted', async
     const agent = new CodeAIDiagnosticAgent(home, unusedSettings, {
       async resolve() { return { ref: { provider, model: 'test-model', contextWindow: 200_000, maxOutputTokens: 32_000 }, tier: null, compactThreshold: 0.95 }; },
     });
-    await assert.rejects(agent.run('订单接口超时', async () => '', controller.signal, home), /Aborted|abort/i);
+    await assert.rejects(agent.run({ prompt: '订单接口超时', collect: async () => '', signal: controller.signal, cwd: home }), /Aborted|abort/i);
     assert.equal(requests, 3);
   } finally { await rm(home, { recursive: true, force: true }); }
 });
@@ -158,9 +158,9 @@ test('concurrent runs keep their own collector mapped by session', async () => {
       if (tag === 'B') bCollected?.();
       return `evidence-${tag}`;
     };
-    const runA = agent.run('RUN-A first session', collect('A'), new AbortController().signal, home);
+    const runA = agent.run({ prompt: 'RUN-A first session', collect: collect('A'), signal: new AbortController().signal, cwd: home });
     await aReady;
-    const runB = agent.run('RUN-B second session', collect('B'), new AbortController().signal, home);
+    const runB = agent.run({ prompt: 'RUN-B second session', collect: collect('B'), signal: new AbortController().signal, cwd: home });
     await bCollectDone;
     releaseA?.();
     const [resultA, resultB] = await Promise.all([runA, runB]);
@@ -176,7 +176,7 @@ test('codeai engine reports denied tool calls with the requested operation', asy
     { toolCalls: [{ name: 'StructuredOutput', input: report }] },
   ], async (agent, home) => {
     const denials: Array<{ toolName: string; toolInput?: unknown; reason: string }> = [];
-    const result = await agent.run('订单接口超时', async () => JSON.stringify({ id: 'evidence-1' }), new AbortController().signal, home, undefined, undefined, undefined, denial => denials.push(denial));
+    const result = await agent.run({ prompt: '订单接口超时', collect: async () => JSON.stringify({ id: 'evidence-1' }), signal: new AbortController().signal, cwd: home, callbacks: { onDenied: denial => denials.push(denial) } });
     assert.equal(denials.length, 1);
     assert.equal(denials[0].toolName, 'Bash');
     assert.match(denials[0].reason, /No such tool available/);

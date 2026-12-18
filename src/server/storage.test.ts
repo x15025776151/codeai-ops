@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { spawn } from 'node:child_process';
-import { createServer, type Server } from 'node:http';
+import type { Server } from 'node:http';
 import type { Project } from '../shared/contracts.js';
 import type { StorageInfo, StorageMigrationResult } from '../shared/storage.js';
 import { readLocationPointer, resolveDataDir, validateTarget } from './storage.js';

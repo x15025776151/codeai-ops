@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Client } from 'ssh2';
 import { createServer, type Server } from 'node:net';
+import { Redis } from 'ioredis';
 import type { Project, Resource } from '../../shared/contracts.js';
 
 export interface SecretStore {
@@ -61,6 +62,12 @@ export function readCommand(ssh: Client, command: string, signal: AbortSignal) {
       });
     });
   });
+}
+/** 校验与采集共用的只读 Redis 客户端。 */
+export function createRedisClient(host: string, port: number, options: { username?: string; password: string; db: number }) {
+  const redis = new Redis({ host, port, username: options.username, password: options.password, db: options.db, lazyConnect: true, enableReadyCheck: false, enableOfflineQueue: false, retryStrategy: () => null, commandTimeout: 3000, connectTimeout: 5000 });
+  redis.on('error', () => undefined);
+  return redis;
 }
 async function localForward(ssh: Client, target: { host: string; port: number }, signal: AbortSignal): Promise<{ server: Server; host: string; port: number }> {
   signal.throwIfAborted();

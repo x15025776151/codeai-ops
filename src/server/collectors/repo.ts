@@ -1,5 +1,6 @@
 import type { Project, Repository } from '../../shared/contracts.js';
 import { blameSource, diffSource, listSource, logSource, readSource, searchSource, showSource } from '../repository.js';
+import { resolveByIdOrName } from './resolve.js';
 import type { Collector } from './types.js';
 
 export type RepositoryResolution =
@@ -8,18 +9,12 @@ export type RepositoryResolution =
 
 /** 按 id 或唯一仓库名解析目标仓库；单仓库项目可省略 repoId。 */
 export function resolveRepository(project: Project, raw?: string): RepositoryResolution {
-  if (!raw) {
-    if (project.repositories.length === 1) return { ok: true, repository: project.repositories[0] };
-    const available = project.repositories.map(repo => `${repo.id} (${repo.name})`).join('; ') || 'none';
-    return { ok: false, message: `repoId is required when multiple repositories are configured. Pass the repository id or unique name from inventory. Available repositories: ${available}` };
-  }
-  const byId = project.repositories.find(repo => repo.id === raw);
-  if (byId) return { ok: true, repository: byId };
-  const byName = project.repositories.filter(repo => repo.name === raw);
-  if (byName.length === 1) return { ok: true, repository: byName[0] };
-  const available = project.repositories.map(repo => `${repo.id} (${repo.name})`).join('; ') || 'none';
-  const reason = byName.length > 1 ? `is ambiguous (${byName.length} repositories share this name)` : 'was not found';
-  return { ok: false, message: `Unknown repoId "${raw.slice(0, 120)}" ${reason}. Pass the repository id from inventory. Available repositories: ${available}` };
+  const resolution = resolveByIdOrName(project.repositories, raw ?? '', {
+    label: 'repoId', noun: 'repositories', instruction: 'Pass the repository id from inventory.',
+    describe: repo => `${repo.id} (${repo.name})`,
+    empty: available => `repoId is required when multiple repositories are configured. Pass the repository id or unique name from inventory. Available repositories: ${available}`,
+  });
+  return resolution.ok ? { ok: true, repository: resolution.item } : resolution;
 }
 
 export const repoCollector: Collector = {

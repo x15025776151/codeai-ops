@@ -177,8 +177,16 @@ macOS 使用系统钥匙串（无法编译钥匙串 helper 时降级），Window
 ## 验证
 
 ```sh
+pnpm verify        # typecheck + arch:guard + test + build（提交前必跑）
+pnpm verify:quick  # typecheck + arch:guard
+pnpm typecheck
+pnpm arch:guard
+pnpm arch:report   # 架构体检：大文件、TODO、依赖、例外
+pnpm lint          # ESLint
 pnpm test
 pnpm build
 pnpm build:binary
 pnpm verify:binary
 ```
+
+新增资源类型、场景、采集操作或路由前请先读 `ARCHITECTURE.md` 的扩展点清单。

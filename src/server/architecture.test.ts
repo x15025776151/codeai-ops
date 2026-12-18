@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { RUN_MODES, TOOL_OPERATIONS, resourceInput, type Resource } from '../shared/contracts.js';
+import { RUNTIME_PROVIDER_IDS, RUNTIME_PROVIDERS } from '../shared/runtime.js';
+import { dockerReadActionNames } from '../shared/docker.js';
+import { k8sReadActionNames } from '../shared/kubernetes.js';
+import { COLLECTORS, findRemoteCollector } from './collectors/index.js';
+import { RESOURCE_KINDS, inventoryEntry, normalizeResource, publicResource } from './resourceKinds/index.js';
+import { SCENARIOS, scenarioFor } from './scenarios.js';
+import { agentSystemPrompt, buildPrompt } from './prompts.js';
+import { getRuntimeProvider } from './runtimeProviders.js';
+
+const base = { id: '11111111-1111-4111-8111-111111111111', name: 'res', environment: 'default' };
+const fixtures: Resource[] = [
+  { ...base, kind: 'ssh', host: '127.0.0.1', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [] },
+  { ...base, kind: 'mysql', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders' },
+  { ...base, kind: 'postgresql', host: '127.0.0.1', port: 5432, username: 'reader', database: 'orders' },
+  { ...base, kind: 'redis', host: '127.0.0.1', port: 6379 },
+  { ...base, kind: 'runtime', host: '127.0.0.1', port: 6060, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none' },
+  { ...base, kind: 'kubernetes', host: '127.0.0.1', port: 443, api: 'dashboard', scheme: 'https', basePath: '', namespace: 'default', workloads: [], logFiles: [] },
+  { ...base, kind: 'docker', transport: 'socket', socketPath: '/var/run/docker.sock', containers: [], logFiles: [] },
+];
+
+function resourceInputKinds(): string[] {
+  const options = (resourceInput as unknown as { options: Array<{ shape: { kind: { value: string } } }> }).options;
+  return [...new Set(options.map(option => option.shape.kind.value))].sort();
+}
+
+test('resourceInput kinds match RESOURCE_KINDS registry', () => {
+  assert.deepEqual(resourceInputKinds(), Object.keys(RESOURCE_KINDS).sort());
+  assert.deepEqual(fixtures.map(fixture => fixture.kind).sort(), Object.keys(RESOURCE_KINDS).sort());
+});
+
+test('every resource kind module is complete', () => {
+  for (const [key, module] of Object.entries(RESOURCE_KINDS)) {
+    assert.equal(module.kind, key);
+    for (const required of ['id', 'kind', 'name', 'environment']) assert.ok(module.publicKeys.includes(required), `${key} publicKeys 缺少 ${required}`);
+    assert.equal(typeof module.validate, 'function', `${key} validate`);
+    assert.equal(typeof module.inventory, 'function', `${key} inventory`);
+    assert.equal(typeof module.normalize, 'function', `${key} normalize`);
+  }
+});
+
+test('collectors cover every tool operation exactly once', () => {
+  const operations = COLLECTORS.flatMap(collector => collector.operations);
+  assert.equal(new Set(operations).size, operations.length);
+  assert.deepEqual([...operations, 'inventory'].sort(), [...TOOL_OPERATIONS].sort());
+});
+
+test('collectors have unique ids and descriptions', () => {
+  const ids = COLLECTORS.map(collector => collector.id);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const collector of COLLECTORS) {
+    assert.ok(collector.operations.length > 0, `${collector.id} operations`);
+    assert.ok(collector.describe().trim().length > 0, `${collector.id} describe`);
+    assert.ok(collector.describeTool().trim().length > 0, `${collector.id} describeTool`);
+  }
+});
+
+test('remote collector routing covers each resource kind', () => {
+  const expected: Array<[Resource['kind'], (typeof TOOL_OPERATIONS)[number]]> = [
+    ['ssh', 'host_status'], ['mysql', 'database_status'], ['postgresql', 'database_status'],
+    ['redis', 'redis_status'], ['runtime', 'runtime_status'], ['kubernetes', 'k8s_status'], ['docker', 'docker_status'],
+  ];
+  for (const [kind, operation] of expected) {
+    const fixture = fixtures.find(resource => resource.kind === kind)!;
+    assert.ok(findRemoteCollector(fixture, operation), `${kind} -> ${operation} 未命中采集器`);
+  }
+});
+
+test('scenarios registry matches RUN_MODES', () => {
+  assert.deepEqual(Object.keys(SCENARIOS).sort(), [...RUN_MODES].sort());
+  for (const mode of RUN_MODES) {
+    const scenario = scenarioFor(mode);
+    assert.equal(scenario.id, mode);
+    for (const field of ['role', 'initialStrategy', 'followupLead', 'followupRules', 'modeRules', 'reportMeaning', 'followupClosing', 'subject', 'originalLabel', 'turnLabel', 'failurePlaceholder', 'failureFallback'] as const) {
+      assert.ok(typeof scenario[field] === 'string' && scenario[field].trim().length > 0, `${mode}.${field}`);
+    }
+    assert.ok(Array.isArray(scenario.guides));
+  }
+});
+
+test('prompts are driven by scenario specs', () => {
+  const baseInput = { symptom: '问题', repositories: [], environment: 'default', userMessage: '问题', isFollowup: false, history: '[]', lastReport: null, previousEvidence: [] };
+  for (const mode of RUN_MODES) {
+    const scenario = scenarioFor(mode);
+    const system = agentSystemPrompt(mode);
+    assert.ok(system.includes(scenario.role), `${mode} system lacks role`);
+    assert.ok(system.includes(scenario.initialStrategy), `${mode} system lacks initialStrategy`);
+    assert.ok(system.includes(scenario.reportMeaning), `${mode} system lacks reportMeaning`);
+    assert.ok(buildPrompt({ ...baseInput, mode }).includes(`${scenario.subject}:`), `${mode} first prompt lacks subject`);
+    assert.ok(buildPrompt({ ...baseInput, mode, isFollowup: true }).includes(scenario.followupLead), `${mode} followup prompt lacks followupLead`);
+  }
+});
+
+test('runtime providers registry is consistent', () => {
+  assert.deepEqual(Object.keys(RUNTIME_PROVIDERS).sort(), [...RUNTIME_PROVIDER_IDS].sort());
+  for (const id of RUNTIME_PROVIDER_IDS) {
+    const provider = getRuntimeProvider(id);
+    const meta = RUNTIME_PROVIDERS[id];
+    assert.equal(provider.id, id);
+    assert.equal(provider.label, meta.label);
+    assert.ok(meta.actions.length > 0, `${id} actions`);
+    assert.ok(meta.actions.every(action => action.name.trim().length > 0 && action.summary.trim().length > 0), `${id} action summary`);
+  }
+});
+
+test('docker and k8s action lists are consistent', () => {
+  const docker = dockerReadActionNames();
+  const k8s = k8sReadActionNames();
+  assert.equal(new Set(docker).size, docker.length);
+  assert.equal(new Set(k8s).size, k8s.length);
+  const dockerFixture = fixtures.find(resource => resource.kind === 'docker')!;
+  const k8sFixture = fixtures.find(resource => resource.kind === 'kubernetes')!;
+  assert.deepEqual(inventoryEntry(dockerFixture).actions, docker);
+  assert.deepEqual(inventoryEntry(k8sFixture).actions, k8s);
+});
+
+test('inventory and publicResource follow module declarations', () => {
+  for (const fixture of fixtures) {
+    const inventory = inventoryEntry(fixture);
+    for (const required of ['id', 'kind', 'name', 'environment']) assert.ok(required in inventory, `${fixture.kind} inventory 缺少 ${required}`);
+    const published = publicResource(fixture);
+    assert.deepEqual(Object.keys(published).sort(), [...RESOURCE_KINDS[fixture.kind].publicKeys].sort());
+    const normalized = normalizeResource(fixture);
+    assert.equal(normalized.kind, fixture.kind);
+    assert.equal(normalized.environment, fixture.environment);
+    const legacy = normalizeResource({ ...fixture, environment: undefined } as unknown as Resource);
+    assert.equal(legacy.environment, 'default');
+  }
+  const k8sLegacy = normalizeResource({ ...fixtures.find(resource => resource.kind === 'kubernetes')!, api: undefined, logFiles: undefined } as unknown as Resource) as Record<string, unknown>;
+  assert.equal(k8sLegacy.api, 'dashboard');
+  assert.deepEqual(k8sLegacy.logFiles, []);
+  const dockerLegacy = normalizeResource({ ...fixtures.find(resource => resource.kind === 'docker')!, logFiles: undefined } as unknown as Resource) as Record<string, unknown>;
+  assert.deepEqual(dockerLegacy.logFiles, []);
+});

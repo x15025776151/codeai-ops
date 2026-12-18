@@ -58,3 +58,13 @@
 ---
 
 这些准则生效的标志：diff 中无关改动变少 / 因过度复杂导致的返工变少 / 澄清问题出现在动手之前而不是出错之后。
+
+## 架构护栏（强制）
+
+- 任何改动前先读 `ARCHITECTURE.md`；跨层改动或新增扩展点必须按对应「扩展点清单」执行。
+- 改动完成后必须运行 `pnpm verify`（typecheck + arch:guard + test + build），失败不得交付。
+- 禁止绕过 `scripts/arch-guard.mjs`；不得随意向 `scripts/arch-allowlist.json` 的 `exceptions` / `runtimeDeps` 添加条目，确需新增须说明原因并取得用户确认。
+- 资源类型专属逻辑只能落在 `src/server/resourceKinds/` 与 `src/shared/resourceKinds.ts`，不要在 routes / diagnosis / client 新增 `resource.kind === ...` 分支。
+- 场景/模式差异只能新增 `src/server/scenarios.ts` 的 ScenarioSpec，不要在 `diagnosis.ts` / `prompts.ts` 写模式分支。
+- 模型工具与报告 schema 只能由 `src/shared/contracts.ts` 的 zod 定义导出，禁止手写 JSON Schema。
+- 新增运行时依赖前先征询用户，并同步 `scripts/arch-allowlist.json`。

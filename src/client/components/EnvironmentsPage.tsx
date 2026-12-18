@@ -2,6 +2,7 @@ import { Fingerprint, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { RUNTIME_PROVIDERS, runtimeDefaultBasePath, type RuntimeProviderId } from '../../shared/runtime.js';
 import type { Resource } from '../../shared/contracts.js';
+import { DOCKER_DEFAULT_SOCKET_PATH, RESOURCE_DEFAULT_PORTS } from '../../shared/resourceKinds.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label, textarea } from '../styles.js';
 
@@ -159,9 +160,9 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       onChange={event => {
                         const next = event.target.value as typeof ops.resourceKind;
                         ops.setResourceKind(next);
-                        ops.setResourcePort(next === 'mysql' ? 3306 : next === 'postgresql' ? 5432 : next === 'redis' ? 6379 : next === 'runtime' ? 6060 : next === 'kubernetes' ? 443 : next === 'docker' ? 2375 : 22);
+                        ops.setResourcePort(RESOURCE_DEFAULT_PORTS[next]);
                         if (next === 'kubernetes') { ops.setResourceScheme('https'); ops.setResourceBasePath(''); }
-                        if (next === 'docker') { ops.setResourceDockerTransport('socket'); ops.setResourceScheme('http'); ops.setResourceSocketPath('/var/run/docker.sock'); ops.setResourceContainers(''); }
+                        if (next === 'docker') { ops.setResourceDockerTransport('socket'); ops.setResourceScheme('http'); ops.setResourceSocketPath(DOCKER_DEFAULT_SOCKET_PATH); ops.setResourceContainers(''); }
                         ops.setVia('');
                         ops.setResourceValidation('');
                       }}
@@ -304,7 +305,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                             onChange={event => {
                               const next = event.target.value as 'socket' | 'tcp';
                               ops.setResourceDockerTransport(next);
-                              if (next === 'tcp' && ops.resourcePort === 22) ops.setResourcePort(2375);
+                              if (next === 'tcp' && ops.resourcePort === 22) ops.setResourcePort(RESOURCE_DEFAULT_PORTS.docker);
                               ops.setResourceValidation('');
                             }}
                           >
