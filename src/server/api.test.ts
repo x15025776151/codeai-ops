@@ -16,10 +16,12 @@ let repo: string;
 let repo2: string;
 let releaseAgent: (() => void) | undefined;
 let holdAgent = false;
+let failOnce = false;
 const agent: DiagnosticAgentPort = {
   engine: 'test',
   async run(prompt, _collect, _signal, _cwd, _onText, _context, onUsage) {
     if (holdAgent) await new Promise<void>(resolve => { releaseAgent = resolve; });
+    if (failOnce) { failOnce = false; throw new Error('model unavailable'); }
     onUsage?.({ inputTokens: 1200, cacheReadTokens: 800, outputTokens: 90 });
     return JSON.stringify({ findings: [{ cause: prompt.includes('Continue the existing') ? '结合上一轮继续排查' : '首轮诊断', confidence: 'low', evidenceIds: [] }], gaps: [], nextSteps: [], changeDrafts: [] });
   },
@@ -281,6 +283,73 @@ test('diagnostic run can be exported as markdown', async () => {
   assert.match(text, /# 运维诊断报告：导出测试/);
   assert.match(text, /首轮诊断/);
   assert.equal((await fetch(`${url}/api/v1/runs/missing/export.md`)).status, 404);
+});
+
+test('failed follow-up turn can be retried by replacing the failed pair', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
+  const created = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: projects[0].id, symptom: '重试测试会话', modelConsent: true }) });
+  assert.equal(created.status, 202);
+  const initial = (await created.json() as { data: Run }).data;
+  const readRun = async (id: string) => (await (await fetch(`${url}/api/v1/runs/${id}`, { headers })).json() as { data: Run }).data;
+  async function settle(id: string) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const saved = await readRun(id);
+      if (saved.status !== 'running') return saved;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw new Error('diagnosis timed out');
+  }
+  const first = await settle(initial.id);
+  assert.equal(first.turns?.length, 2);
+  failOnce = true;
+  const failedFollowup = await fetch(`${url}/api/v1/runs/${initial.id}/followups`, { method: 'POST', headers, body: JSON.stringify({ message: '这轮会失败' }) });
+  assert.equal(failedFollowup.status, 202);
+  const failed = await settle(initial.id);
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.turns?.length, 4);
+  const failedUser = failed.turns![2];
+  const failedAssistant = failed.turns![3];
+  assert.equal(failedUser.status, 'failed');
+  assert.equal(failedAssistant.status, 'failed');
+  assert.match(failedAssistant.error ?? '', /model unavailable/);
+  const missing = await fetch(`${url}/api/v1/runs/${initial.id}/followups`, { method: 'POST', headers, body: JSON.stringify({ retryTurnId: 'not-a-turn' }) });
+  assert.equal(missing.status, 400);
+  const retried = await fetch(`${url}/api/v1/runs/${initial.id}/followups`, { method: 'POST', headers, body: JSON.stringify({ retryTurnId: failedUser.id }) });
+  assert.equal(retried.status, 202);
+  const afterRetry = await settle(initial.id);
+  assert.equal(afterRetry.status, 'completed');
+  assert.equal(afterRetry.turns?.length, 4);
+  assert.equal(afterRetry.turns![2].content, '这轮会失败');
+  assert.equal(afterRetry.turns![2].status, 'completed');
+  assert.equal(afterRetry.turns![3].status, 'completed');
+  assert.equal(afterRetry.turns![3].report !== undefined, true);
+});
+
+test('follow-ups are rejected after reaching the maximum number of turns', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
+  const created = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: projects[0].id, symptom: '轮数上限测试', modelConsent: true }) });
+  assert.equal(created.status, 202);
+  const run = (await created.json() as { data: Run }).data;
+  const settle = async () => {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const saved = (await (await fetch(`${url}/api/v1/runs/${run.id}`, { headers })).json() as { data: Run }).data;
+      if (saved.status !== 'running') return saved;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw new Error('diagnosis timed out');
+  };
+  await settle();
+  for (let round = 1; round < 20; round++) {
+    const response = await fetch(`${url}/api/v1/runs/${run.id}/followups`, { method: 'POST', headers, body: JSON.stringify({ message: `追问 ${round}` }) });
+    assert.equal(response.status, 202, `round ${round}`);
+    const settled = await settle();
+    assert.equal(settled.status, 'completed', `round ${round}`);
+  }
+  const blocked = await fetch(`${url}/api/v1/runs/${run.id}/followups`, { method: 'POST', headers, body: JSON.stringify({ message: '超出上限' }) });
+  assert.equal(blocked.status, 409);
+  assert.match((await blocked.json() as { error: string }).error, /最大对话轮数/);
 });
 
 test('fault-lab routes are not exposed unless explicitly enabled', async () => {

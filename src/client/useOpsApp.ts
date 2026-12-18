@@ -110,7 +110,13 @@ export function useOpsApp() {
               const event = JSON.parse(payload) as DiagnosticEvent;
               lastEvent = event.seq;
               setEvents(previous => previous.some(entry => entry.seq === event.seq) ? previous : [...previous, event]);
-              if (event.type === 'turn') setRun(previous => previous && !(previous.turns ?? []).some(turn => turn.id === event.turn.id) ? { ...previous, turns: [...(previous.turns ?? []), event.turn] } : previous);
+              if (event.type === 'turn') setRun(previous => {
+                if (!previous) return previous;
+                const turns = [...(previous.turns ?? [])];
+                const index = turns.findIndex(turn => turn.id === event.turn.id);
+                if (index >= 0) turns[index] = event.turn; else turns.push(event.turn);
+                return { ...previous, turns };
+              });
               if (event.type === 'error') setError(event.message);
               if (event.type === 'state') {
                 setRun(previous => previous ? { ...previous, status: event.status } : previous);
@@ -230,14 +236,22 @@ export function useOpsApp() {
     setSection('environments');
   }
   async function cancel() { if (run) await request(`/api/v1/runs/${run.id}/cancel`, { method: 'POST' }); }
+  async function submitTurn(body: Record<string, unknown>): Promise<boolean> {
+    if (!run) return false;
+    setBusy(true); setError('');
+    try {
+      const updated = await request<Run>(`/api/v1/runs/${run.id}/followups`, { method: 'POST', body: JSON.stringify(body) });
+      setRun(updated); setEvents(updated.events);
+      return true;
+    } catch (reason) { setError(String(reason)); setBusy(false); return false; }
+  }
   async function sendFollowup(event: React.FormEvent) {
     event.preventDefault();
     if (!run || !followup.trim()) return;
-    setBusy(true); setError('');
-    try {
-      const updated = await request<Run>(`/api/v1/runs/${run.id}/followups`, { method: 'POST', body: JSON.stringify({ message: followup }) });
-      setRun(updated); setEvents(updated.events); setFollowup('');
-    } catch (reason) { setError(String(reason)); setBusy(false); }
+    if (await submitTurn({ message: followup })) setFollowup('');
+  }
+  async function retryTurn(userTurnId: string) {
+    await submitTurn({ retryTurnId: userTurnId });
   }
   async function openConversation(id: string) {
     try {
@@ -315,7 +329,7 @@ export function useOpsApp() {
     addRepository, pickRepositoryDirectory, startDiagnosis,
     openRepositoryManagement, inspectRepository, removeResource, removeProject,
     removeRepository, updateRepository, toggleRepository, toggleResource, applySuggestion, cancel,
-    sendFollowup, openConversation, newConversation,
+    sendFollowup, retryTurn, openConversation, newConversation,
     removeSession, saveModelConfig, testModelConfig, exportMarkdown,
   };
 }

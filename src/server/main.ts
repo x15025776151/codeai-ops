@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import express from 'express';
-import { AGENT_ENGINES, DEFAULT_ENVIRONMENT, isRepositoryEnabled, isResourceEnabled, projectInput, repositoryInput, repositoryUpdateInput, resourceRequest, resourceToggleInput, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Repository, type Resource, type Run, type RunStatus, type RunSummary } from '../shared/contracts.js';
+import { AGENT_ENGINES, DEFAULT_ENVIRONMENT, MAX_RUN_TURNS, isRepositoryEnabled, isResourceEnabled, projectInput, repositoryInput, repositoryUpdateInput, resourceRequest, resourceToggleInput, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Repository, type Resource, type Run, type RunStatus, type RunSummary } from '../shared/contracts.js';
 import { modelConfigInput } from '../shared/modelConfig.js';
 import { envExportInput, envImportInput, envImportValidateInput } from '../shared/envTransfer.js';
 import { storageMigrateInput, type StorageSource } from '../shared/storage.js';
@@ -506,8 +506,24 @@ app.post('/api/v1/runs/:id/followups', async (req, res) => {
   restoreConversation(run);
   const previousStatus = run.status;
   const previousEventCount = run.events.length;
+  const previousTurns = run.turns?.slice() ?? [];
   try {
-    const message = parsed.data.message;
+    let message: string;
+    if (parsed.data.retryTurnId) {
+      const turns = run.turns ?? [];
+      const index = turns.findIndex(turn => turn.id === parsed.data.retryTurnId && turn.role === 'user' && (turn.status === 'failed' || turn.status === 'cancelled'));
+      if (index < 0) { res.status(400).json({ error: '未找到可重试的失败轮次' }); return; }
+      const next = turns[index + 1];
+      const pairEnd = next?.role === 'assistant' && (next.status === 'failed' || next.status === 'cancelled') ? index + 2 : index + 1;
+      // 只允许重试最后一对失败轮，避免不连续截断历史
+      if (pairEnd !== turns.length) { res.status(400).json({ error: '只能重试最后一次失败的轮次' }); return; }
+      message = turns[index].content;
+      run.turns = turns.slice(0, index);
+    } else {
+      const completedUserTurns = (run.turns ?? []).filter(turn => turn.role === 'user' && (turn.status ?? 'completed') === 'completed').length;
+      if (completedUserTurns >= MAX_RUN_TURNS) { res.status(409).json({ error: `已达最大对话轮数（${MAX_RUN_TURNS}），请新建诊断` }); return; }
+      message = parsed.data.message!;
+    }
     run.status = 'running';
     const controller = new AbortController();
     controllers.set(run.id, controller);
@@ -520,6 +536,7 @@ app.post('/api/v1/runs/:id/followups', async (req, res) => {
   } catch {
     controllers.delete(run.id);
     run.status = previousStatus;
+    run.turns = previousTurns;
     run.events.splice(previousEventCount);
     res.status(500).json({ error: 'Could not start the follow-up turn' });
   }

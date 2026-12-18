@@ -20,9 +20,10 @@ async function ensureClaudeCli(dataDir: string): Promise<string | undefined> {
   return target;
 }
 
-/** 引擎层共享的会话上下文；Claude 引擎由 user prompt 承担角色，CodeAI 引擎用它选 system prompt。 */
+/** 引擎层共享的会话上下文；systemPrompt 为各轮一致的静态前缀（角色、工具策略、报告契约）。 */
 export interface AgentRunContext {
   mode: RunMode;
+  systemPrompt?: string;
 }
 /** 引擎层工具闸拒绝：模型请求了白名单外/未装配的工具，被闸拦下。 */
 export interface ToolDenial {
@@ -52,7 +53,7 @@ async function configuredClaudeEnv(): Promise<Record<string, string>> {
 export function claudeAgent(cwd: string, modelConfig?: ModelConfigService, dataDir?: string): DiagnosticAgentPort {
   return {
     engine: 'claude',
-    async run(prompt, collect, signal, workingDirectory = cwd, onText, _context, onUsage, onDenied) {
+    async run(prompt, collect, signal, workingDirectory = cwd, onText, context, onUsage, onDenied) {
       const abortController = new AbortController();
       const abort = () => abortController.abort();
       signal.throwIfAborted();
@@ -63,6 +64,7 @@ export function claudeAgent(cwd: string, modelConfig?: ModelConfigService, dataD
         for await (const event of query({ prompt, options: {
           cwd: workingDirectory, abortController, tools: [], allowedTools: [TOOL_NAME], settingSources: [], strictMcpConfig: true,
           persistSession: false,
+          ...(context?.systemPrompt ? { systemPrompt: context.systemPrompt } : {}),
           ...(cliPath ? { pathToClaudeCodeExecutable: cliPath } : {}),
           mcpServers: { ops_diagnostic: server }, env: modelConfig ? await modelConfig.runtimeEnv() : await configuredClaudeEnv(),
           canUseTool: async (name, input) => {

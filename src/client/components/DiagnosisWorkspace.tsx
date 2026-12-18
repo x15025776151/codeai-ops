@@ -1,6 +1,6 @@
-import { ArrowUpRight, Download, FolderGit2, Loader2, MessageSquare, Play, Sparkles, Square } from 'lucide-react';
+import { ArrowUpRight, Download, FolderGit2, Loader2, MessageSquare, Play, RotateCcw, Sparkles, Square } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { RUN_MODES, type DiagnosticEvent, type Report } from '../../shared/contracts.js';
+import { RUN_MODES, type ConversationTurn, type DiagnosticEvent, type Report } from '../../shared/contracts.js';
 import { CollectionTrace } from '../CollectionTrace.js';
 import { CONTEXT_WINDOW_TOKENS, contextUsage, formatTokens } from '../trace.js';
 import { ContextSidebar } from './ContextSidebar.js';
@@ -29,6 +29,8 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
   const evidenceById = new Map(ops.events
     .filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence')
     .map(event => [event.evidence.id, event.evidence]));
+  const statusOf = (turn: ConversationTurn) => turn.status ?? 'completed';
+  const completedRounds = (ops.run?.turns ?? []).filter(turn => turn.role === 'assistant' && statusOf(turn) === 'completed').length;
 
   return (
     <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
@@ -149,7 +151,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                   {t('ops.diagnosis.environmentBound', { environment: ops.run.environment ?? 'default' })}
                 </span>
                 <span className="ml-2 rounded-md border border-slate-200 px-2 py-1 font-mono text-[10px] text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
-                  {t('ops.diagnosis.rounds', { count: Math.floor(ops.run.turns.length / 2) })}
+                  {t('ops.diagnosis.rounds', { count: completedRounds })}
                 </span>
                 {usage.contextTokens > 0 && (
                   <span
@@ -172,20 +174,46 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
               </div>
             </div>
             <div className="mt-3 space-y-3">
-              {ops.run.turns.map(turn => (
+              {ops.run.turns.map((turn, index) => {
+                const failed = turn.role === 'assistant' && (turn.status === 'failed' || turn.status === 'cancelled');
+                const retryTarget = failed ? ops.run?.turns?.[index - 1] : undefined;
+                return (
                 <article
                   key={turn.id}
                   className={`rounded-xl border-l-2 px-3 py-2.5 ${
                     turn.role === 'user'
                       ? 'border-blue-400 bg-blue-50/60 dark:border-blue-500 dark:bg-blue-500/10'
-                      : 'border-slate-200 bg-slate-50 dark:border-slate-600 dark:bg-obsidian-900'
+                      : failed
+                        ? 'border-red-300 bg-red-50/60 dark:border-red-500/40 dark:bg-red-500/10'
+                        : 'border-slate-200 bg-slate-50 dark:border-slate-600 dark:bg-obsidian-900'
                   }`}
                 >
-                  <span className="flex items-center gap-1.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
-                    <MessageSquare size={11} />
-                    {turn.role === 'user' ? t('ops.diagnosis.you') : general ? t('ops.diagnosis.agentGeneral') : t('ops.diagnosis.agent')}
-                  </span>
-                  <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-700 dark:text-slate-300">{turn.content}</p>
+                  <div className="flex items-center gap-1.5">
+                    <span className={`flex items-center gap-1.5 text-[10px] font-medium ${failed ? 'text-red-600 dark:text-red-400' : 'text-blue-600 dark:text-blue-400'}`}>
+                      <MessageSquare size={11} />
+                      {turn.role === 'user' ? t('ops.diagnosis.you') : general ? t('ops.diagnosis.agentGeneral') : t('ops.diagnosis.agent')}
+                    </span>
+                    <time className="ml-auto font-mono text-[10px] text-slate-400 dark:text-slate-500" dateTime={turn.at} title={new Date(turn.at).toLocaleString()}>
+                      {new Date(turn.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </time>
+                  </div>
+                  <p className={`mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed ${failed ? 'text-red-700 dark:text-red-300' : 'text-slate-700 dark:text-slate-300'}`}>{failed ? (turn.error ?? turn.content) : turn.content}</p>
+                  {failed && (
+                    <div className="mt-2 flex items-center gap-2">
+                      <span className="text-[11px] text-red-600 dark:text-red-400">{turn.status === 'failed' ? t('ops.diagnosis.turnFailed') : t('ops.diagnosis.turnCancelled')}</span>
+                      {retryTarget && (
+                        <button
+                          type="button"
+                          disabled={ops.busy || running}
+                          onClick={() => void ops.retryTurn(retryTarget.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-red-300 px-2 py-0.5 text-[10px] text-red-600 transition-colors hover:bg-red-100 disabled:opacity-50 dark:border-red-500/40 dark:text-red-400 dark:hover:bg-red-500/20"
+                        >
+                          <RotateCcw size={10} />
+                          {t('ops.diagnosis.retry')}
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {turn.report?.summary && (
                     <div className="mt-2 rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 dark:border-blue-500/30 dark:bg-blue-500/10">
                       <span className="text-[10px] font-semibold tracking-wide text-blue-600 dark:text-blue-400">{t('ops.diagnosis.conclusion')}</span>
@@ -259,7 +287,8 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                     </details>
                   )}
                 </article>
-              ))}
+                );
+              })}
             </div>
             {running ? (
               <div className="mt-3 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">

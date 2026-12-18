@@ -93,8 +93,12 @@ export const AGENT_ENGINES = ['claude', 'codeai'] as const;
 export type AgentEngineId = typeof AGENT_ENGINES[number];
 export const RUN_MODES = ['incident', 'general'] as const;
 export type RunMode = typeof RUN_MODES[number];
+export const MAX_RUN_TURNS = 20;
 export const runInput = z.object({ projectId: z.uuid(), symptom: z.string().trim().min(1).max(4000), modelConsent: z.literal(true), scenarioId: z.string().regex(/^[a-z0-9-]+$/).optional(), engine: z.enum(AGENT_ENGINES).optional(), mode: z.enum(RUN_MODES).optional(), environment: environmentName.default(DEFAULT_ENVIRONMENT) }).strict();
-export const runFollowupInput = z.object({ message: z.string().trim().min(1).max(4000) }).strict();
+export const runFollowupInput = z.object({
+  message: z.string().trim().min(1).max(4000).optional(),
+  retryTurnId: z.string().trim().min(1).max(120).optional(),
+}).strict().refine(value => value.message !== undefined || value.retryTurnId !== undefined, { message: 'Enter a follow-up message' });
 export const REDIS_READ_COMMANDS = ['SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'GET', 'MGET', 'GETRANGE', 'TYPE', 'TTL', 'PTTL', 'STRLEN', 'EXISTS', 'HGET', 'HMGET', 'HLEN', 'LLEN', 'LRANGE', 'SCARD', 'SISMEMBER', 'ZCARD', 'ZSCORE', 'ZRANGE', 'XLEN', 'XRANGE', 'SLOWLOG', 'DBSIZE', 'MEMORY'] as const;
 export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'docker_status', 'docker_read'] as const;
 export const HOST_READ_RECIPES = ['processes', 'sockets', 'disk', 'memory', 'load', 'sysinfo', 'systemd_status', 'journal', 'docker_ps', 'docker_stats', 'docker_logs', 'http_probe', 'list_logs', 'tail_log', 'grep_log', 'journal_grep', 'docker_grep_logs', 'npu_smi'] as const;
@@ -127,7 +131,8 @@ export type Report = z.infer<typeof reportSchema>;
 /** 一次模型调用的用量快照。上下文占用 = inputTokens + cacheReadTokens + cacheWriteTokens。 */
 export type UsageSnapshot = { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
 export type UsageTotals = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
-export type ConversationTurn = { id: string; role: 'user' | 'assistant'; content: string; at: string; report?: Report };
+export type TurnStatus = 'pending' | 'completed' | 'failed' | 'cancelled';
+export type ConversationTurn = { id: string; role: 'user' | 'assistant'; content: string; at: string; status?: TurnStatus; error?: string; report?: Report };
 export type Evidence = { id: string; resourceId?: string; operation: ToolInput['operation']; at: string; excerpt: string };
 export type RunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 export const ERROR_CATEGORIES = ['auth', 'network', 'timeout', 'parse', 'engine', 'unknown'] as const;

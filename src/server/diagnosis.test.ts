@@ -22,12 +22,22 @@ test('follow-up reconstructs prior conversation, full report and evidence for ei
   const evidenceId = 'bcba9a46-7791-4b25-939b-9c464c0d702b';
   appendEvent(run, { type: 'evidence', evidence: { id: evidenceId, at: run.createdAt, operation: 'database_status', excerpt: 'Threads_connected=100' } });
   const prompts: string[] = [];
-  const agent: DiagnosticAgentPort = { engine: 'test', run: async prompt => { prompts.push(prompt); return JSON.stringify({ ...report, findings: [{ ...report.findings[0], evidenceIds: [evidenceId] }] }); } };
+  const contexts: Array<{ mode: string; systemPrompt?: string }> = [];
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    run: async (prompt, _collect, _signal, _cwd, _onText, context) => {
+      prompts.push(prompt);
+      if (context) contexts.push(context);
+      return JSON.stringify({ ...report, findings: [{ ...report.findings[0], evidenceIds: [evidenceId] }] });
+    },
+  };
   const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
   assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit), 'completed');
-  assert.match(prompts[0], /Start with inventory/);
-  assert.match(prompts[0], /incident diagnostic assistant/i);
+  assert.match(contexts[0]?.systemPrompt ?? '', /Start with inventory/);
+  assert.match(contexts[0]?.systemPrompt ?? '', /incident diagnostic assistant/i);
+  assert.doesNotMatch(prompts[0], /incident diagnostic assistant/i);
   assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit, '如何确认影响范围？', true), 'completed');
+  assert.equal(contexts[1]?.systemPrompt, contexts[0]?.systemPrompt);
   assert.match(prompts[1], /如何确认影响范围/);
   assert.match(prompts[1], /待确认影响范围/);
   assert.match(prompts[1], /调整前记录当前配置/);
@@ -42,22 +52,23 @@ test('follow-up reconstructs prior conversation, full report and evidence for ei
 test('general mode answers code-and-live questions without incident framing', async () => {
   const run: Run = { ...createRun(), mode: 'general' };
   const prompts: string[] = [];
-  const contexts: unknown[] = [];
+  const contexts: Array<{ mode: string; systemPrompt?: string }> = [];
   const agent: DiagnosticAgentPort = {
     engine: 'test',
-    run: async (prompt, _collect, _signal, _cwd, _onText, context) => { prompts.push(prompt); contexts.push(context); return JSON.stringify(report); },
+    run: async (prompt, _collect, _signal, _cwd, _onText, context) => { prompts.push(prompt); if (context) contexts.push(context); return JSON.stringify(report); },
   };
   const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
   assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit), 'completed');
-  assert.match(prompts[0], /read-only engineering analyst/);
+  assert.match(contexts[0]?.systemPrompt ?? '', /read-only engineering analyst/);
   assert.doesNotMatch(prompts[0], /incident diagnostic assistant/i);
-  assert.match(prompts[0], /repo_search/);
-  assert.match(prompts[0], /EXPLAIN/);
-  assert.deepEqual(contexts[0], { mode: 'general' });
+  assert.match(contexts[0]?.systemPrompt ?? '', /repo_search/);
+  assert.match(contexts[0]?.systemPrompt ?? '', /EXPLAIN/);
+  assert.equal(contexts[0]?.mode, 'general');
   assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit, '这个索引方案影响哪些查询？', true), 'completed');
   assert.match(prompts[1], /Continue the existing read-only analysis conversation/);
   assert.match(prompts[1], /这个索引方案影响哪些查询/);
-  assert.deepEqual(contexts[1], { mode: 'general' });
+  assert.equal(contexts[1]?.mode, 'general');
+  assert.equal(contexts[1]?.systemPrompt, contexts[0]?.systemPrompt);
 });
 
 test('legacy single-turn runs restore report and can continue without native agent session', () => {
@@ -279,15 +290,56 @@ test('diagnosis failures surface the real reason with a category', async () => {
   assert.match(error.message, /401/);
 });
 
-test('failed or cancelled turn keeps previous report and user follow-up', async () => {
+test('failed or cancelled turn keeps previous report and marks the failed turn', async () => {
   const run = createRun();
   appendEvent(run, { type: 'report', report });
   restoreConversation(run);
   const agent: DiagnosticAgentPort = { engine: 'test', run: async () => { throw new Error('model unavailable'); } };
   const status = await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); }, '请进一步检查', true);
   assert.equal(status, 'failed');
-  assert.equal(run.turns?.at(-1)?.content, '请进一步检查');
+  const failedUser = run.turns?.at(-2);
+  assert.equal(failedUser?.role, 'user');
+  assert.equal(failedUser?.content, '请进一步检查');
+  assert.equal(failedUser?.status, 'failed');
+  const failedAssistant = run.turns?.at(-1);
+  assert.equal(failedAssistant?.role, 'assistant');
+  assert.equal(failedAssistant?.status, 'failed');
+  assert.equal(failedAssistant?.report, undefined);
+  assert.match(failedAssistant?.error ?? '', /model unavailable/);
   assert.equal(run.events.filter(event => event.type === 'report').length, 1);
+});
+
+test('failed turn is excluded from the next follow-up context', async () => {
+  const run = createRun();
+  const prompts: string[] = [];
+  let fail = true;
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run(prompt) {
+      prompts.push(prompt);
+      if (fail) throw new Error('model unavailable');
+      return JSON.stringify(report);
+    },
+  };
+  const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
+  assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit), 'failed');
+  fail = false;
+  assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit, '再试一次', true), 'completed');
+  assert.ok(prompts[1].includes('Recent turns (up to 12): []. Latest complete report: null'), prompts[1]);
+  assert.equal(prompts[1].includes('本轮诊断失败'), false);
+  assert.deepEqual(run.turns?.map(turn => `${turn.role}:${turn.status}`), ['user:failed', 'assistant:failed', 'user:completed', 'assistant:completed']);
+});
+
+test('cancelled turn records a cancelled placeholder without a report', async () => {
+  const run = createRun();
+  const controller = new AbortController();
+  const agent: DiagnosticAgentPort = { engine: 'test', run: async () => { controller.abort(); throw new Error('aborted'); } };
+  const status = await diagnose(run, project, agent, secrets, controller.signal, event => { appendEvent(run, event); });
+  assert.equal(status, 'cancelled');
+  assert.equal(run.turns?.at(-2)?.status, 'cancelled');
+  assert.equal(run.turns?.at(-1)?.status, 'cancelled');
+  assert.equal(run.turns?.at(-1)?.content, '本轮已取消');
+  assert.equal(run.events.some(event => event.type === 'report'), false);
 });
 
 test('failed collection returns the real reason and keeps the run completed', async () => {

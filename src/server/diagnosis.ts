@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, isRepositoryEnabled, isResourceEnabled, reportSchema, toolInput } from '../shared/contracts.js';
+import { type ConversationTurn, type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, isRepositoryEnabled, isResourceEnabled, reportSchema, toolInput } from '../shared/contracts.js';
 import { RUNTIME_PROVIDERS } from '../shared/runtime.js';
 import { k8sReadActionNames } from '../shared/kubernetes.js';
 import { dockerReadActionNames } from '../shared/docker.js';
@@ -7,9 +7,10 @@ import type { DiagnosticAgentPort } from './agent.js';
 import { resolveResourceId } from './collectors/index.js';
 import { repoCollector } from './collectors/repo.js';
 import { collectRemote, type SecretStore } from './connectors.js';
+import { buildConversationContext } from './conversationContext.js';
 import { log } from './log.js';
 import { excerpt } from './redaction.js';
-import { buildPrompt } from './prompts.js';
+import { agentSystemPrompt, buildPrompt } from './prompts.js';
 import { parseReportJson } from './reportJson.js';
 import { scanRepo } from './repository.js';
 
@@ -106,18 +107,31 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     return { ...scoped, database: resource.database };
   });
   const mode = run.mode ?? 'incident';
-  const previousTurns = run.turns ?? [];
-  const history = JSON.stringify(previousTurns.slice(-12).map(({ role, content }) => ({ role, content })));
-  const lastReport = [...run.events].reverse().find(event => event.type === 'report');
-  const previousEvidence = run.events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').slice(-30).map(event => ({ ...event.evidence, excerpt: event.evidence.excerpt.slice(0, 2000) }));
+  if (!run.turns) restoreConversation(run);
+  const context = buildConversationContext(run);
   const prompt = buildPrompt({
-    mode, symptom: run.symptom, repositories, environment, userMessage, isFollowup, history,
-    lastReport: lastReport?.type === 'report' ? lastReport.report : null, previousEvidence,
+    mode, symptom: run.symptom, repositories, environment, userMessage, isFollowup,
+    history: context.history, lastReport: context.lastReport, previousEvidence: context.previousEvidence,
   });
-  if (!run.turns) run.turns = [];
-  const userTurn = { id: randomUUID(), role: 'user' as const, content: isFollowup ? userMessage : run.symptom, at: eventTime() };
-  run.turns.push(userTurn);
-  emit({ type: 'turn', turn: userTurn });
+  const userTurn: ConversationTurn = { id: randomUUID(), role: 'user', content: isFollowup ? userMessage : run.symptom, at: eventTime(), status: 'pending' };
+  run.turns!.push(userTurn);
+  emit({ type: 'turn', turn: { ...userTurn } });
+  /** 轮次状态落定：发出快照，避免已入列事件被后续修改。 */
+  const markUserTurn = (status: ConversationTurn['status']) => {
+    userTurn.status = status;
+    emit({ type: 'turn', turn: { ...userTurn } });
+  };
+  /** 失败/取消轮追加占位 assistant 轮，供前端展示与重试，不进入后续上下文。 */
+  const appendFailureTurn = (status: 'failed' | 'cancelled', error?: string) => {
+    markUserTurn(status);
+    const placeholder: ConversationTurn = {
+      id: randomUUID(), role: 'assistant', at: eventTime(), status,
+      content: status === 'cancelled' ? '本轮已取消' : mode === 'general' ? '本轮分析失败' : '本轮诊断失败',
+      ...(error ? { error } : {}),
+    };
+    run.turns!.push(placeholder);
+    emit({ type: 'turn', turn: placeholder });
+  };
   let pendingText = '';
   const flushText = () => {
     if (!pendingText) return;
@@ -186,7 +200,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       evidenceIds.add(evidence.id);
       emit({ type: 'evidence', callId, evidence });
       return JSON.stringify(evidence);
-    }, signal, enabledRepositories[0]?.path ?? process.cwd(), onText, { mode }, usage => emit({ type: 'usage', usage }), denial => emit({
+    }, signal, enabledRepositories[0]?.path ?? process.cwd(), onText, { mode, systemPrompt: agentSystemPrompt(mode) }, usage => emit({ type: 'usage', usage }), denial => emit({
       type: 'permission_denied',
       toolName: excerpt(denial.toolName, 120),
       ...(denial.toolInput !== undefined ? { toolInput: excerpt(JSON.stringify(denial.toolInput), 600) } : {}),
@@ -214,14 +228,16 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       rollback: excerpt(value.rollback),
     });
     emit({ type: 'report', report });
-    const assistantTurn = { id: randomUUID(), role: 'assistant' as const, content: turnSummary(report, mode), at: eventTime(), report };
-    run.turns.push(assistantTurn);
+    markUserTurn('completed');
+    const assistantTurn: ConversationTurn = { id: randomUUID(), role: 'assistant', content: turnSummary(report, mode), at: eventTime(), status: 'completed', report };
+    run.turns!.push(assistantTurn);
     emit({ type: 'turn', turn: assistantTurn });
     log('info', 'diagnose.turn.complete', { runId: run.id, findings: report.findings.length });
     return 'completed';
   } catch (error) {
     if (signal.aborted) {
       log('info', 'diagnose.turn.cancelled', { runId: run.id });
+      appendFailureTurn('cancelled');
       return 'cancelled';
     }
     const category = classifyDiagnosisError(error);
@@ -229,6 +245,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     log('error', 'diagnose.turn.failed', { runId: run.id, category, detail });
     const fallback = mode === 'general' ? '分析失败。请检查引擎认证、网络及报告格式。' : '诊断失败。请检查引擎认证、网络及报告格式。';
     emit({ type: 'error', message: detail ? excerpt(detail, 1500) : fallback, category });
+    appendFailureTurn('failed', detail ? excerpt(detail, 1500) : fallback);
     return 'failed';
   }
 }

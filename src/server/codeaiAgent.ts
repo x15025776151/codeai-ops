@@ -157,7 +157,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
           title: { type: 'string' }, target: { type: 'string' }, proposal: { type: 'string' }, impact: { type: 'string' }, verification: { type: 'string' }, rollback: { type: 'string' },
         }, required: ['title', 'target', 'proposal', 'impact', 'verification', 'rollback'] } },
       }, required: ['summary', 'findings', 'gaps', 'nextSteps', 'changeDrafts'] },
-      systemPrompt: agentSystemPrompt(context?.mode ?? 'incident'),
+      systemPrompt: context?.systemPrompt ?? agentSystemPrompt(context?.mode ?? 'incident'),
     });
     try {
       let rounds = 0;
