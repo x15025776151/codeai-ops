@@ -530,28 +530,27 @@ test('diagnosis inventory and resource resolution are scoped to the selected res
   assert.equal(run.events.some(event => event.type === 'evidence' && event.evidence.operation === 'host_read'), false);
 });
 
-test('multiple selected environments merge inventory with environment names', async () => {
-  const defaultHost = sshResource('11111111-1111-4111-8111-111111111112', 'host-default');
-  const prodHost: Resource = { ...sshResource('44444444-4444-4444-8444-444444444445', 'host-prod'), environment: 'prod' };
-  const stagingHost: Resource = { ...sshResource('66666666-6666-4666-8666-666666666666', 'host-staging'), environment: 'staging' };
-  const scopedProject: Project = { ...project, resources: [defaultHost, prodHost, stagingHost] };
-  const run: Run = { ...createRun(), environments: ['prod', 'staging'] };
+test('disabled resource is hidden from the agent within the selected environment', async () => {
+  const enabledHost: Resource = { ...sshResource('44444444-4444-4444-8444-444444444445', 'host-enabled'), environment: 'prod' };
+  const disabledDb: Resource = { ...mysqlResource, id: '55555555-5555-4555-8555-555555555556', name: 'orders-prod-off', environment: 'prod', enabled: false };
+  const scopedProject: Project = { ...project, resources: [enabledHost, disabledDb] };
+  const run: Run = { ...createRun(), environment: 'prod' };
   let inventoryExcerpt = '';
-  let defaultEnvResult = '';
+  let disabledResult = '';
   const agent: DiagnosticAgentPort = {
     engine: 'test',
     async run(_prompt, collect) {
       inventoryExcerpt = (JSON.parse(await collect({ operation: 'inventory' })) as { excerpt: string }).excerpt;
-      defaultEnvResult = await collect({ operation: 'host_read', resourceId: defaultHost.id, argument: 'load' });
+      disabledResult = await collect({ operation: 'sql_query', resourceId: disabledDb.id, argument: 'SELECT 1' });
       return JSON.stringify(report);
     },
   };
   const status = await diagnose(run, scopedProject, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
   assert.equal(status, 'completed');
   const resources = (JSON.parse(inventoryExcerpt) as { resources: Array<{ name: string; environment: string }> }).resources;
-  assert.deepEqual(resources.map(resource => [resource.name, resource.environment]), [['host-prod', 'prod'], ['host-staging', 'staging']]);
-  assert.match(defaultEnvResult, /Invalid resourceId/);
-  assert.doesNotMatch(defaultEnvResult, /host-default/);
+  assert.deepEqual(resources.map(resource => [resource.name, resource.environment]), [['host-enabled', 'prod']]);
+  assert.match(disabledResult, /Invalid resourceId/);
+  assert.doesNotMatch(disabledResult, /orders-prod-off/);
 });
 
 test('disabled repository is hidden from the agent', async () => {

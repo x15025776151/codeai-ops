@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, isRepositoryEnabled, reportSchema, runEnvironments, toolInput } from '../shared/contracts.js';
+import { type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, isRepositoryEnabled, isResourceEnabled, reportSchema, toolInput } from '../shared/contracts.js';
 import { RUNTIME_PROVIDERS } from '../shared/runtime.js';
 import { k8sReadActionNames } from '../shared/kubernetes.js';
 import type { DiagnosticAgentPort } from './agent.js';
@@ -63,12 +63,12 @@ function sanitizeEvidenceIds(candidate: unknown, evidenceIds: Set<string>): unkn
 
 export async function diagnose(run: Run, project: Project, agent: DiagnosticAgentPort, secrets: SecretStore, signal: AbortSignal, emit: (event: EventFields) => void, userMessage = run.symptom, isFollowup = false): Promise<RunStatus> {
   const evidenceIds = new Set(run.events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').map(event => event.evidence.id));
-  const environments = runEnvironments(run);
+  const environment = run.environment ?? DEFAULT_ENVIRONMENT;
   const enabledRepositories = project.repositories.filter(isRepositoryEnabled);
   const scopedProject: Project = {
     ...project,
     repositories: enabledRepositories,
-    resources: project.resources.filter(resource => environments.includes(resource.environment ?? DEFAULT_ENVIRONMENT)),
+    resources: project.resources.filter(resource => (resource.environment ?? DEFAULT_ENVIRONMENT) === environment && isResourceEnabled(resource)),
   };
   const repositories = enabledRepositories.map(repository => ({
     id: repository.id, name: repository.name,
@@ -93,7 +93,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   const lastReport = [...run.events].reverse().find(event => event.type === 'report');
   const previousEvidence = run.events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').slice(-30).map(event => ({ ...event.evidence, excerpt: event.evidence.excerpt.slice(0, 2000) }));
   const prompt = buildPrompt({
-    mode, symptom: run.symptom, repositories, environments, userMessage, isFollowup, history,
+    mode, symptom: run.symptom, repositories, environment, userMessage, isFollowup, history,
     lastReport: lastReport?.type === 'report' ? lastReport.report : null, previousEvidence,
   });
   if (!run.turns) run.turns = [];

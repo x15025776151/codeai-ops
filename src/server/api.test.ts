@@ -345,39 +345,52 @@ test('runs bind the selected resource group and reject unknown groups', async ()
     const unknown = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '未知资源组', modelConsent: true, environment: 'nope' }) });
     assert.equal(unknown.status, 400);
 
-    const createdRun = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '生产环境诊断', modelConsent: true, environments: ['prod'] }) });
+    const createdRun = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '生产环境诊断', modelConsent: true, environment: 'prod' }) });
     assert.equal(createdRun.status, 202);
     const run = (await createdRun.json() as { data: Run }).data;
-    assert.deepEqual(run.environments, ['prod']);
+    assert.equal(run.environment, 'prod');
     for (let attempt = 0; attempt < 100; attempt++) {
       const saved = (await (await fetch(`${url}/api/v1/runs/${run.id}`, { headers })).json() as { data: Run }).data;
       if (saved.status !== 'running') { assert.equal(saved.status, 'completed'); break; }
       await new Promise(resolve => setTimeout(resolve, 10));
     }
 
-    const disabled = await fetch(`${url}/api/v1/projects/${project.id}/environments`, { method: 'PATCH', headers, body: JSON.stringify({ name: 'prod', enabled: false }) });
-    assert.equal(disabled.status, 200);
-    assert.deepEqual((await disabled.json() as { data: { name: string; enabled: boolean } }).data, { name: 'prod', enabled: false });
-    const listedAfterDisable = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === project.id)!;
-    assert.deepEqual(listedAfterDisable.disabledEnvironments, ['prod']);
+    const toggled = await fetch(`${url}/api/v1/projects/${project.id}/resources/${String(resource.id)}`, { method: 'PATCH', headers, body: JSON.stringify({ enabled: false }) });
+    assert.equal(toggled.status, 200);
+    assert.equal((await toggled.json() as { data: { enabled?: boolean } }).data.enabled, false);
+    const afterDisable = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === project.id)!;
+    assert.equal(afterDisable.resources.find(item => item.id === resource.id)?.enabled, false);
 
-    const rejected = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '关闭的环境', modelConsent: true, environments: ['prod'] }) });
-    assert.equal(rejected.status, 400);
-    assert.match((await rejected.json() as { error: string }).error, /已关闭/);
+    const invalidToggle = await fetch(`${url}/api/v1/projects/${project.id}/resources/${String(resource.id)}`, { method: 'PATCH', headers, body: JSON.stringify({}) });
+    assert.equal(invalidToggle.status, 400);
 
-    const missingEnvironment = await fetch(`${url}/api/v1/projects/${project.id}/environments`, { method: 'PATCH', headers, body: JSON.stringify({ name: 'nope', enabled: false }) });
-    assert.equal(missingEnvironment.status, 404);
+    const missingResource = await fetch(`${url}/api/v1/projects/${project.id}/resources/not-a-resource`, { method: 'PATCH', headers, body: JSON.stringify({ enabled: false }) });
+    assert.equal(missingResource.status, 404);
 
-    const reenabled = await fetch(`${url}/api/v1/projects/${project.id}/environments`, { method: 'PATCH', headers, body: JSON.stringify({ name: 'prod', enabled: true }) });
+    const reenabled = await fetch(`${url}/api/v1/projects/${project.id}/resources/${String(resource.id)}`, { method: 'PATCH', headers, body: JSON.stringify({ enabled: true }) });
     assert.equal(reenabled.status, 200);
-    const listedAfterEnable = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === project.id)!;
-    assert.deepEqual(listedAfterEnable.disabledEnvironments, []);
-
-    const multi = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '多环境诊断', modelConsent: true, environments: ['prod', 'default'] }) });
-    assert.equal(multi.status, 202);
-    const multiRun = (await multi.json() as { data: Run }).data;
-    assert.deepEqual(multiRun.environments, ['prod', 'default']);
+    assert.equal((await reenabled.json() as { data: { enabled?: boolean } }).data.enabled, true);
   } finally { await new Promise<void>(resolve => pprof.close(() => resolve())); }
+});
+
+test('ssh jump host with an enabled dependent cannot be disabled', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const projectId = 'a1b2c3d4-1111-4222-8333-444455556666';
+  const sshId = 'a1b2c3d4-1111-4222-8333-444455556667';
+  const depId = 'a1b2c3d4-1111-4222-8333-444455556668';
+  const projectPath = await realpath(repo);
+  const ssh = { id: sshId, kind: 'ssh', name: 'jump-host', host: '127.0.0.1', port: 22222, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [], environment: 'default' };
+  const dependent = { id: depId, kind: 'mysql', name: 'orders-db', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders', via: sshId, environment: 'default' };
+  const savedProject = { id: projectId, name: 'ssh-deps', repositories: [{ id: 'b1b2c3d4-1111-4222-8333-444455556669', name: 'repo', path: projectPath }], resources: [ssh, dependent] };
+  await writeFile(path.join(root, 'data/state.json'), JSON.stringify({ version: 4, projects: [savedProject], runs: [] }));
+  await startServer({ restoreState: true, agent });
+  const blocked = await fetch(`${url}/api/v1/projects/${projectId}/resources/${sshId}`, { method: 'PATCH', headers, body: JSON.stringify({ enabled: false }) });
+  assert.equal(blocked.status, 409);
+  assert.match((await blocked.json() as { error: string }).error, /SSH/);
+  const disableDependent = await fetch(`${url}/api/v1/projects/${projectId}/resources/${depId}`, { method: 'PATCH', headers, body: JSON.stringify({ enabled: false }) });
+  assert.equal(disableDependent.status, 200);
+  const disableSsh = await fetch(`${url}/api/v1/projects/${projectId}/resources/${sshId}`, { method: 'PATCH', headers, body: JSON.stringify({ enabled: false }) });
+  assert.equal(disableSsh.status, 200);
 });
 
 test('repository toggle persists the enabled flag', async () => {

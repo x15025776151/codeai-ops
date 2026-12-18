@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import express from 'express';
-import { AGENT_ENGINES, DEFAULT_ENVIRONMENT, environmentToggleInput, isRepositoryEnabled, projectEnvironmentNames, projectInput, repositoryInput, repositoryUpdateInput, resourceRequest, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Repository, type Resource, type Run, type RunStatus, type RunSummary } from '../shared/contracts.js';
+import { AGENT_ENGINES, DEFAULT_ENVIRONMENT, isRepositoryEnabled, isResourceEnabled, projectInput, repositoryInput, repositoryUpdateInput, resourceRequest, resourceToggleInput, resourceUpdateRequest, resourceValidationRequest, runFollowupInput, runInput, type AgentEngineId, type Project, type Repository, type Resource, type Run, type RunStatus, type RunSummary } from '../shared/contracts.js';
 import { modelConfigInput } from '../shared/modelConfig.js';
 import { envExportInput, envImportInput, envImportValidateInput } from '../shared/envTransfer.js';
 import { storageMigrateInput, type StorageSource } from '../shared/storage.js';
@@ -295,22 +295,6 @@ app.patch('/api/v1/projects/:id/repositories/:repoId', async (req, res) => {
   try { await persist(); } catch (error) { project.repositories = previous; throw error; }
   res.json({ data: next });
 });
-app.patch('/api/v1/projects/:id/environments', async (req, res) => {
-  const project = projects.get(req.params.id);
-  if (!project || environment.isTestProject(project.id)) { res.status(404).json({ error: 'Project not found' }); return; }
-  let input: ReturnType<typeof environmentToggleInput.parse>;
-  try { input = environmentToggleInput.parse(req.body); }
-  catch { res.status(400).json({ error: '请提供有效的环境名称与开关状态' }); return; }
-  if (!projectEnvironmentNames(project).includes(input.name)) { res.status(404).json({ error: 'Environment not found' }); return; }
-  if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
-  const previous = project.disabledEnvironments ?? [];
-  const nextDisabled = input.enabled
-    ? previous.filter(group => group !== input.name)
-    : Array.from(new Set([...previous, input.name]));
-  project.disabledEnvironments = nextDisabled;
-  try { await persist(); } catch (error) { project.disabledEnvironments = previous; throw error; }
-  res.json({ data: { name: input.name, enabled: input.enabled } });
-});
 app.delete('/api/v1/projects/:id/repositories/:repoId', async (req, res) => {
   const project = projects.get(req.params.id);
   const repository = project?.repositories.find(item => item.id === req.params.repoId);
@@ -379,10 +363,27 @@ app.put('/api/v1/projects/:id/resources/:resourceId', async (req, res) => {
   resourceEdits.add(project.id);
   try {
     const { config, secret } = resourceUpdateRequest.parse(req.body);
-    const resource = await saveResource(project, { ...config, id: current.id }, secret, secrets, persist);
+    const resource = await saveResource(project, { ...config, id: current.id, ...(current.enabled !== undefined ? { enabled: current.enabled } : {}) }, secret, secrets, persist);
     res.json({ data: resource });
   } catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : '修改后的连接验证或保存失败' }); }
   finally { resourceEdits.delete(project.id); }
+});
+app.patch('/api/v1/projects/:id/resources/:resourceId', async (req, res) => {
+  const project = projects.get(req.params.id);
+  if (!project || environment.isTestProject(project.id)) { res.status(404).json({ error: 'Project not found' }); return; }
+  const resource = project.resources.find(item => item.id === req.params.resourceId);
+  if (!resource) { res.status(404).json({ error: 'Resource not found' }); return; }
+  if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
+  let input: ReturnType<typeof resourceToggleInput.parse>;
+  try { input = resourceToggleInput.parse(req.body); }
+  catch { res.status(400).json({ error: '请提供有效的启用状态' }); return; }
+  if (input.enabled === false && resource.kind === 'ssh' && project.resources.some(item => item.kind !== 'ssh' && 'via' in item && item.via === resource.id && isResourceEnabled(item))) {
+    res.status(409).json({ error: '有资源依赖该 SSH 跳板机，请先关闭这些资源' }); return;
+  }
+  const previous = resource.enabled;
+  resource.enabled = input.enabled;
+  try { await persist(); } catch (error) { if (previous === undefined) delete resource.enabled; else resource.enabled = previous; throw error; }
+  res.json({ data: publicResource(resource) });
 });
 app.delete('/api/v1/projects/:id/resources/:resourceId', async (req, res) => {
   const project = projects.get(req.params.id);
@@ -468,11 +469,9 @@ app.post('/api/v1/runs', async (req, res) => {
     if (input.scenarioId && input.projectId !== environment.projectId) { res.status(403).json({ error: 'Scenarios can only be attached to the isolated test project' }); return; }
     const engine = input.engine ?? defaultEngine;
     const mode = input.mode ?? 'incident';
-    const selectedEnvironments = Array.from(new Set(input.environments ?? (input.environment ? [input.environment] : [DEFAULT_ENVIRONMENT])));
-    const knownEnvironments = projectEnvironmentNames(project);
-    for (const selectedEnvironment of selectedEnvironments) {
-      if (!knownEnvironments.includes(selectedEnvironment)) { res.status(400).json({ error: '所选资源组不存在' }); return; }
-      if ((project.disabledEnvironments ?? []).includes(selectedEnvironment)) { res.status(400).json({ error: `环境「${selectedEnvironment}」已关闭，请在环境管理中开启后再诊断` }); return; }
+    const selectedEnvironment = input.environment;
+    if (selectedEnvironment !== DEFAULT_ENVIRONMENT && !project.resources.some(resource => resource.environment === selectedEnvironment)) {
+      res.status(400).json({ error: '所选资源组不存在' }); return;
     }
     if (input.scenarioId && mode !== 'incident') { res.status(400).json({ error: 'Scenarios require incident mode' }); return; }
     const modelError = await modelProblem(engine);
@@ -482,7 +481,7 @@ app.post('/api/v1/runs', async (req, res) => {
       const currentScenario = await environment.scenarioStatus() as { active?: string };
       if (currentScenario.active !== input.scenarioId) { res.status(409).json({ error: 'Inject and trigger this scenario before starting its evaluation' }); return; }
     }
-    const run: Run = { id: randomUUID(), projectId: project.id, symptom: input.symptom, engine, mode, environments: selectedEnvironments, ...(input.scenarioId ? { scenarioId: input.scenarioId } : {}), createdAt: eventTime(), status: 'running', events: [] };
+    const run: Run = { id: randomUUID(), projectId: project.id, symptom: input.symptom, engine, mode, environment: selectedEnvironment, ...(input.scenarioId ? { scenarioId: input.scenarioId } : {}), createdAt: eventTime(), status: 'running', events: [] };
     run.turns = [];
     const controller = new AbortController();
     runs.set(run.id, run);

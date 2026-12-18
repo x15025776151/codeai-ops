@@ -51,41 +51,47 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
               <div className="mt-3 space-y-3">
                 {groups.map(group => {
                   const resources = item.resources.filter(resource => (resource.environment ?? 'default') === group);
-                  const enabled = !(item.disabledEnvironments ?? []).includes(group);
                   return (
                     <div key={group} className="space-y-2">
-                      <div className="flex items-center justify-between gap-2 px-0.5">
-                        <span className={`font-mono text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 ${enabled ? '' : 'opacity-60 line-through'}`}>
+                      <div className="flex items-center justify-between px-0.5">
+                        <span className="font-mono text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                           {group === 'default' ? t('ops.environments.defaultGroup') : group}
                         </span>
-                        <span className="ml-auto flex items-center gap-2">
-                          <span className="font-mono text-[9px] text-slate-400 dark:text-slate-500">{resources.length}</span>
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={enabled}
-                            aria-label={enabled ? t('ops.environments.toggleEnvironmentOn', { name: group }) : t('ops.environments.toggleEnvironmentOff', { name: group })}
-                            title={enabled ? t('ops.environments.toggleEnvironmentOn', { name: group }) : t('ops.environments.toggleEnvironmentOff', { name: group })}
-                            disabled={ops.busy}
-                            onClick={() => void ops.toggleEnvironment(item.id, group, !enabled)}
-                            className={`relative h-4 w-7 shrink-0 rounded-full transition-colors disabled:opacity-50 ${enabled ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-600'}`}
-                          >
-                            <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-all ${enabled ? 'left-3.5' : 'left-0.5'}`} />
-                          </button>
-                        </span>
+                        <span className="font-mono text-[9px] text-slate-400 dark:text-slate-500">{resources.length}</span>
                       </div>
-                      {resources.map(resource => (
-                        <div key={resource.id} className="flex items-center gap-2.5 rounded-lg border border-slate-100 px-2.5 py-2 dark:border-slate-700/40">
+                      {resources.map(resource => {
+                        const enabled = resource.enabled !== false;
+                        return (
+                        <div key={resource.id} className={`flex items-center gap-2.5 rounded-lg border border-slate-100 px-2.5 py-2 dark:border-slate-700/40 ${enabled ? '' : 'opacity-60'}`}>
                           <span className={`flex h-7 w-16 shrink-0 items-center justify-center rounded-md font-mono text-[9px] font-medium ${KIND_BADGE[resource.kind]}`}>
                             {resource.kind === 'runtime' ? 'RUNTIME' : resource.kind.toUpperCase()}
                           </span>
                           <div className="min-w-0 flex-1">
-                            <b className="block truncate text-xs font-medium text-slate-700 dark:text-slate-200">{resource.name}</b>
+                            <b className="flex items-center gap-1.5 truncate text-xs font-medium text-slate-700 dark:text-slate-200">
+                              {resource.name}
+                              {!enabled && (
+                                <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium text-slate-500 dark:bg-obsidian-700 dark:text-slate-400">
+                                  {t('ops.environments.resourceDisabled')}
+                                </span>
+                              )}
+                            </b>
                             <small className="block truncate font-mono text-[10px] text-slate-400 dark:text-slate-500">
                               {resource.host}:{resource.port} · {t('ops.common.connected')}
                             </small>
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={enabled}
+                              aria-label={enabled ? t('ops.environments.toggleResourceOn', { name: resource.name }) : t('ops.environments.toggleResourceOff', { name: resource.name })}
+                              title={enabled ? t('ops.environments.toggleResourceOn', { name: resource.name }) : t('ops.environments.toggleResourceOff', { name: resource.name })}
+                              disabled={ops.busy}
+                              onClick={() => void ops.toggleResource(item.id, resource.id, !enabled)}
+                              className={`relative h-4 w-7 shrink-0 rounded-full transition-colors disabled:opacity-50 ${enabled ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-600'}`}
+                            >
+                              <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-all ${enabled ? 'left-3.5' : 'left-0.5'}`} />
+                            </button>
                             <button
                               type="button"
                               title={t('ops.environments.edit')}
@@ -108,7 +114,8 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                             </button>
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                       {!resources.length && group === 'default' && (
                         <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-[11px] leading-relaxed text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
                           {t('ops.environments.emptyProject')}

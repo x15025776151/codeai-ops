@@ -1,6 +1,6 @@
 import { Activity, CircleDot, Database, FolderGit2, Plus, Server, TerminalSquare, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { runEnvironments, type AgentEngineId, type Resource, type Run } from '../../shared/contracts.js';
+import type { AgentEngineId, Resource, Run } from '../../shared/contracts.js';
 import type { OpsState } from '../useOpsApp.js';
 import { formatTokens } from '../trace.js';
 import { Pager } from './Pager.js';
@@ -133,7 +133,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
               >
                 <b className="block truncate text-xs font-medium text-slate-700 dark:text-slate-200">{item.symptom}</b>
                 <small className="mt-1 block text-[10px] text-slate-400 dark:text-slate-500">
-                  {new Date(item.createdAt).toLocaleString()} · {item.mode === 'general' ? t('ops.context.sessionModeGeneral') : t('ops.context.sessionModeIncident')} · {runEnvironments(item).join(', ')} · {statusLabel(item.status)}
+                  {new Date(item.createdAt).toLocaleString()} · {item.mode === 'general' ? t('ops.context.sessionModeGeneral') : t('ops.context.sessionModeIncident')} · {item.environment ?? 'default'} · {statusLabel(item.status)}
                 </small>
                 {(item.usage.inputTokens + item.usage.outputTokens + item.usage.cacheReadTokens + item.usage.cacheWriteTokens) > 0 && (
                   <small className="mt-0.5 block font-mono text-[9px] text-slate-400 dark:text-slate-500">

@@ -20,7 +20,7 @@ export const repositoryUpdateInput = z.object({
 export const projectInput = z.object({ name, repositories: z.array(repositoryInput).min(1).max(20) }).strict();
 export const DEFAULT_ENVIRONMENT = 'default';
 export const environmentName = z.string().trim().min(1).max(40);
-export const environmentToggleInput = z.object({ name: environmentName, enabled: z.boolean() }).strict();
+export const resourceToggleInput = z.object({ enabled: z.boolean() }).strict();
 const target = { name, host, port, username: name, environment: environmentName.default(DEFAULT_ENVIRONMENT) };
 const sqlTarget = { ...target, via: z.uuid().optional(), database: name };
 const redisTarget = { name, host, port, username: name.optional(), db: z.number().int().min(0).max(9999).optional(), via: z.uuid().optional(), environment: environmentName.default(DEFAULT_ENVIRONMENT) };
@@ -63,7 +63,7 @@ export const AGENT_ENGINES = ['claude', 'codeai'] as const;
 export type AgentEngineId = typeof AGENT_ENGINES[number];
 export const RUN_MODES = ['incident', 'general'] as const;
 export type RunMode = typeof RUN_MODES[number];
-export const runInput = z.object({ projectId: z.uuid(), symptom: z.string().trim().min(1).max(4000), modelConsent: z.literal(true), scenarioId: z.string().regex(/^[a-z0-9-]+$/).optional(), engine: z.enum(AGENT_ENGINES).optional(), mode: z.enum(RUN_MODES).optional(), environment: environmentName.optional(), environments: z.array(environmentName).min(1).max(20).optional() }).strict();
+export const runInput = z.object({ projectId: z.uuid(), symptom: z.string().trim().min(1).max(4000), modelConsent: z.literal(true), scenarioId: z.string().regex(/^[a-z0-9-]+$/).optional(), engine: z.enum(AGENT_ENGINES).optional(), mode: z.enum(RUN_MODES).optional(), environment: environmentName.default(DEFAULT_ENVIRONMENT) }).strict();
 export const runFollowupInput = z.object({ message: z.string().trim().min(1).max(4000) }).strict();
 export const REDIS_READ_COMMANDS = ['SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'GET', 'MGET', 'GETRANGE', 'TYPE', 'TTL', 'PTTL', 'STRLEN', 'EXISTS', 'HGET', 'HMGET', 'HLEN', 'LLEN', 'LRANGE', 'SCARD', 'SISMEMBER', 'ZCARD', 'ZSCORE', 'ZRANGE', 'XLEN', 'XRANGE', 'SLOWLOG', 'DBSIZE', 'MEMORY'] as const;
 export const TOOL_OPERATIONS = ['inventory', 'repo_search', 'repo_read', 'repo_diff', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read'] as const;
@@ -85,15 +85,14 @@ export const reportSchema = z.object({ findings: z.array(z.object({ cause: z.str
 export type ChangeDraft = z.infer<typeof changeDraftSchema>;
 export const TOOL_NAME = 'mcp__ops_diagnostic__collect';
 export type ToolInput = z.infer<typeof toolInput>;
-export type Resource = z.infer<typeof resourceInput> & { id: string };
+export type Resource = z.infer<typeof resourceInput> & { id: string; enabled?: boolean };
 export type Repository = z.infer<typeof repositoryInput> & { id: string; enabled?: boolean };
-export type Project = { id: string; name: string; repositories: Repository[]; resources: Resource[]; disabledEnvironments?: string[] };
+export type Project = { id: string; name: string; repositories: Repository[]; resources: Resource[] };
+export const isResourceEnabled = (resource: Resource) => resource.enabled !== false;
 export const isRepositoryEnabled = (repository: Repository) => repository.enabled !== false;
 export const projectEnvironmentNames = (project: Pick<Project, 'resources'>) =>
   [DEFAULT_ENVIRONMENT, ...Array.from(new Set(project.resources.map(resource => resource.environment ?? DEFAULT_ENVIRONMENT)))
     .filter(group => group !== DEFAULT_ENVIRONMENT).sort()];
-export const runEnvironments = (run: Pick<Run, 'environments' | 'environment'>) =>
-  run.environments?.length ? run.environments : [run.environment ?? DEFAULT_ENVIRONMENT];
 export type Report = z.infer<typeof reportSchema>;
 /** 一次模型调用的用量快照。上下文占用 = inputTokens + cacheReadTokens + cacheWriteTokens。 */
 export type UsageSnapshot = { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
@@ -114,7 +113,7 @@ export type DiagnosticEvent = { seq: number; at: string } & (
   { type: 'usage'; usage: UsageSnapshot }
 );
 export type Evaluation = { passed: boolean; rootCauseMatched: boolean; evidenceMatched: boolean; details: string[] };
-export type Run = { id: string; projectId: string; symptom: string; engine: string; mode?: RunMode; environment?: string; environments?: string[]; scenarioId?: string; evaluation?: Evaluation; createdAt: string; status: RunStatus; events: DiagnosticEvent[]; turns?: ConversationTurn[] };
+export type Run = { id: string; projectId: string; symptom: string; engine: string; mode?: RunMode; environment?: string; scenarioId?: string; evaluation?: Evaluation; createdAt: string; status: RunStatus; events: DiagnosticEvent[]; turns?: ConversationTurn[] };
 export type RunSummary = Omit<Run, 'events'> & { eventCount: number; usage: UsageTotals };
 export type DiagnosticScenario = { id: string; title: string; description: string; symptoms: string[]; rootCauseTerms: string[][]; evidence: string[]; rootCause: string };
 export type TestEnvironmentStatus = { running: boolean; projectId?: string; resources: string[] };

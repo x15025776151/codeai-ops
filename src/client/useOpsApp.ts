@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   DEFAULT_ENVIRONMENT,
   projectEnvironmentNames,
-  runEnvironments,
   runInput,
   type AgentEngineId,
   type DiagnosticEvent,
@@ -62,17 +61,15 @@ export function useOpsApp() {
   const [engineDefault, setEngineDefault] = useState<AgentEngineId>('codeai');
   const [engine, setEngine] = useState<AgentEngineId>('codeai');
   const [mode, setMode] = useState<RunMode>('incident');
-  const [selectedEnvironments, setSelectedEnvironments] = useState<string[]>([]);
+  const [environment, setEnvironment] = useState(DEFAULT_ENVIRONMENT);
   const [modelApiKey, setModelApiKey] = useState('');
   const [modelBusy, setModelBusy] = useState(false);
   const [modelMessage, setModelMessage] = useState('');
   const [sessionPage, setSessionPage] = useState(1);
   const project = projects.find(item => item.id === selected);
   const projectEnvironments = project ? projectEnvironmentNames(project) : [DEFAULT_ENVIRONMENT];
-  const enabledEnvironments = projectEnvironments.filter(group => !(project?.disabledEnvironments ?? []).includes(group));
-  const enabledEnvironmentsKey = JSON.stringify(enabledEnvironments);
-  const activeEnvironments = run ? runEnvironments(run) : selectedEnvironments;
-  const environmentResources = (project?.resources ?? []).filter(resource => activeEnvironments.includes(resource.environment ?? DEFAULT_ENVIRONMENT));
+  const activeEnvironment = run?.environment ?? environment;
+  const environmentResources = (project?.resources ?? []).filter(resource => (resource.environment ?? DEFAULT_ENVIRONMENT) === activeEnvironment && resource.enabled !== false);
   const activeMode: RunMode = run ? (run.mode ?? 'incident') : mode;
   const general = activeMode === 'general';
   const projectSessions = sessions.filter(item => item.projectId === selected);
@@ -83,13 +80,7 @@ export function useOpsApp() {
   async function refresh() { setProjects(await request<Project[]>('/api/v1/projects')); }
   useEffect(() => { void refresh().catch(reason => setError(reason.message)); }, []);
   useEffect(() => { setSessionPage(1); }, [selected]);
-  useEffect(() => {
-    setSelectedEnvironments(previous => {
-      const kept = previous.filter(group => enabledEnvironments.includes(group));
-      if (kept.length) return kept.length === previous.length ? previous : kept;
-      return enabledEnvironments;
-    });
-  }, [selected, enabledEnvironmentsKey]);
+  useEffect(() => { if (!projectEnvironments.includes(environment)) setEnvironment(DEFAULT_ENVIRONMENT); }, [project, environment]);
   useEffect(() => { void request<RunSummary[]>('/api/v1/runs').then(setSessions).catch(reason => setError(reason.message)); }, [run?.id, run?.status]);
   useEffect(() => { void request<PublicModelConfig>('/api/v1/model-config').then(setModelConfig).catch(reason => setError(reason.message)); }, []);
   useEffect(() => { void request<{ default: AgentEngineId }>('/api/v1/agent-engine').then(result => { setEngineDefault(result.default); setEngine(result.default); }).catch(reason => setError(reason.message)); }, []);
@@ -165,7 +156,7 @@ export function useOpsApp() {
   async function startDiagnosis(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError(''); setEvents([]);
     try {
-      const input = runInput.parse({ projectId: selected, symptom, modelConsent, engine, mode, environments: selectedEnvironments.filter(group => enabledEnvironments.includes(group)) });
+      const input = runInput.parse({ projectId: selected, symptom, modelConsent, engine, mode, environment });
       const created = await request<Run>('/api/v1/runs', { method: 'POST', body: JSON.stringify(input) });
       setRun(created); setSymptom(''); setModelConsent(false); setEvents(created.events); setFollowup('');
     } catch (reason) { setError(String(reason)); setBusy(false); }
@@ -224,9 +215,9 @@ export function useOpsApp() {
       await refresh();
     } catch (reason) { setError(String(reason)); }
   }
-  async function toggleEnvironment(projectId: string, name: string, enabled: boolean) {
+  async function toggleResource(projectId: string, resourceId: string, enabled: boolean) {
     try {
-      await request(`/api/v1/projects/${projectId}/environments`, { method: 'PATCH', body: JSON.stringify({ name, enabled }) });
+      await request(`/api/v1/projects/${projectId}/resources/${resourceId}`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
       await refresh();
     } catch (reason) { setError(String(reason)); }
   }
@@ -254,7 +245,7 @@ export function useOpsApp() {
       setSelected(saved.projectId);
       setEngine(saved.engine === 'codeai' ? 'codeai' : 'claude');
       setMode(saved.mode ?? 'incident');
-      setSelectedEnvironments(runEnvironments(saved));
+      setEnvironment(saved.environment ?? DEFAULT_ENVIRONMENT);
       setRun(saved); setEvents(saved.events); setFollowup(''); setError('');
       setBusy(saved.status === 'running');
     } catch (reason) { setError(String(reason)); }
@@ -316,14 +307,14 @@ export function useOpsApp() {
     sessions, showModelSettings, setShowModelSettings,
     section, setSection, modelConfig, setModelConfig,
     engineDefault, engine, setEngine, mode, setMode,
-    selectedEnvironments, setSelectedEnvironments, projectEnvironments, enabledEnvironments, activeEnvironments, environmentResources,
+    environment, setEnvironment, projectEnvironments, activeEnvironment, environmentResources,
     modelApiKey, setModelApiKey, modelBusy, modelMessage,
     setModelMessage, sessionPage, setSessionPage,
     project, activeMode, general,
     projectSessions, sessionPageCount, currentSessionPage, sessionItems,
     addRepository, pickRepositoryDirectory, startDiagnosis,
     openRepositoryManagement, inspectRepository, removeResource, removeProject,
-    removeRepository, updateRepository, toggleRepository, toggleEnvironment, applySuggestion, cancel,
+    removeRepository, updateRepository, toggleRepository, toggleResource, applySuggestion, cancel,
     sendFollowup, openConversation, newConversation,
     removeSession, saveModelConfig, testModelConfig, exportMarkdown,
   };

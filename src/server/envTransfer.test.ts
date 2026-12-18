@@ -179,7 +179,7 @@ test('applyEnvBundle restores in-memory state when persist fails', async () => {
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
 
-test('env bundle round-trips disabled environments and repository enabled flags', async () => {
+test('env bundle round-trips resource and repository enabled flags', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-env-toggle-'));
   try {
     const source = project('p-toggle', {
@@ -187,12 +187,11 @@ test('env bundle round-trips disabled environments and repository enabled flags'
         { id: 'r-on', name: 'repo-on', path: '/ok/repo-on' },
         { id: 'r-off', name: 'repo-off', path: '/ok/repo-off', enabled: false },
       ],
-      resources: [runtimeResource('res-toggle')],
-      disabledEnvironments: ['prod'],
+      resources: [{ ...runtimeResource('res-toggle'), enabled: false }],
     });
     const { store } = memoryStore();
     const bundle = await buildEnvBundle({ projects: [source], secrets: store, modelConfig: fakeModelConfig, includeModelConfig: false, includeSecrets: false });
-    assert.deepEqual(bundle.projects[0].disabledEnvironments, ['prod']);
+    assert.equal(bundle.projects[0].resources[0].enabled, false);
     assert.equal(bundle.projects[0].repositories.find(item => item.id === 'r-off')?.enabled, false);
     assert.equal(bundle.projects[0].repositories.find(item => item.id === 'r-on')?.enabled, undefined);
 
@@ -204,7 +203,7 @@ test('env bundle round-trips disabled environments and repository enabled flags'
       resolveRepo: async input => input,
     });
     const applied = existing.projects.get('p-toggle')!;
-    assert.deepEqual(applied.disabledEnvironments, ['prod']);
+    assert.equal(applied.resources[0].enabled, false);
     assert.equal(applied.repositories.find(item => item.id === 'r-off')?.enabled, false);
 
     const legacyBundle: EnvBundle = {
@@ -219,7 +218,6 @@ test('env bundle round-trips disabled environments and repository enabled flags'
       resolveRepo: async input => input,
     });
     const legacyApplied = legacyExisting.projects.get('p-legacy')!;
-    assert.deepEqual(legacyApplied.disabledEnvironments, []);
     assert.equal(legacyApplied.repositories[0].enabled, undefined);
   } finally {
     await rm(dataDir, { recursive: true, force: true });

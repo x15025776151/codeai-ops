@@ -21,6 +21,7 @@ const PUBLIC_KEYS: Record<Resource['kind'], readonly string[]> = {
 export function publicResource(resource: Resource) {
   const view: Record<string, unknown> = {};
   for (const key of PUBLIC_KEYS[resource.kind]) view[key] = (resource as unknown as Record<string, unknown>)[key];
+  if (resource.enabled !== undefined) view.enabled = resource.enabled;
   return view;
 }
 

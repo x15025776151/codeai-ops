@@ -59,7 +59,6 @@ const envBundleSchema = z.object({
     name: z.string().min(1).max(120),
     repositories: z.array(repositoryBundleSchema),
     resources: z.array(z.record(z.string(), z.unknown())),
-    disabledEnvironments: z.array(z.string()).optional(),
   })),
   modelConfig: z.object({ provider: z.string().min(1).max(120), baseUrl: z.string().min(1).max(500), model: z.string().min(1).max(180) }).optional(),
   secrets: z.object({ encrypted: z.literal(true), data: z.string().min(1) }).optional(),
@@ -95,7 +94,6 @@ export async function buildEnvBundle(options: {
       ...(repository.enabled !== undefined ? { enabled: repository.enabled } : {}),
     })),
     resources: project.resources.map(resource => ({ ...resource }) as Record<string, unknown>),
-    disabledEnvironments: project.disabledEnvironments ?? [],
   }));
   const model = options.includeModelConfig ? await options.modelConfig.read() : undefined;
   const modelConfig = model?.stored ? { provider: model.stored.provider, baseUrl: model.stored.baseUrl, model: model.stored.model } : undefined;
@@ -197,15 +195,15 @@ export async function applyEnvBundle(options: {
     }
     const resources: Resource[] = [];
     for (const rawResource of rawProject.resources) {
-      const { id, ...config } = rawResource;
+      const { id, enabled, ...config } = rawResource;
       const parsed = resourceInput.safeParse(config);
       if (!parsed.success) {
         warnings.push(`项目「${rawProject.name}」中有一项环境资源格式无效，已跳过`);
         continue;
       }
-      resources.push({ ...parsed.data, id: typeof id === 'string' && id ? id : randomUUID() } as Resource);
+      resources.push({ ...parsed.data, ...(typeof enabled === 'boolean' ? { enabled } : {}), id: typeof id === 'string' && id ? id : randomUUID() } as Resource);
     }
-    imported.push({ id: rawProject.id, name: rawProject.name, repositories, resources, disabledEnvironments: rawProject.disabledEnvironments ?? [] });
+    imported.push({ id: rawProject.id, name: rawProject.name, repositories, resources });
   }
 
   const { existing } = options;
