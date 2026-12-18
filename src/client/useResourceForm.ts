@@ -23,6 +23,9 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [resourceWorkloads, setResourceWorkloads] = useState('');
   const [resourceApi, setResourceApi] = useState<K8sApiType>('dashboard');
   const [resourceLogFiles, setResourceLogFiles] = useState('');
+  const [resourceDockerTransport, setResourceDockerTransport] = useState<'socket' | 'tcp'>('socket');
+  const [resourceSocketPath, setResourceSocketPath] = useState('/var/run/docker.sock');
+  const [resourceContainers, setResourceContainers] = useState('');
   const [resourceTlsServerName, setResourceTlsServerName] = useState('');
   const [resourceCaCert, setResourceCaCert] = useState('');
   const [resourceName, setResourceName] = useState('');
@@ -42,6 +45,27 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [resourceGroup, setResourceGroup] = useState(DEFAULT_ENVIRONMENT);
 
   function buildConfig() {
+    if (resourceKind === 'docker') {
+      const common = {
+        kind: 'docker' as const,
+        name: resourceName,
+        containers: resourceContainers.split(/[,\s]+/).map(item => item.trim()).filter(Boolean),
+        environment: resourceGroup.trim() || DEFAULT_ENVIRONMENT,
+        ...(via ? { via } : {}),
+      };
+      if (resourceDockerTransport === 'socket') {
+        return { ...common, transport: 'socket' as const, socketPath: resourceSocketPath.trim() || '/var/run/docker.sock' };
+      }
+      return {
+        ...common,
+        transport: 'tcp' as const,
+        host: resourceHost,
+        port: resourcePort,
+        scheme: resourceScheme,
+        ...(resourceTlsServerName.trim() ? { tlsServerName: resourceTlsServerName.trim() } : {}),
+        ...(resourceCaCert.trim() ? { caCert: resourceCaCert.trim() } : {}),
+      };
+    }
     const base = { kind: resourceKind, name: resourceName, host: resourceHost, port: resourcePort, environment: resourceGroup.trim() || DEFAULT_ENVIRONMENT };
     if (resourceKind === 'kubernetes') {
       return {
@@ -81,12 +105,14 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     setResourceProvider('go-pprof'); setResourceScheme('http'); setResourceBasePath('/debug/pprof'); setResourceAuth('none');
     setResourceNamespace('default'); setResourceWorkloads(''); setResourceTlsServerName(''); setResourceCaCert('');
     setResourceApi('dashboard'); setResourceLogFiles('');
+    setResourceDockerTransport('socket'); setResourceSocketPath('/var/run/docker.sock'); setResourceContainers('');
     setResourceGroup(DEFAULT_ENVIRONMENT);
   }
   function editResource(resource: Resource) {
     resetResourceForm();
     setEditingResource(resource);
-    setResourceKind(resource.kind); setResourceName(resource.name); setResourceHost(resource.host); setResourcePort(resource.port);
+    setResourceKind(resource.kind); setResourceName(resource.name);
+    if ('host' in resource) { setResourceHost(resource.host); setResourcePort(resource.port); }
     setResourceGroup(resource.environment ?? DEFAULT_ENVIRONMENT);
     setResourceUser('username' in resource ? resource.username ?? '' : '');
     setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' ? '' : resource.via ?? '');
@@ -100,6 +126,17 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       setResourceWorkloads(resource.workloads.join(', '));
       setResourceLogFiles((resource.logFiles ?? []).join('\n'));
       setResourceTlsServerName(resource.tlsServerName ?? ''); setResourceCaCert(resource.caCert ?? '');
+    }
+    if (resource.kind === 'docker') {
+      setResourceDockerTransport(resource.transport);
+      if (resource.transport === 'socket') {
+        setResourceSocketPath(resource.socketPath);
+        setResourcePort(2375);
+      } else {
+        setResourceScheme(resource.scheme);
+        setResourceTlsServerName(resource.tlsServerName ?? ''); setResourceCaCert(resource.caCert ?? '');
+      }
+      setResourceContainers(resource.containers.join(', '));
     }
     setResourceSecret(''); setResourceValidation('');
   }
@@ -136,6 +173,9 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     resourceWorkloads, setResourceWorkloads,
     resourceApi, setResourceApi,
     resourceLogFiles, setResourceLogFiles,
+    resourceDockerTransport, setResourceDockerTransport,
+    resourceSocketPath, setResourceSocketPath,
+    resourceContainers, setResourceContainers,
     resourceTlsServerName, setResourceTlsServerName,
     resourceCaCert, setResourceCaCert,
     resourceName, setResourceName,

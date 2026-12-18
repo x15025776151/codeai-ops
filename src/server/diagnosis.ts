@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, isRepositoryEnabled, isResourceEnabled, reportSchema, toolInput } from '../shared/contracts.js';
 import { RUNTIME_PROVIDERS } from '../shared/runtime.js';
 import { k8sReadActionNames } from '../shared/kubernetes.js';
+import { dockerReadActionNames } from '../shared/docker.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import { resolveResourceId } from './collectors/index.js';
 import { repoCollector } from './collectors/repo.js';
@@ -76,16 +77,25 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     ...(repository.productionCommit ? { productionCommit: repository.productionCommit } : {}),
   }));
   const inventory = scopedProject.resources.map(resource => {
-    const base = { id: resource.id, kind: resource.kind, name: resource.name, environment: resource.environment ?? DEFAULT_ENVIRONMENT, host: resource.host, port: resource.port };
-    if (resource.kind === 'ssh') return { ...base, logs: resource.logs, units: resource.units };
-    if (resource.kind === 'runtime') return { ...base, provider: resource.provider, scheme: resource.scheme, basePath: resource.basePath, auth: resource.auth, actions: RUNTIME_PROVIDERS[resource.provider].actions.map(action => action.name) };
+    const base = { id: resource.id, kind: resource.kind, name: resource.name, environment: resource.environment ?? DEFAULT_ENVIRONMENT };
+    if (resource.kind === 'docker') {
+      return {
+        ...base, transport: resource.transport,
+        ...(resource.transport === 'socket' ? { socketPath: resource.socketPath } : { scheme: resource.scheme }),
+        ...(resource.via ? { via: resource.via } : {}),
+        containers: resource.containers, actions: dockerReadActionNames(),
+      };
+    }
+    const scoped = { ...base, host: resource.host, port: resource.port };
+    if (resource.kind === 'ssh') return { ...scoped, logs: resource.logs, units: resource.units };
+    if (resource.kind === 'runtime') return { ...scoped, provider: resource.provider, scheme: resource.scheme, basePath: resource.basePath, auth: resource.auth, actions: RUNTIME_PROVIDERS[resource.provider].actions.map(action => action.name) };
     if (resource.kind === 'kubernetes') {
       const api = resource.api ?? 'dashboard';
       const logFiles = resource.logFiles ?? [];
-      return { ...base, api, scheme: resource.scheme, basePath: resource.basePath, namespace: resource.namespace, workloads: resource.workloads, logFiles, execAvailable: api === 'apiserver' && logFiles.length > 0, actions: k8sReadActionNames() };
+      return { ...scoped, api, scheme: resource.scheme, basePath: resource.basePath, namespace: resource.namespace, workloads: resource.workloads, logFiles, execAvailable: api === 'apiserver' && logFiles.length > 0, actions: k8sReadActionNames() };
     }
-    if (resource.kind === 'redis') return { ...base, db: resource.db ?? 0 };
-    return { ...base, database: resource.database };
+    if (resource.kind === 'redis') return { ...scoped, db: resource.db ?? 0 };
+    return { ...scoped, database: resource.database };
   });
   const mode = run.mode ?? 'incident';
   const previousTurns = run.turns ?? [];

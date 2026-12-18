@@ -22,14 +22,14 @@ test('resource edit preserves identity and blank password while validating candi
   const { database, project, secrets, credentials } = fixture();
   let saved = false;
   await saveResource(project, { ...database, host: 'new-host' }, '', secrets, async () => { saved = true; }, async (_project, candidate, secret) => {
-    assert.equal(candidate.host, 'new-host');
+    assert.equal('host' in candidate && candidate.host, 'new-host');
     assert.equal(secret, 'db-password');
-    assert.equal(project.resources[1].host, 'mysql');
+    assert.equal('host' in project.resources[1] && project.resources[1].host, 'mysql');
     return { status: 'available', detail: 'connected' };
   });
   assert.equal(saved, true);
   assert.equal(project.resources[1].id, database.id);
-  assert.equal(project.resources[1].host, 'new-host');
+  assert.equal('host' in project.resources[1] && project.resources[1].host, 'new-host');
   assert.equal(credentials.get('db'), 'db-password');
 });
 
@@ -38,7 +38,7 @@ test('SSH edit checks dependent resources using candidate host and password befo
   const checked: string[] = [];
   await saveResource(project, { ...ssh, host: 'new-host' }, 'new-password', secrets, async () => undefined, async (candidateProject, resource, _password, candidateSecrets) => {
     checked.push(resource.id);
-    assert.equal(candidateProject.resources[0].host, 'new-host');
+    assert.equal('host' in candidateProject.resources[0] && candidateProject.resources[0].host, 'new-host');
     assert.equal(await candidateSecrets.get('ssh'), 'new-password');
     assert.equal(credentials.get('ssh'), 'old-password');
     return { status: 'available', detail: 'connected' };

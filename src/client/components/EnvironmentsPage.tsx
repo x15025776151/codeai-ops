@@ -12,6 +12,7 @@ const KIND_BADGE: Record<Resource['kind'], string> = {
   redis: 'bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400',
   runtime: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400',
   kubernetes: 'bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400',
+  docker: 'bg-cyan-50 text-cyan-600 dark:bg-cyan-500/10 dark:text-cyan-400',
 };
 
 const VALIDATION_KEYS: Record<string, string> = {
@@ -43,6 +44,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
           const formOpen = ops.environmentFormProject === item.id;
           const groups = ['default', ...Array.from(new Set(item.resources.map(resource => resource.environment ?? 'default'))).filter(group => group !== 'default').sort()];
           const selectedGroup = ops.resourceGroup.trim() || 'default';
+          const dockerSocket = ops.resourceKind === 'docker' && ops.resourceDockerTransport === 'socket';
           return (
             <article key={item.id} className={`${card} min-w-0 p-4`}>
               <h3 className="truncate text-sm font-semibold text-slate-800 dark:text-slate-200">{item.name}</h3>
@@ -76,7 +78,9 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                               )}
                             </b>
                             <small className="block truncate font-mono text-[10px] text-slate-400 dark:text-slate-500">
-                              {resource.host}:{resource.port} · {t('ops.common.connected')}
+                              {resource.kind === 'docker' && resource.transport === 'socket'
+                                ? `${resource.socketPath}${resource.via ? ` · ${t('ops.environments.dockerViaSshTag')}` : ''}`
+                                : `${resource.host}:${resource.port}`} · {t('ops.common.connected')}
                             </small>
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
@@ -155,8 +159,9 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       onChange={event => {
                         const next = event.target.value as typeof ops.resourceKind;
                         ops.setResourceKind(next);
-                        ops.setResourcePort(next === 'mysql' ? 3306 : next === 'postgresql' ? 5432 : next === 'redis' ? 6379 : next === 'runtime' ? 6060 : next === 'kubernetes' ? 443 : 22);
+                        ops.setResourcePort(next === 'mysql' ? 3306 : next === 'postgresql' ? 5432 : next === 'redis' ? 6379 : next === 'runtime' ? 6060 : next === 'kubernetes' ? 443 : next === 'docker' ? 2375 : 22);
                         if (next === 'kubernetes') { ops.setResourceScheme('https'); ops.setResourceBasePath(''); }
+                        if (next === 'docker') { ops.setResourceDockerTransport('socket'); ops.setResourceScheme('http'); ops.setResourceSocketPath('/var/run/docker.sock'); ops.setResourceContainers(''); }
                         ops.setVia('');
                         ops.setResourceValidation('');
                       }}
@@ -167,6 +172,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       <option value="redis">{t('ops.environments.kindRedis')}</option>
                       <option value="runtime">{t('ops.environments.kindRuntime')}</option>
                       <option value="kubernetes">{t('ops.environments.kindKubernetes')}</option>
+                      <option value="docker">{t('ops.environments.kindDocker')}</option>
                     </select>
 
                     <div className="md:col-span-2">
@@ -184,21 +190,25 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       <p className={`${hint} mt-1`}>{t('ops.environments.environmentHelp')}</p>
                     </div>
 
-                    <input aria-label={t('ops.environments.name')} className={input} placeholder={t('ops.environments.name')} value={ops.resourceName} onChange={event => ops.setResourceName(event.target.value)} required />
-                    <input aria-label={t('ops.environments.host')} className={input} placeholder={t('ops.environments.host')} value={ops.resourceHost} onChange={event => ops.setResourceHost(event.target.value)} required />
-                    <div className="grid grid-cols-[92px_minmax(0,1fr)] gap-2.5">
-                      <input aria-label={t('ops.environments.port')} className={input} type="number" min="1" max="65535" value={ops.resourcePort} onChange={event => ops.setResourcePort(Number(event.target.value))} required />
-                      {ops.resourceKind !== 'kubernetes' && (
-                        <input
-                          aria-label={t('ops.environments.username')}
-                          className={input}
-                          placeholder={ops.resourceKind === 'redis' ? t('ops.environments.usernameRedis') : ops.resourceKind === 'runtime' ? t('ops.environments.usernameRuntime') : t('ops.environments.username')}
-                          value={ops.resourceUser}
-                          onChange={event => ops.setResourceUser(event.target.value)}
-                          required={ops.resourceKind !== 'redis' && !(ops.resourceKind === 'runtime' && ops.resourceAuth !== 'basic')}
-                        />
-                      )}
-                    </div>
+                    <input aria-label={t('ops.environments.name')} className={`${input} ${dockerSocket ? 'md:col-span-2' : ''}`} placeholder={t('ops.environments.name')} value={ops.resourceName} onChange={event => ops.setResourceName(event.target.value)} required />
+                    {!dockerSocket && (
+                      <input aria-label={t('ops.environments.host')} className={input} placeholder={t('ops.environments.host')} value={ops.resourceHost} onChange={event => ops.setResourceHost(event.target.value)} required />
+                    )}
+                    {!dockerSocket && (
+                      <div className={`grid gap-2.5 ${ops.resourceKind === 'docker' ? '' : 'grid-cols-[92px_minmax(0,1fr)]'}`}>
+                        <input aria-label={t('ops.environments.port')} className={input} type="number" min="1" max="65535" value={ops.resourcePort} onChange={event => ops.setResourcePort(Number(event.target.value))} required />
+                        {ops.resourceKind !== 'kubernetes' && ops.resourceKind !== 'docker' && (
+                          <input
+                            aria-label={t('ops.environments.username')}
+                            className={input}
+                            placeholder={ops.resourceKind === 'redis' ? t('ops.environments.usernameRedis') : ops.resourceKind === 'runtime' ? t('ops.environments.usernameRuntime') : t('ops.environments.username')}
+                            value={ops.resourceUser}
+                            onChange={event => ops.setResourceUser(event.target.value)}
+                            required={ops.resourceKind !== 'redis' && !(ops.resourceKind === 'runtime' && ops.resourceAuth !== 'basic')}
+                          />
+                        )}
+                      </div>
+                    )}
 
                     {ops.resourceKind === 'redis' && (
                       <div className="md:col-span-2">
@@ -207,7 +217,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       </div>
                     )}
 
-                    {(ops.resourceKind !== 'runtime' || ops.resourceAuth !== 'none') && (
+                    {(ops.resourceKind !== 'runtime' || ops.resourceAuth !== 'none') && ops.resourceKind !== 'docker' && (
                       <input
                         aria-label={t('ops.environments.secret')}
                         autoComplete="new-password"
@@ -282,6 +292,89 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                         )}
                         <textarea aria-label={t('ops.environments.kubernetesCaCert')} className={`${textarea} min-h-20 font-mono md:col-span-2`} placeholder={t('ops.environments.kubernetesCaCert')} value={ops.resourceCaCert} onChange={event => ops.setResourceCaCert(event.target.value)} />
                         <p className={`${hint} md:col-span-2`}>{t('ops.environments.kubernetesCaCertHelp')}</p>
+                      </>
+                    ) : ops.resourceKind === 'docker' ? (
+                      <>
+                        <label className={`${label} space-y-1.5 md:col-span-2`}>
+                          <span>{t('ops.environments.dockerTransport')}</span>
+                          <select
+                            aria-label={t('ops.environments.dockerTransport')}
+                            className={input}
+                            value={ops.resourceDockerTransport}
+                            onChange={event => {
+                              const next = event.target.value as 'socket' | 'tcp';
+                              ops.setResourceDockerTransport(next);
+                              if (next === 'tcp' && ops.resourcePort === 22) ops.setResourcePort(2375);
+                              ops.setResourceValidation('');
+                            }}
+                          >
+                            <option value="socket">{t('ops.environments.dockerTransportSocket')}</option>
+                            <option value="tcp">{t('ops.environments.dockerTransportTcp')}</option>
+                          </select>
+                        </label>
+
+                        {dockerSocket ? (
+                          <>
+                            <input
+                              aria-label={t('ops.environments.dockerSocketPath')}
+                              className={`${input} font-mono md:col-span-2`}
+                              placeholder={t('ops.environments.dockerSocketPath')}
+                              value={ops.resourceSocketPath}
+                              onChange={event => ops.setResourceSocketPath(event.target.value)}
+                              required
+                            />
+                            <p className={`${hint} md:col-span-2`}>{t('ops.environments.dockerSocketPathHelp')}</p>
+                          </>
+                        ) : (
+                          <>
+                            <select aria-label={t('ops.environments.scheme')} className={input} value={ops.resourceScheme} onChange={event => ops.setResourceScheme(event.target.value as 'http' | 'https')}>
+                              <option value="http">http</option>
+                              <option value="https">https</option>
+                            </select>
+                            {ops.resourceScheme === 'https' && (
+                              <>
+                                <input aria-label={t('ops.environments.dockerTlsServerName')} className={input} placeholder={t('ops.environments.dockerTlsServerName')} value={ops.resourceTlsServerName} onChange={event => ops.setResourceTlsServerName(event.target.value)} />
+                                <textarea
+                                  aria-label={t('ops.environments.dockerCaCert')}
+                                  className={`${textarea} min-h-20 font-mono md:col-span-2`}
+                                  placeholder={t('ops.environments.dockerCaCert')}
+                                  value={ops.resourceCaCert}
+                                  onChange={event => ops.setResourceCaCert(event.target.value)}
+                                />
+                                <p className={`${hint} md:col-span-2`}>{t('ops.environments.dockerCaCertHelp')}</p>
+                              </>
+                            )}
+                          </>
+                        )}
+
+                        <label className={`${label} space-y-1.5 md:col-span-2`}>
+                          <span>{t('ops.environments.dockerContainers')}</span>
+                          <input
+                            aria-label={t('ops.environments.dockerContainers')}
+                            className={input}
+                            placeholder={t('ops.environments.dockerContainersPlaceholder')}
+                            value={ops.resourceContainers}
+                            onChange={event => ops.setResourceContainers(event.target.value)}
+                          />
+                          <small className={hint}>{t('ops.environments.dockerContainersHelp')}</small>
+                        </label>
+
+                        <label className={`${label} space-y-1.5 md:col-span-2`}>
+                          <span>{t('ops.environments.connectionMode')}</span>
+                          <select
+                            className={input}
+                            value={ops.via ? `ssh:${ops.via}` : 'direct'}
+                            onChange={event => ops.setVia(event.target.value === 'direct' ? '' : event.target.value.slice(4))}
+                          >
+                            <option value="direct">{dockerSocket ? t('ops.environments.dockerDirectLocal') : t('ops.environments.dockerDirectTcp')}</option>
+                            {item.resources.filter(resource => resource.kind === 'ssh' && (resource.environment ?? 'default') === selectedGroup).map(resource => (
+                              <option key={resource.id} value={`ssh:${resource.id}`}>{t('ops.environments.viaSsh', { name: resource.name })}</option>
+                            ))}
+                          </select>
+                          <small className={hint}>{ops.via ? t('ops.environments.dockerViaSshHelp') : t('ops.environments.dockerDirectHelp')}</small>
+                        </label>
+
+                        <p className={`${hint} md:col-span-2`}>{t('ops.environments.dockerHelp')}</p>
                       </>
                     ) : (
                       <>

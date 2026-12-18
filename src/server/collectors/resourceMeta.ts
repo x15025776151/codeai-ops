@@ -6,6 +6,8 @@ import { Redis } from 'ioredis';
 import type { Project, Resource } from '../../shared/contracts.js';
 import { getRuntimeProvider } from '../runtimeProviders.js';
 import { validateKubernetesEndpoint, type K8sConnection } from '../kubernetesClient.js';
+import { validateDockerEndpoint } from '../dockerClient.js';
+import { openDockerConnection } from '../dockerConnection.js';
 import { openResourceConnection, type SecretStore } from './connection.js';
 
 /** 资源类型 → 对外展示字段表；新增资源类型只需补一行。 */
@@ -16,6 +18,7 @@ const PUBLIC_KEYS: Record<Resource['kind'], readonly string[]> = {
   redis: ['id', 'kind', 'name', 'host', 'port', 'username', 'via', 'db', 'environment'],
   runtime: ['id', 'kind', 'name', 'host', 'port', 'username', 'provider', 'scheme', 'basePath', 'auth', 'via', 'environment'],
   kubernetes: ['id', 'kind', 'name', 'host', 'port', 'api', 'scheme', 'basePath', 'namespace', 'workloads', 'logFiles', 'tlsServerName', 'caCert', 'environment'],
+  docker: ['id', 'kind', 'name', 'transport', 'host', 'port', 'scheme', 'socketPath', 'via', 'containers', 'tlsServerName', 'caCert', 'environment'],
 };
 
 export function publicResource(resource: Resource) {
@@ -67,6 +70,14 @@ const validators: { [K in Resource['kind']]: Validator<K> } = {
     };
     await validateKubernetesEndpoint(connection);
     return { status: 'available', detail: api === 'apiserver' ? 'kube-apiserver 认证与只读查询通过' : 'Kubernetes Dashboard 认证与只读查询通过' };
+  },
+  docker: async (project, resource, _secret, secrets, signal) => {
+    const signalWithTimeout = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
+    const { connection, close } = await openDockerConnection(project, resource, secrets, signalWithTimeout);
+    try {
+      const { version, apiVersion } = await validateDockerEndpoint(connection);
+      return { status: 'available', detail: `Docker Engine ${version}（API ${apiVersion}）只读连接验证通过` };
+    } finally { close(); }
   },
   mysql: (project, resource, secret, secrets, signal) => validateDatabase(project, resource, secret, secrets, signal),
   postgresql: (project, resource, secret, secrets, signal) => validateDatabase(project, resource, secret, secrets, signal),

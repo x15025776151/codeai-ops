@@ -62,7 +62,7 @@ export function readCommand(ssh: Client, command: string, signal: AbortSignal) {
     });
   });
 }
-async function localForward(ssh: Client, target: Resource, signal: AbortSignal): Promise<{ server: Server; host: string; port: number }> {
+async function localForward(ssh: Client, target: { host: string; port: number }, signal: AbortSignal): Promise<{ server: Server; host: string; port: number }> {
   signal.throwIfAborted();
   const server = createServer(socket => {
     ssh.forwardOut('127.0.0.1', 0, target.host, target.port, (error, channel) => {
@@ -83,8 +83,8 @@ async function localForward(ssh: Client, target: Resource, signal: AbortSignal):
   signal.addEventListener('abort', close, { once: true });
   return { server, host: '127.0.0.1', port: address.port };
 }
-export async function openResourceConnection(project: Project, resource: Exclude<Resource, Host>, secrets: SecretStore, signal: AbortSignal) {
-  const via = 'via' in resource ? resource.via : undefined;
+export async function openResourceConnection(project: Project, resource: { host: string; port: number; via?: string }, secrets: SecretStore, signal: AbortSignal) {
+  const via = resource.via;
   if (!via) {
     return { host: resource.host, port: resource.port, close: () => undefined };
   }
@@ -92,7 +92,7 @@ export async function openResourceConnection(project: Project, resource: Exclude
   if (!jump) throw new Error('所选 SSH 跳板机不存在，请重新选择');
   const ssh = await openSsh(jump, await secrets.get(jump.id), signal);
   try {
-    const tunnel = await localForward(ssh, resource, signal);
+    const tunnel = await localForward(ssh, { host: resource.host, port: resource.port }, signal);
     return { host: tunnel.host, port: tunnel.port, close: () => { tunnel.server.close(); ssh.destroy(); } };
   } catch (error) {
     ssh.destroy();

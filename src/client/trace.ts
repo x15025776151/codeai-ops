@@ -1,6 +1,6 @@
 import type { DiagnosticEvent, Resource, ToolInput } from '../shared/contracts.js';
 
-export type TraceCategory = 'repo' | 'host' | 'database' | 'redis' | 'runtime' | 'k8s' | 'other';
+export type TraceCategory = 'repo' | 'host' | 'database' | 'redis' | 'runtime' | 'k8s' | 'docker' | 'other';
 export type TraceStatus = 'running' | 'done' | 'error' | 'interrupted';
 type Operation = ToolInput['operation'];
 
@@ -26,10 +26,12 @@ export const OPERATION_META: Record<Operation, { label: string; category: TraceC
   runtime_read: { label: '读取运行时 profile', category: 'runtime', short: 'PPROF' },
   k8s_status: { label: '读取 Kubernetes 概览', category: 'k8s', short: 'K8S' },
   k8s_read: { label: '读取 Kubernetes 资源', category: 'k8s', short: 'K8S' },
+  docker_status: { label: '读取 Docker 概览', category: 'docker', short: 'DOCKER' },
+  docker_read: { label: '读取 Docker 资源', category: 'docker', short: 'DOCKER' },
 };
 
 export const CATEGORY_LABELS: Record<TraceCategory, string> = {
-  repo: '仓库', host: '主机', database: '数据库', redis: 'Redis', runtime: '运行时', k8s: 'Kubernetes', other: '采集',
+  repo: '仓库', host: '主机', database: '数据库', redis: 'Redis', runtime: '运行时', k8s: 'Kubernetes', docker: 'Docker', other: '采集',
 };
 
 export function operationMeta(operation: string) {

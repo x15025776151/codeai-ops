@@ -57,6 +57,20 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 - `logFiles`：每行一个容器内绝对路径，支持目录与 `*` / `?` 通配，仅 kube-apiserver 连接的 `filelogs` 动作使用。`filelogs <pod> <container> <path>` 通过 kube-apiserver 的 WebSocket exec（`v4.channel.k8s.io`）执行服务端固定的只读命令（`/bin/sh` 解析符号链接后校验位于白名单根目录下）：`<path>` 为具体文件时 `tail -n 200 | tail -c 32768`；`<path>` 为配置的目录、glob 条目的根目录，或带通配符的路径（归约到其目录层级）时列举目录中的常规文件（最多 50 个，返回 `files` 列表），再用列表中的具体文件路径调用 `filelogs` 读取。不接受任意命令；无 `tty`、无 `stdin`，输出尾部上限 32 KiB，15 秒超时。路径末尾的 `/` 会自动归一化（`/aegis/logs/` 等同于 `/aegis/logs`）；exec 成功结束时错误通道回传的 `Status: Success` 不视为失败。
 - `filelogs` 需要 Token 具备 `pods/exec` 的 `create` 权限；建议使用仅授权目标 namespace 内 `pods/exec create` 与上述只读权限的专用 ServiceAccount Token。容器需要存在 `/bin/sh`（distroless / scratch 镜像不支持），执行失败时错误通道消息与容器内 stderr 一并返回；文件不是常规文件时提示改传目录路径重新列举。
 
+## Docker 诊断
+
+在“环境管理”选择「Docker · Engine API」接入 Docker Engine。资源支持两种传输方式与可选范围过滤，保存前会请求 `GET /version` 校验连通性，失败不入库。
+
+- 连接方式（`transport`）：
+  - `socket`：通过 Unix socket 连接 Docker daemon，`socketPath` 默认 `/var/run/docker.sock`；Windows 下填写命名管道（如 `\\.\pipe\docker_engine`）。留空 SSH 跳板机表示本机 daemon；选择同资源组的 SSH 跳板机时，经 sshd 的 streamlocal 转发（`direct-streamlocal`）访问远端主机上的 socket，需要跳板机 sshd 允许 `AllowStreamLocalForwarding`。
+  - `tcp`：直连或经 SSH 跳板机连接 `host:port`（默认 `http`/2375），支持 `https` 与自签 CA（`caCert`）、TLS 主机名（`tlsServerName`）。v1 不支持 mTLS 客户端证书。
+- `containers`：可选容器名白名单（精确匹配完整容器名，最多 50 个，留空表示全部容器）。配置后 `docker_status`、`containers` 只返回这些容器，容器级动作对范围外容器直接拒绝。
+- Docker 资源无连接凭据，不需要填写密码或 Token。
+- Agent 只能调用固定只读动作：`docker_status`（连通性、Docker 版本、异常容器计数）与 `docker_read`（`containers`、`container <container>`、`logs <container> [lines]`、`stats <container>`、`top <container>`、`events [window]`、`images`）。路径与查询参数由服务端按固定模板拼接，模型无法注入任意命令、过滤条件或 URL；只发送 GET 请求，输出不包含容器环境变量（`Config.Env`），容器详情只保留 Compose 项目 / 服务标签。
+- 动作约束：`logs` 行数默认 200、上限 500，按容器是否 TTY 解复用 Docker 日志流，抓取 256 KiB、输出保留末尾 32 KiB；`events` 的 `window` 形如 `30m` / `1h`（默认 `1h`，最大 `24h`），返回最新 80 条容器事件；`top` 最多 50 行；`images` 最多 100 条；列表 JSON 上限 512 KiB，单请求 8 秒超时并拒绝 3xx 重定向。
+- 首版不开放：容器 exec / shell、start/stop/restart/kill/rm、pull/build/push、Compose 操作、容器创建、`/system/df` 全量扫描、`networks` / `volumes`，以及容器内日志文件读取（`filelogs`）。
+- 注意：Docker daemon 本身是 root 等价权限，`docker_status` / `containers` 对未设置 `containers` 范围的资源会列出 daemon 上全部容器。生产环境请限制 socket / TCP 暴露面，或填写 `containers` 范围。
+
 ## 模型兼容性
 
 默认 Agent 使用 CodeAI 引擎，模型请求采用 Anthropic Messages API。可使用 Anthropic 或兼容该协议的网关。OpenAI Chat Completions 专用端点当前不兼容。API Key 与 Base URL 从 CodeAI 主项目独立管理，不要求运行 CodeAI 服务。
@@ -81,6 +95,7 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 - SSH 主机密钥通过 SHA256 指纹验证。数据库、Redis 和运行时诊断端点可选择直连或通过配置的 SSH 主机转发。
 - 运行时诊断只暴露固定动作与固定 profile 路径，模型无法注入任意 URL、路径或查询参数；请求拒绝重定向以免认证头被带走，响应有字节上限，单次请求 8 秒超时，并沿用统一的脱敏与 8 KiB 证据截断。pprof 端点通常无认证，建议仅在内网或网关鉴权后暴露。
 - Kubernetes 诊断只调用固定只读 GET 路径（Dashboard 或 kube-apiserver）；`filelogs` 仅支持 kube-apiserver，经 WebSocket exec 执行服务端固定 `tail` / 目录列举命令，路径必须命中 `logFiles` 白名单且解析符号链接后不越出允许根目录，无 stdin/tty、15 秒超时、尾部 32 KiB 截断。动作与 Pod / 容器名称经正则白名单校验；请求拒绝重定向，单请求 8 秒超时并有字节上限（列表 JSON 512 KiB、日志抓取 256 KiB，日志摘要保留尾部 32 KiB），始终校验 TLS 证书（可选自签 CA），不回传 Token。Token 保存在系统密钥库。
+- Docker 诊断只调用固定只读 GET 路径（`/version`、`/containers/json`、`/containers/{id}/json|logs|stats|top`、`/events`、`/images/json`），不接受任意命令、过滤条件或写操作；容器名经正则校验并解析为真实容器名后校验 `containers` 白名单；请求拒绝重定向，单请求 8 秒超时并有字节上限（列表 JSON 512 KiB、日志抓取 256 KiB、日志输出保留尾部 32 KiB）；容器详情不输出环境变量；`https` 始终校验证书（可选自签 CA）；不回传凭据。
 - 配置变更仅输出操作草案，不会自动执行。
 
 ## CodeAI 集成

@@ -43,11 +43,16 @@ test('prompt lists configured repositories with descriptions and repoId guidance
 
 test('tool description and policy guide are aggregated from registered collectors', () => {
   const description = toolDescription();
-  for (const operation of ['inventory', 'repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'host_status', 'host_read', 'log_tail', 'journal_tail', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'filelogs']) {
+  for (const operation of ['inventory', 'repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'host_status', 'host_read', 'log_tail', 'journal_tail', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'filelogs', 'docker_status', 'docker_read']) {
     assert.match(description, new RegExp(operation), operation);
   }
   const guide = toolPolicyGuide();
-  for (const marker of ['host_read', 'sql_query', 'redis_read', 'runtime_read', 'list_logs']) assert.match(guide, new RegExp(marker), marker);
+  for (const marker of ['host_read', 'sql_query', 'redis_read', 'runtime_read', 'list_logs', 'docker_read']) assert.match(guide, new RegExp(marker), marker);
+});
+
+test('general mode offers Docker read-only tools', () => {
+  const prompt = buildPrompt({ mode: 'general', symptom: '容器为什么重启', repositories: [], environment: 'default', userMessage: '容器为什么重启', isFollowup: false, history: '', lastReport: null, previousEvidence: [] });
+  assert.match(prompt, /docker_status\/docker_read/);
 });
 
 test('general mode guides the agent to browse, search with filters and use git history operations', () => {

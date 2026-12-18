@@ -8,6 +8,7 @@ const ssh: Resource = { id: 'ssh', kind: 'ssh', name: 'host', host: '127.0.0.1',
 const mysql: Resource = { id: 'db', kind: 'mysql', name: 'orders', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders', environment: 'default' };
 const redis: Resource = { id: 'cache', kind: 'redis', name: 'cache', host: '127.0.0.1', port: 6379, environment: 'default' };
 const runtime: Resource = { id: 'go', kind: 'runtime', name: 'go-api', host: '127.0.0.1', port: 6060, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none', environment: 'default' };
+const docker: Resource = { id: 'dock', kind: 'docker', name: 'local-docker', transport: 'socket', socketPath: '/var/run/docker.sock', containers: [], environment: 'default' };
 
 test('collector registry dispatches remote operations by resource kind', () => {
   assert.equal(findRemoteCollector(ssh, 'host_read')?.id, 'ssh');
@@ -17,6 +18,10 @@ test('collector registry dispatches remote operations by resource kind', () => {
   assert.equal(findRemoteCollector(redis, 'redis_read')?.id, 'redis');
   assert.equal(findRemoteCollector(runtime, 'runtime_status')?.id, 'runtime');
   assert.equal(findRemoteCollector(redis, 'runtime_read'), undefined);
+  assert.equal(findRemoteCollector(docker, 'docker_status')?.id, 'docker');
+  assert.equal(findRemoteCollector(docker, 'docker_read')?.id, 'docker');
+  assert.equal(findRemoteCollector(docker, 'host_read'), undefined);
+  assert.equal(findRemoteCollector(ssh, 'docker_read'), undefined);
   const repo = COLLECTORS.find(collector => collector.id === 'repo');
   for (const operation of ['repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame'] as const) {
     assert.ok(repo?.operations.includes(operation), operation);
