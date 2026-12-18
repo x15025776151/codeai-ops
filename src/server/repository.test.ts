@@ -90,11 +90,14 @@ test('repository diff compares the production commit with HEAD and supports a pa
     const scoped = await diffSource(root, base, signal, 'src/app.js');
     assert.match(scoped, /src\/app\.js/);
     assert.doesNotMatch(scoped, /src\/other\.js/);
+    const byDirectory = await diffSource(root, base, signal, 'src/');
+    assert.match(byDirectory, /src\/app\.js/);
+    assert.match(byDirectory, /src\/other\.js/);
     const head = await gitOut(root, 'rev-parse', 'HEAD');
     assert.equal(await diffSource(root, head, signal), '生产 commit 与 HEAD 之间没有差异');
     await assert.rejects(diffSource(root, 'abcdef1234567', signal), /不存在于仓库历史中/);
     await assert.rejects(diffSource(root, 'not-a-sha', signal), /7–40/);
-    await assert.rejects(diffSource(root, base, signal, '../etc/passwd'), /不在可读取/);
+    await assert.rejects(diffSource(root, base, signal, '../etc/passwd'), /不在可读取.*（.+）/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

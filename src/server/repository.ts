@@ -148,10 +148,14 @@ export async function readSource(root: string, argument: string, signal: AbortSi
 }
 export async function diffSource(root: string, productionCommit: string, signal: AbortSignal, pathFilter?: string) {
   if (!/^[0-9a-fA-F]{7,40}$/.test(productionCommit)) throw new Error('生产 commit 必须是 7–40 位十六进制 SHA');
-  if (pathFilter !== undefined && !isSource(pathFilter)) throw new Error('diff 路径不在可读取的仓库源码范围内');
+  const filter = pathFilter?.trim().replace(/\/+$/, '') || undefined;
+  if (filter) {
+    const issue = directoryIssue(filter);
+    if (issue) throw new Error(`diff 路径不在可读取的仓库源码范围内: ${filter}（${issue}）`);
+  }
   try { await git(root, ['rev-parse', '--verify', '--quiet', `${productionCommit}^{commit}`], signal); }
   catch { throw new Error(`生产 commit ${productionCommit} 不存在于仓库历史中`); }
-  const pathArgs = pathFilter ? ['--', pathFilter] : [];
+  const pathArgs = filter ? ['--', filter] : [];
   const options = { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 };
   const stat = (await git(root, ['diff', '--no-color', '--stat', productionCommit, 'HEAD', ...pathArgs], signal, options)).trim();
   if (!stat) return '生产 commit 与 HEAD 之间没有差异';
