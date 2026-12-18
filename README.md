@@ -24,7 +24,7 @@ Access token: <43 位令牌>
 
 ## 工作流程
 
-1. 在“仓库管理”中选择项目并添加本地 Git 代码仓，一个项目可包含多个代码仓。每个仓库可填写可选描述（服务职责、技术栈、与其他仓库的关系，帮助 Agent 在多仓间定位）并登记线上运行的生产 commit（可选，7–40 位十六进制 SHA），之后可在仓库管理中修改或清除。每个仓库有启用开关：关闭的仓库不会出现在 Agent 的 inventory 中，仓库工具也无法访问。
+1. 在“仓库管理”中选择项目并添加本地 Git 代码仓，一个项目可包含多个代码仓。每个仓库可填写可选描述（服务职责、技术栈、与其他仓库的关系，帮助 Agent 在多仓间定位）并登记线上运行的生产 commit（可选，7–40 位十六进制 SHA），之后可在仓库管理中修改或清除。每个仓库有启用开关：关闭的仓库不会出现在 Agent 的 inventory 中，仓库工具也无法访问。每个项目还可以填写可选的“项目知识”（最多 4000 字，跨仓库共享的背景：部署拓扑、关键表与日志含义、排查约定等），在项目卡片的“编辑知识”中维护；诊断或分析时每轮都会作为背景参考数据注入 Agent 的提示词（不随项目导出/导入丢失）。
 2. 按仓库显式触发扫描，查看技术栈、部署文件和数据服务线索。Agent 对仓库的只读能力包括 `repo_search`、`repo_read`（读取仓库工作区内的源码文件，含未跟踪文件，仍拒绝隐藏目录、依赖目录、敏感路径与仓库外符号链接；支持 `path:start-end` 行区间，单次输出上限 32 KiB）和 `repo_diff`（对比已登记的生产 commit 与 HEAD，可带路径过滤）；多仓库时通过 `repoId`（仓库 id 或唯一名称）指定目标仓库。
 3. 在“环境管理”里补充主机、数据库、Redis、运行时诊断和 Kubernetes Dashboard 连接信息。只有经过只读连接检查的资源才会保存并提供给 Agent。每个资源有启用开关：关闭的资源不会出现在 Agent 的 inventory 中，工具也无法访问；关闭被其他启用资源用作跳板机的 SSH 主机前，需先关闭依赖资源。
 4. 在“模型设置”中配置兼容 Anthropic Messages API 的模型服务商、模型名和 API Key。
@@ -80,7 +80,7 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 
 典型场景为 newapi（接入网关，Go）→ 自部署的 vLLM（vllm-ascend 镜像，运行在 Ascend NPU 主机的 Docker 中）。在同一资源组（如 `prod`）下配置：
 
-- 仓库：newapi 仓库（可选再添加 vllm-ascend 仓库）；建议在仓库描述里写明网关数据库的渠道表名 / 请求日志表名与用途。
+- 仓库：newapi 仓库（可选再添加 vllm-ascend 仓库）；建议在“项目知识”里写明网关数据库的渠道表名 / 请求日志表名与用途，以及排查约定。
 - SSH（newapi 主机）：`logs` 填 newapi 日志文件 / 目录，`units` 填 newapi 的 systemd unit。
 - MySQL / PostgreSQL（newapi 数据库，只读账号），可选 Redis。
 - Runtime `go-pprof`：newapi 的 `/debug/pprof`。
@@ -88,7 +88,7 @@ API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置�
 - 每个 vLLM 上游实例一个 Runtime `vllm-metrics` 资源：host / port 取自 newapi 渠道表的 `base_url`（去掉 `/v1` 等路径），`basePath` 默认 `/metrics`，资源名建议与渠道 / 实例名一致。
 - SSH（NPU 主机）：用于 `host_read npu_smi` 查看 NPU 健康、温度、HBM 与占卡进程，也可读取宿主机日志。
 
-Agent 的排查顺序（由统一的 `CROSS_LAYER_GUIDE` 引导，无需额外配置）：网关层（仓库、SSH 日志 grep、数据库渠道 / 请求日志、pprof）→ 上游指标匹配（库中 `base_url` 归一化后按 inventory `endpoint` 匹配 `vllm-metrics` 资源）→ 推理层（Docker 状态 / 日志 grep、容器内 vLLM 日志与 plog 的 `filelogs` / `grepfilelogs`、`runtime_read summary`）→ 硬件层（`host_read npu_smi`），再按时间窗、模型名与请求 ID 关联证据。
+Agent 的参考排查顺序（可写进项目知识引导 Agent 遵循）：网关层（仓库、SSH 日志 grep、数据库渠道 / 请求日志、pprof）→ 上游指标匹配（库中 `base_url` 归一化后按 inventory `endpoint` 匹配 `vllm-metrics` 资源）→ 推理层（Docker 状态 / 日志 grep、容器内 vLLM 日志与 plog 的 `filelogs` / `grepfilelogs`、`runtime_read summary`）→ 硬件层（`host_read npu_smi`），再按时间窗、模型名与请求 ID 关联证据。
 
 ## SSH `host_read` 配方补充
 
@@ -132,7 +132,7 @@ Agent 的排查顺序（由统一的 `CROSS_LAYER_GUIDE` 引导，无需额外�
 
 CodeAI 适配器（`src/server/codeaiAgent.ts`）直接驱动 `@codeai/agent-runtime` 的 `AgentHost`，不经过 `codeai-web-cc` 的 `CodeAIRuntimeService` / `IAgentService`；两边共用同一套内核库，vendored 版本与 `codeai-web-cc` 同步（均为 0.7.0，同一构建；来源记录见 `vendor/codeai-agent/MANIFEST.json`）。
 
-多轮上下文由原型持久化和重建，各引擎共用相同会话结构；角色、只读工具策略与报告契约作为各轮一致的静态 system prompt，user prompt 只带每轮动态内容。每轮发送原始现象、最近 12 条已完成对话（失败/取消轮不进入上下文；历史分析轮展开为结论摘要、发现标题与待确认点，均带时间戳）、单独的最新完整报告，以及最多 30 条带采集时间戳的证据摘要（每条最多 2000 字符；最新报告引用的证据优先保留，其余按时间倒序补齐，并受总字符预算裁剪）。单个会话最多 20 轮，失败或被取消的轮次保留占位并可直接重试（重试替换该失败对）。完整历史保留在本地。旧版单轮记录可继续追问，服务重启后中断的会话可恢复继续。
+多轮上下文由原型持久化和重建，各引擎共用相同会话结构；角色、只读工具策略与报告契约作为各轮一致的静态 system prompt，user prompt 只带每轮动态内容（含当前项目的项目知识，若已填写）。每轮发送原始现象、最近 12 条已完成对话（失败/取消轮不进入上下文；历史分析轮展开为结论摘要、发现标题与待确认点，均带时间戳）、单独的最新完整报告，以及最多 30 条带采集时间戳的证据摘要（每条最多 2000 字符；最新报告引用的证据优先保留，其余按时间倒序补齐，并受总字符预算裁剪）。单个会话最多 20 轮，失败或被取消的轮次保留占位并可直接重试（重试替换该失败对）。完整历史保留在本地。旧版单轮记录可继续追问，服务重启后中断的会话可恢复继续。
 
 ## 独立故障测试夹具
 
@@ -177,8 +177,10 @@ macOS 使用系统钥匙串（无法编译钥匙串 helper 时降级），Window
 ## 验证
 
 ```sh
-pnpm verify        # typecheck + arch:guard + test + build（提交前必跑）
-pnpm verify:quick  # typecheck + arch:guard
+pnpm verify:quick  # 迭代期快检：typecheck + arch:guard
+pnpm verify:commit # 提交前：lint + test + build
+pnpm verify        # 提交 / 交付前全量：typecheck + arch:guard + lint + test + build
+node --import tsx --test src/server/<name>.test.ts  # 单文件测试
 pnpm typecheck
 pnpm arch:guard
 pnpm arch:report   # 架构体检：大文件、TODO、依赖、例外

@@ -16,6 +16,7 @@
     "arch:guard": "node scripts/arch-guard.mjs",
     "arch:report": "node scripts/arch-guard.mjs --report",
     "verify:quick": "pnpm typecheck && pnpm arch:guard",
+    "verify:commit": "pnpm lint && pnpm test && pnpm build",
     "verify": "pnpm typecheck && pnpm arch:guard && pnpm lint && pnpm test && pnpm build",
     "lint": "eslint src"
   },

@@ -52,7 +52,7 @@ CLIENT --> SH
 | `src/shared/{runtime,docker,kubernetes}.ts` | 动作元数据清单 |
 | `src/server/resourceKinds/` | 资源类型注册表：`publicKeys` / `validate` / `inventory` / `normalize` |
 | `src/server/collectors/` | 只读采集器注册表：`Collector` 实现 + `resolve.ts` 名称解析 + `connection.ts` 连接/隧道工厂 |
-| `src/server/scenarios.ts` | 诊断场景注册表：`ScenarioSpec`（角色、采集策略、报告语义、文案、方法学 guides） |
+| `src/server/scenarios.ts` | 诊断场景注册表：`ScenarioSpec`（角色、采集策略、报告语义、文案） |
 | `src/server/prompts.ts` | 仅模板拼装，不写场景分支 |
 | `src/server/diagnosis.ts` | 单轮诊断编排（工具调用管线、证据、报告清洗） |
 | `src/server/routes/*` | HTTP 适配层：`system.ts` / `projects.ts` / `runs.ts` / `lab.ts`，依赖经 `routes/deps.ts` 注入 |
@@ -82,7 +82,7 @@ CLIENT --> SH
 ### 2.2 新增场景（诊断模式）
 
 1. `src/shared/contracts.ts` · `RUN_MODES` 增加 id。
-2. `src/server/scenarios.ts` · `SCENARIOS` 增加 `ScenarioSpec`（role / initialStrategy / followupLead / followupRules / modeRules / reportMeaning / followupClosing / subject / originalLabel / guides / turnLabel / failurePlaceholder / failureFallback）。
+2. `src/server/scenarios.ts` · `SCENARIOS` 增加 `ScenarioSpec`（role / initialStrategy / followupLead / followupRules / modeRules / reportMeaning / followupClosing / subject / originalLabel / turnLabel / failurePlaceholder / failureFallback）。
 3. 客户端模式文案（`src/client/locales/zh.ts` / `en.ts`、`DiagnosisWorkspace.tsx` 模式选择）。
 4. 更新 `src/server/prompts.test.ts` 与 `src/server/architecture.test.ts`（自动校验 `SCENARIOS` 与 `RUN_MODES` 一致）。
 5. 运行 `pnpm verify`。
@@ -185,6 +185,7 @@ CLIENT --> SH
 - `src/server/architecture.test.ts`：注册表契约测试（资源类型 / 采集器与操作 / 场景与 prompt / runtime provider / Docker・K8s 动作 / inventory 与 publicResource）。
 - `eslint.config.mjs`：`typescript-eslint` 推荐规则 + `no-floating-promises` / `no-misused-promises` / `consistent-type-imports` 等。
 - `.github/workflows/verify.yml`：CI 上运行 `pnpm verify`。
+- 门禁分层：迭代期用 `pnpm verify:quick`（typecheck + arch:guard）+ 受影响单文件测试；提交 / 交付前必须运行 `pnpm verify`（`pnpm verify:commit` 可单独跑 lint + test + build）。护栏规则本身在 quick 与 verify 中均执行，不因分层弱化。
 - Claude Code hooks（`.claude/settings.json`）：编辑后运行 `node scripts/arch-guard.mjs --quick`；结束时运行 quick 校验。
 
 ### 后续可选收紧项（暂不启用）
