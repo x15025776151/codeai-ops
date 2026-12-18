@@ -188,9 +188,11 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     signal.throwIfAborted();
     if (result.length > 65_536) throw new Error('Report too large');
     const report = reportSchema.parse(sanitizeEvidenceIds(parseReportJson(result), evidenceIds));
+    if (report.summary !== undefined) report.summary = excerpt(report.summary);
     for (const finding of report.findings) {
       finding.evidenceIds = finding.evidenceIds.filter(id => evidenceIds.has(id));
       if (!finding.evidenceIds.length) finding.confidence = 'low';
+      if (finding.title !== undefined) finding.title = excerpt(finding.title);
       finding.cause = excerpt(finding.cause);
     }
     report.gaps = report.gaps.map(value => excerpt(value));

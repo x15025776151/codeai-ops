@@ -504,6 +504,17 @@ test('report with only non-UUID evidenceIds degrades confidence to low', async (
   assert.equal(run.events.some(event => event.type === 'error'), false);
 });
 
+test('report summary and finding title are kept and excerpted', async () => {
+  const run = createRun();
+  const withSummary: Report = { ...report, summary: '连接池耗尽导致超时', findings: [{ ...report.findings[0], title: '连接池耗尽' }] };
+  const agent: DiagnosticAgentPort = { engine: 'test', run: async () => JSON.stringify(withSummary) };
+  assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); }), 'completed');
+  const emitted = run.events.find(event => event.type === 'report');
+  assert.ok(emitted?.type === 'report');
+  assert.equal(emitted.report.summary, '连接池耗尽导致超时');
+  assert.equal(emitted.report.findings[0].title, '连接池耗尽');
+});
+
 test('diagnosis inventory and resource resolution are scoped to the selected resource group', async () => {
   const defaultHost = sshResource('11111111-1111-4111-8111-111111111111', 'host-default');
   const prodHost: Resource = { ...sshResource('44444444-4444-4444-8444-444444444444', 'host-prod'), environment: 'prod' };

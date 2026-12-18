@@ -10,7 +10,7 @@ import { toolDescription } from './collectors/index.js';
 /** 运行时 0.7.0 `host/structuredOutput.ts` 的终止工具名（包入口没有导出这个常量）。 */
 const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
 /** 模型只吐文本没收尾时，同会话续跑要求补交结构化报告。 */
-const REPORT_REPAIR_PROMPT = '你刚才没有调用 StructuredOutput 工具，只输出了文本。请立即调用 StructuredOutput 工具一次，按它的 input schema 提交完整的最终报告对象（findings / gaps / nextSteps / changeDrafts），不要输出其他文本。';
+const REPORT_REPAIR_PROMPT = '你刚才没有调用 StructuredOutput 工具，只输出了文本。请立即调用 StructuredOutput 工具一次，按它的 input schema 提交完整的最终报告对象（summary / findings（每条含 title） / gaps / nextSteps / changeDrafts），不要输出其他文本。';
 /** 这些工具的失败已走各自上报路径（collect 回调 / headlessRun 错误），不作为权限拒绝上报。 */
 const ALLOWED_TOOL_NAMES = new Set(['ops_collect', STRUCTURED_OUTPUT_TOOL]);
 /** 与运行时默认解析器（`defaults/modelResolver.ts`）相同的保守值：这里没有 providers.json 可读。 */
@@ -150,12 +150,13 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       toolGate: name => name === 'ops_collect' || name === STRUCTURED_OUTPUT_TOOL ? { behavior: 'allow' } : { behavior: 'deny', message: 'Only the read-only diagnostic tool is available' },
       policy: { reasoning: 'medium', readOnly: true },
       outputSchema: { type: 'object', additionalProperties: false, properties: {
-        findings: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { cause: { type: 'string' }, confidence: { type: 'string', enum: ['low', 'medium', 'high'] }, evidenceIds: { type: 'array', items: { type: 'string' } } }, required: ['cause', 'confidence', 'evidenceIds'] } },
+        summary: { type: 'string' },
+        findings: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { title: { type: 'string' }, cause: { type: 'string' }, confidence: { type: 'string', enum: ['low', 'medium', 'high'] }, evidenceIds: { type: 'array', items: { type: 'string' } } }, required: ['title', 'cause', 'confidence', 'evidenceIds'] } },
         gaps: { type: 'array', items: { type: 'string' } }, nextSteps: { type: 'array', items: { type: 'string' } },
         changeDrafts: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
           title: { type: 'string' }, target: { type: 'string' }, proposal: { type: 'string' }, impact: { type: 'string' }, verification: { type: 'string' }, rollback: { type: 'string' },
         }, required: ['title', 'target', 'proposal', 'impact', 'verification', 'rollback'] } },
-      }, required: ['findings', 'gaps', 'nextSteps', 'changeDrafts'] },
+      }, required: ['summary', 'findings', 'gaps', 'nextSteps', 'changeDrafts'] },
       systemPrompt: agentSystemPrompt(context?.mode ?? 'incident'),
     });
     try {

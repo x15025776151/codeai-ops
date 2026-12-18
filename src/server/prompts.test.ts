@@ -60,6 +60,17 @@ test('general mode guides the agent to browse, search with filters and use git h
   for (const marker of ['repo_list', 'pathGlob', 'regex=true', 'repo_log', 'repo_show', 'repo_blame']) assert.match(prompt, new RegExp(marker), marker);
 });
 
+test('report schema requests a direct summary and titled, ordered findings', () => {
+  const base = { symptom: '这个接口怎么实现的', repositories: [], environment: 'default', userMessage: '这个接口怎么实现的', isFollowup: false, history: '', lastReport: null, previousEvidence: [] };
+  for (const mode of ['incident', 'general'] as const) {
+    const prompt = buildPrompt({ ...base, mode });
+    assert.match(prompt, /"summary":"\.\.\."/);
+    assert.match(prompt, /"title":"\.\.\."/);
+    assert.match(prompt, /most to least important/);
+  }
+  assert.match(buildPrompt({ ...base, mode: 'general', isFollowup: true }), /rewrite summary/i);
+});
+
 test('prompt states the selected resource group for first and follow-up turns', () => {
   const base = { mode: 'incident' as const, symptom: '订单超时', repositories: [], environment: 'prod', userMessage: '订单超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [] };
   assert.match(buildPrompt(base), /Selected resource group \(environment\): "prod"/);

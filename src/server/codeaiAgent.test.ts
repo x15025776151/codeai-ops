@@ -10,7 +10,7 @@ import { CodeAIDiagnosticAgent, opsModelResolver, type OpsModelSettings } from '
 import { parseReportJson } from './reportJson.js';
 import type { ToolInput } from '../shared/contracts.js';
 
-const report = { findings: [{ cause: '连接池耗尽', confidence: 'high', evidenceIds: [] }], gaps: [], nextSteps: [], changeDrafts: [] };
+const report = { summary: '连接池耗尽', findings: [{ title: '连接池耗尽', cause: '连接池耗尽', confidence: 'high', evidenceIds: [] }], gaps: [], nextSteps: [], changeDrafts: [] };
 /** 注入模型解析器的测试不读「模型设置」，读了就说明装配顺序错了。 */
 const unusedSettings: OpsModelSettings = { resolveModel: async () => { throw new Error('model settings should not be read'); } };
 const scriptedModel = (script: ScriptStep[]): ModelProviderResolver => {

@@ -105,7 +105,7 @@ export const changeDraftSchema = z.union([
     rollback: z.string().max(1000),
   }),
 ]);
-export const reportSchema = z.object({ findings: z.array(z.object({ cause: z.string().max(1800), confidence: z.enum(['low', 'medium', 'high']), evidenceIds: z.array(z.uuid()).max(24) })).max(12), gaps: z.array(z.string().max(1000)).max(12), nextSteps: z.array(z.string().max(1600)).max(12), changeDrafts: z.array(changeDraftSchema).max(8) });
+export const reportSchema = z.object({ summary: z.string().max(2000).optional(), findings: z.array(z.object({ title: z.string().max(200).optional(), cause: z.string().max(1800), confidence: z.enum(['low', 'medium', 'high']), evidenceIds: z.array(z.uuid()).max(24) })).max(12), gaps: z.array(z.string().max(1000)).max(12), nextSteps: z.array(z.string().max(1600)).max(12), changeDrafts: z.array(changeDraftSchema).max(8) });
 export type ChangeDraft = z.infer<typeof changeDraftSchema>;
 export const TOOL_NAME = 'mcp__ops_diagnostic__collect';
 export type ToolInput = z.infer<typeof toolInput>;

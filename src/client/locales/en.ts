@@ -164,6 +164,7 @@ const en = {
       you: 'You',
       agent: 'Diagnostic Agent',
       agentGeneral: 'Analysis Agent',
+      conclusion: 'Conclusion',
       viewTurnReport: 'View the full report for this round',
       gaps: 'Still to confirm',
       gapsGeneral: 'Assumptions & open questions',

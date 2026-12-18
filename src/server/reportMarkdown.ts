@@ -18,9 +18,11 @@ function draftLines(draft: ChangeDraft, index: number): string[] {
 }
 
 function reportLines(report: Report, round: number, evidenceById: Map<string, Evidence>): string[] {
-  const lines = [`## 第 ${round} 轮报告`, '', '### 发现'];
+  const lines = [`## 第 ${round} 轮报告`, ''];
+  if (report.summary) lines.push('### 结论', '', report.summary, '');
+  lines.push('### 发现');
   report.findings.forEach((finding, index) => {
-    lines.push(`${index + 1}. **[${CONFIDENCE_LABEL[finding.confidence]}]** ${finding.cause}`);
+    lines.push(`${index + 1}. **[${CONFIDENCE_LABEL[finding.confidence]}]** ${finding.title ? `**${finding.title}**：` : ''}${finding.cause}`);
     if (finding.evidenceIds.length) {
       const refs = finding.evidenceIds.map(id => evidenceById.has(id) ? `${id} (${evidenceById.get(id)!.operation})` : id);
       lines.push(`   - 证据：${refs.join(', ')}`);

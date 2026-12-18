@@ -164,6 +164,7 @@ const zh = {
       you: '你',
       agent: '诊断 Agent',
       agentGeneral: '分析 Agent',
+      conclusion: '结论',
       viewTurnReport: '查看此轮完整报告',
       gaps: '仍需确认',
       gapsGeneral: '前提与待确认',

@@ -1,6 +1,6 @@
 import { ArrowUpRight, Download, FolderGit2, Loader2, MessageSquare, Play, Sparkles, Square } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { RUN_MODES, type Report } from '../../shared/contracts.js';
+import { RUN_MODES, type DiagnosticEvent, type Report } from '../../shared/contracts.js';
 import { CollectionTrace } from '../CollectionTrace.js';
 import { CONTEXT_WINDOW_TOKENS, contextUsage, formatTokens } from '../trace.js';
 import { ContextSidebar } from './ContextSidebar.js';
@@ -26,6 +26,9 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
       : 'border-slate-200 text-slate-400 dark:border-slate-700/50 dark:text-slate-500';
   const confidenceLabel = (value: Report['findings'][number]['confidence']) =>
     value === 'high' ? t('ops.diagnosis.confidenceHigh') : value === 'medium' ? t('ops.diagnosis.confidenceMedium') : t('ops.diagnosis.confidenceLow');
+  const evidenceById = new Map(ops.events
+    .filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence')
+    .map(event => [event.evidence.id, event.evidence]));
 
   return (
     <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
@@ -183,6 +186,12 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                     {turn.role === 'user' ? t('ops.diagnosis.you') : general ? t('ops.diagnosis.agentGeneral') : t('ops.diagnosis.agent')}
                   </span>
                   <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-700 dark:text-slate-300">{turn.content}</p>
+                  {turn.report?.summary && (
+                    <div className="mt-2 rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 dark:border-blue-500/30 dark:bg-blue-500/10">
+                      <span className="text-[10px] font-semibold tracking-wide text-blue-600 dark:text-blue-400">{t('ops.diagnosis.conclusion')}</span>
+                      <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-700 dark:text-slate-200">{turn.report.summary}</p>
+                    </div>
+                  )}
                   {turn.report && (
                     <details className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
                       <summary className="cursor-pointer text-blue-600 dark:text-blue-400">{t('ops.diagnosis.viewTurnReport')}</summary>
@@ -192,8 +201,26 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                             <span className={`inline-flex rounded-md border px-1.5 py-0.5 font-mono text-[9px] ${CONFIDENCE_STYLE[finding.confidence]}`}>
                               {confidenceLabel(finding.confidence)}
                             </span>
-                            <p className="mt-1.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">{finding.cause}</p>
-                            <small className="mt-1 block font-mono text-[10px] text-slate-400 dark:text-slate-500">{t('ops.diagnosis.evidenceCount', { count: finding.evidenceIds.length })}</small>
+                            {finding.title && <b className="mt-1.5 block text-xs font-semibold leading-snug text-slate-800 dark:text-slate-200">{finding.title}</b>}
+                            <p className={`${finding.title ? 'mt-1' : 'mt-1.5'} text-xs leading-relaxed text-slate-700 dark:text-slate-300`}>{finding.cause}</p>
+                            {finding.evidenceIds.length > 0 ? (
+                              <details className="mt-1.5">
+                                <summary className="cursor-pointer font-mono text-[10px] text-slate-400 dark:text-slate-500">{t('ops.diagnosis.evidenceCount', { count: finding.evidenceIds.length })}</summary>
+                                <div className="mt-1.5 space-y-1.5">
+                                  {finding.evidenceIds.map(id => {
+                                    const evidence = evidenceById.get(id);
+                                    return evidence ? (
+                                      <div key={id} className="rounded-md border border-slate-200 bg-white p-1.5 dark:border-slate-700/40 dark:bg-obsidian-800">
+                                        <b className="block font-mono text-[10px] text-slate-500 dark:text-slate-400">{evidence.operation}{evidence.resourceId ? ` · ${evidence.resourceId}` : ''}</b>
+                                        <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-slate-600 dark:text-slate-300">{evidence.excerpt}</pre>
+                                      </div>
+                                    ) : null;
+                                  })}
+                                </div>
+                              </details>
+                            ) : (
+                              <small className="mt-1 block font-mono text-[10px] text-slate-400 dark:text-slate-500">{t('ops.diagnosis.evidenceCount', { count: 0 })}</small>
+                            )}
                           </article>
                         ))}
                       </div>

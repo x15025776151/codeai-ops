@@ -5,7 +5,8 @@ import { runToMarkdown } from './reportMarkdown.js';
 
 const at = '2026-01-01T00:00:00.000Z';
 const report: Report = {
-  findings: [{ cause: '连接池耗尽', confidence: 'high', evidenceIds: ['11111111-1111-4111-8111-111111111111'] }],
+  summary: '数据库连接池耗尽导致接口超时。',
+  findings: [{ title: '连接池耗尽', cause: '连接池耗尽导致请求排队', confidence: 'high', evidenceIds: ['11111111-1111-4111-8111-111111111111'] }],
   gaps: ['影响范围待确认'],
   nextSteps: ['检查连接泄漏'],
   changeDrafts: [
@@ -29,8 +30,10 @@ test('runToMarkdown includes conversation, findings with evidence refs, gaps, ne
   const markdown = runToMarkdown(run);
   assert.match(markdown, /# 运维诊断报告：订单接口超时/);
   assert.match(markdown, /## 对话/);
+  assert.match(markdown, /### 结论/);
+  assert.match(markdown, /数据库连接池耗尽导致接口超时/);
   assert.match(markdown, /### 发现/);
-  assert.match(markdown, /连接池耗尽/);
+  assert.match(markdown, /\*\*连接池耗尽\*\*：连接池耗尽导致请求排队/);
   assert.match(markdown, /database_status/);
   assert.match(markdown, /### 仍需确认/);
   assert.match(markdown, /影响范围待确认/);
@@ -49,4 +52,20 @@ test('runToMarkdown falls back to the last report event when turns are absent', 
   assert.match(markdown, /### 发现/);
   assert.match(markdown, /连接池耗尽/);
   assert.doesNotMatch(markdown, /## 对话/);
+});
+
+test('runToMarkdown still renders legacy reports without summary or finding titles', () => {
+  const legacyReport: Report = {
+    findings: [{ cause: '连接池耗尽导致请求排队', confidence: 'high', evidenceIds: [] }],
+    gaps: [], nextSteps: [], changeDrafts: [],
+  };
+  const markdown = runToMarkdown({
+    ...run,
+    turns: [
+      { id: 'u', role: 'user', content: '订单接口超时', at },
+      { id: 'a', role: 'assistant', content: '本轮诊断完成：1 项发现、0 个后续步骤', at, report: legacyReport },
+    ],
+  });
+  assert.doesNotMatch(markdown, /### 结论/);
+  assert.match(markdown, /连接池耗尽导致请求排队/);
 });
