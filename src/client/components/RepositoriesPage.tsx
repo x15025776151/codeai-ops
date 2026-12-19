@@ -1,11 +1,42 @@
+import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, FolderGit2, GitCommitHorizontal, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { PROJECT_KNOWLEDGE_MAX } from '../../shared/contracts.js';
+import { PROJECT_KNOWLEDGE_MAX, type CbmStatus } from '../../shared/contracts.js';
+import { request } from '../api.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnDanger, btnPrimary, btnSecondary, card, eyebrow, input, label } from '../styles.js';
 
 export function RepositoriesPage({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
+  const [cbm, setCbm] = useState<Record<string, CbmStatus>>({});
+  const [cbmError, setCbmError] = useState('');
+  const repoEntries = useMemo(() => ops.projects.flatMap(project => project.repositories.map(repository => ({ projectId: project.id, repository }))), [ops.projects]);
+
+  async function loadCbmStatus() {
+    const loaded = await Promise.all(repoEntries.map(async ({ projectId, repository }) => {
+      try {
+        const status = await request<CbmStatus>(`/api/v1/projects/${projectId}/repositories/${repository.id}/codebase-memory`);
+        return [repository.id, status] as const;
+      } catch { return undefined; }
+    }));
+    const entries = loaded.filter((item): item is readonly [string, CbmStatus] => !!item);
+    if (entries.length) setCbm(previous => ({ ...previous, ...Object.fromEntries(entries) }));
+  }
+  useEffect(() => { void loadCbmStatus(); }, [repoEntries]);
+  const cbmRunning = Object.values(cbm).some(status => status.task?.state === 'running');
+  useEffect(() => {
+    if (!cbmRunning) return;
+    const timer = setInterval(() => { void loadCbmStatus(); }, 2000);
+    return () => clearInterval(timer);
+  }, [cbmRunning, repoEntries]);
+
+  async function indexRepository(projectId: string, repoId: string) {
+    setCbmError('');
+    try {
+      const status = await request<CbmStatus>(`/api/v1/projects/${projectId}/repositories/${repoId}/codebase-memory/index`, { method: 'POST' });
+      setCbm(previous => ({ ...previous, [repoId]: status }));
+    } catch (reason) { setCbmError(reason instanceof Error ? reason.message : String(reason)); }
+  }
   return (
     <div className="mx-auto w-full max-w-5xl space-y-4">
       <div>
@@ -61,6 +92,7 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
       </form>
 
       <div className="space-y-3">
+        {cbmError && <p className="text-xs text-rose-600 dark:text-rose-400">{cbmError}</p>}
         {ops.projects.map(item => (
           <article key={item.id} className={`${card} p-4 ${item.id === ops.selected ? 'ring-1 ring-blue-200 dark:ring-blue-500/30' : ''}`}>
             <div className="flex items-start gap-3">
@@ -131,6 +163,36 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                       <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                         {t('ops.repositories.productionCommitValue', { commit: repository.productionCommit ?? t('ops.common.notRecorded') })}
                       </p>
+                      {(() => {
+                        const status = cbm[repository.id];
+                        const running = status?.task?.state === 'running';
+                        const failed = status?.task?.state === 'error';
+                        return (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                            <span className={`text-[11px] ${failed ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                              {!status ? t('ops.repositories.cbmLoading')
+                                : !status.available ? t('ops.repositories.cbmUnavailable')
+                                : running ? t('ops.repositories.cbmIndexing')
+                                : status.indexed ? t('ops.repositories.cbmIndexed', { nodes: status.nodeCount ?? 0, edges: status.edgeCount ?? 0 })
+                                : t('ops.repositories.cbmNotIndexed')}
+                              {failed && status.task?.message ? `: ${status.task.message}` : ''}
+                            </span>
+                            {status?.available && (
+                              <button
+                                type="button"
+                                disabled={ops.busy || running}
+                                className={btnSecondary}
+                                onClick={() => void indexRepository(item.id, repository.id)}
+                              >
+                                {running ? t('ops.repositories.cbmIndexingButton') : status.indexed ? t('ops.repositories.cbmReindex') : t('ops.repositories.cbmIndex')}
+                              </button>
+                            )}
+                            {status && !status.available && status.message && (
+                              <span className="text-[10px] text-slate-400 dark:text-slate-500">{status.message}</span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                     <button
                       type="button"

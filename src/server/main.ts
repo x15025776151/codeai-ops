@@ -19,6 +19,8 @@ import { TestEnvironmentService } from './testEnvironment.js';
 import { ModelConfigService } from './modelConfig.js';
 import type { RouteDeps, StorageState } from './routes/deps.js';
 import { registerLabRoutes } from './routes/lab.js';
+import { registerCodebaseMemoryRoutes } from './routes/codebaseMemory.js';
+import { configureCbmDataDir } from './codebaseMemory.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerRunRoutes } from './routes/runs.js';
 import { registerSystemRoutes } from './routes/system.js';
@@ -52,6 +54,7 @@ const persist = store.persist;
 /** 数据目录变更后重绑依赖目录的服务；外部注入的 secrets 不随目录切换。 */
 function bindDataDir(dir: string) {
   dataDir = dir;
+  configureCbmDataDir(() => dataDir);
   if (!providedSecrets) secrets = createSecrets(dir);
   environment = new TestEnvironmentService(path.join(dir, 'test-environment'), secretsRef, projects);
   modelConfig = new ModelConfigService(dir, secretsRef);
@@ -82,6 +85,7 @@ const deps: RouteDeps = {
 };
 registerSystemRoutes(deps);
 registerProjectRoutes(deps);
+registerCodebaseMemoryRoutes(deps);
 if (process.env.CODEAI_OPS_ENABLE_LAB === '1') registerLabRoutes(deps);
 registerRunRoutes(deps);
 

@@ -44,7 +44,7 @@ export function parseSourceArgument(argument: string) {
   if (!Number.isSafeInteger(start) || start < 1 || end < start) throw new Error('行区间必须形如 path:start-end 或 path:start:end（从 1 起、end ≥ start）');
   return { relative: match[1], range: { start, end } };
 }
-function truncateText(text: string, maxBytes = SOURCE_LIMIT, notice = '[OUTPUT TRUNCATED]') {
+export function truncateText(text: string, maxBytes = SOURCE_LIMIT, notice = '[OUTPUT TRUNCATED]') {
   const buffer = Buffer.from(text);
   const budget = Math.max(0, maxBytes - Buffer.byteLength(`\n${notice}`));
   return buffer.length <= maxBytes ? text : `${buffer.subarray(0, budget).toString('utf8')}\n${notice}`;

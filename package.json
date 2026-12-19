@@ -10,6 +10,7 @@
     "start": "node dist/server/main.js",
     "dev": "concurrently -k -n api,web \"tsx watch src/server/main.ts\" \"vite\"",
     "build:binary": "node scripts/build-binary.mjs",
+    "prepare-cbm": "node scripts/prepare-cbm.mjs",
     "verify:binary": "node scripts/smoke-binary.mjs",
     "test": "tsx --test src/server/*.test.ts src/client/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -67,6 +68,19 @@ const claudeCandidates = [
 const claudePath = claudeCandidates.find(candidate => existsSync(candidate));
 if (claudePath) addFile('sdk/claude', claudePath);
 else console.warn(`[warn] ${platformPkg} native CLI not found; Claude engine will not work in the binary`);
+
+const cbmBinary = process.platform === 'win32' ? 'codebase-memory-mcp.exe' : 'codebase-memory-mcp';
+const cbmPath = path.join(root, 'resources/codebase', cbmBinary);
+if (existsSync(cbmPath)) {
+  const gzDir = path.join(distSea, 'cbm');
+  mkdirSync(gzDir, { recursive: true });
+  const gzPath = path.join(gzDir, `${cbmBinary}.gz`);
+  writeFileSync(gzPath, gzipSync(readFileSync(cbmPath)));
+  addFile(`resources/codebase/${cbmBinary}.gz`, gzPath);
+  console.log(`[3/5] embedded CBM binary (${Math.round(statSync(gzPath).size / 1024 / 1024)} MB compressed)`);
+} else {
+  console.warn('[warn] resources/codebase CBM binary not found; run pnpm prepare-cbm to embed graph indexing');
+}
 
 const seaConfigPath = path.join(distSea, 'sea-config.json');
 writeFileSync(seaConfigPath, JSON.stringify({

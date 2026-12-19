@@ -24,7 +24,7 @@ test('collector registry dispatches remote operations by resource kind', () => {
   assert.equal(findRemoteCollector(docker, 'host_read'), undefined);
   assert.equal(findRemoteCollector(ssh, 'docker_read'), undefined);
   const repo = COLLECTORS.find(collector => collector.id === 'repo');
-  for (const operation of ['repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame'] as const) {
+  for (const operation of ['repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'repo_symbols', 'repo_trace', 'repo_architecture'] as const) {
     assert.ok(repo?.operations.includes(operation), operation);
   }
 });

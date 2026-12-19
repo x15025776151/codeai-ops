@@ -3,6 +3,7 @@ dist/
 dist-sea/
 release/
 public-build/
+resources/codebase/
 ops-keychain
 .env.*
 !.env.example

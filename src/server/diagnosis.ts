@@ -158,7 +158,10 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
           case 'repo_diff':
           case 'repo_log':
           case 'repo_show':
-          case 'repo_blame': value = await repoCollector.collect(scopedProject, input, secrets, signal); break;
+          case 'repo_blame':
+          case 'repo_symbols':
+          case 'repo_trace':
+          case 'repo_architecture': value = await repoCollector.collect(scopedProject, input, secrets, signal); break;
           default: value = await collectRemote(scopedProject, input, secrets, signal);
         }
       } catch (error) {
