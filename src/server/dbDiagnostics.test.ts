@@ -9,13 +9,17 @@ test('maps every database section for both dialects to read-only queries', () =>
       slow_queries: /performance_schema\.events_statements_summary_by_digest/,
       locks: /performance_schema\.data_lock_waits/,
       activity: /information_schema\.PROCESSLIST/,
-      tables: /information_schema\.TABLES/,
+      tables: /DATA_FREE[\s\S]*information_schema\.TABLES/,
+      indexes: /table_io_waits_summary_by_index_usage/,
+      transactions: /INNODB_TRX/,
     },
     postgresql: {
       slow_queries: /pg_stat_statements/,
       locks: /pg_locks/,
       activity: /pg_stat_activity/,
-      tables: /pg_stat_user_tables/,
+      tables: /dead_pct[\s\S]*pg_stat_user_tables/,
+      indexes: /pg_stat_user_indexes/,
+      transactions: /pg_stat_activity[\s\S]*xact_start/,
     },
   };
   for (const dialect of ['mysql', 'postgresql'] as const) {
@@ -26,6 +30,6 @@ test('maps every database section for both dialects to read-only queries', () =>
 
 test('rejects unknown or missing sections', () => {
   assert.throws(() => databaseSectionSql(undefined, 'mysql'), /requires one section/);
-  assert.throws(() => databaseSectionSql('indexes', 'postgresql'), /requires one section/);
+  assert.throws(() => databaseSectionSql('schema', 'postgresql'), /requires one section/);
   assert.equal(databaseSectionSql(' SLOW_QUERIES ', 'mysql'), databaseSectionSql('slow_queries', 'mysql'));
 });

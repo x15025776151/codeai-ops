@@ -43,10 +43,28 @@ const SQL: Record<SqlDialect, Record<DatabaseSection, string>> = {
        TABLE_ROWS AS estimated_rows,
        ROUND(DATA_LENGTH / 1024 / 1024, 1) AS data_mb,
        ROUND(INDEX_LENGTH / 1024 / 1024, 1) AS index_mb,
+       ROUND(DATA_FREE / 1024 / 1024, 1) AS free_mb,
        AUTO_INCREMENT AS auto_increment, UPDATE_TIME AS update_time
   FROM information_schema.TABLES
  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
  ORDER BY DATA_LENGTH + INDEX_LENGTH DESC
+ LIMIT 50`,
+    indexes: `SELECT OBJECT_SCHEMA AS schema_name, OBJECT_NAME AS table_name, INDEX_NAME AS index_name,
+       COUNT_STAR AS index_io, COUNT_READ AS index_reads,
+       ROUND(SUM_TIMER_WAIT / 1000000000, 1) AS total_wait_ms
+  FROM performance_schema.table_io_waits_summary_by_index_usage
+ WHERE OBJECT_SCHEMA = DATABASE() AND INDEX_NAME IS NOT NULL
+ ORDER BY COUNT_STAR ASC, SUM_TIMER_WAIT DESC
+ LIMIT 50`,
+    transactions: `SELECT t.trx_id, t.trx_state, t.trx_started,
+       TIMESTAMPDIFF(SECOND, t.trx_started, NOW()) AS duration_sec,
+       t.trx_wait_started, t.trx_mysql_thread_id AS thread_id,
+       p.USER AS user_name, p.HOST AS host, p.DB AS database_name,
+       t.trx_rows_locked, t.trx_rows_modified,
+       LEFT(COALESCE(t.trx_query, p.INFO), 300) AS query
+  FROM information_schema.INNODB_TRX t
+  LEFT JOIN information_schema.PROCESSLIST p ON p.ID = t.trx_mysql_thread_id
+ ORDER BY t.trx_started
  LIMIT 50`,
   },
   postgresql: {
@@ -76,11 +94,28 @@ const SQL: Record<SqlDialect, Record<DatabaseSection, string>> = {
  ORDER BY query_start NULLS LAST
  LIMIT 50`,
     tables: `SELECT schemaname, relname AS table_name, n_live_tup, n_dead_tup,
+       ROUND(100.0 * n_dead_tup / NULLIF(n_live_tup + n_dead_tup, 0), 1) AS dead_pct,
        seq_scan, idx_scan,
        round(pg_total_relation_size(relid) / 1024.0 / 1024.0, 1) AS total_mb,
        last_vacuum, last_autovacuum, last_analyze, last_autoanalyze
   FROM pg_stat_user_tables
  ORDER BY pg_total_relation_size(relid) DESC
+ LIMIT 50`,
+    indexes: `SELECT s.schemaname, s.relname AS table_name, s.indexrelname AS index_name,
+       s.idx_scan, s.idx_tup_read, s.idx_tup_fetch,
+       i.indisunique,
+       pg_size_pretty(pg_relation_size(s.indexrelid)) AS index_size
+  FROM pg_stat_user_indexes s
+  JOIN pg_index i ON i.indexrelid = s.indexrelid
+ ORDER BY s.idx_scan ASC, pg_relation_size(s.indexrelid) DESC
+ LIMIT 50`,
+    transactions: `SELECT pid, usename, datname, state, backend_type,
+       now() - xact_start AS xact_duration,
+       now() - query_start AS query_duration,
+       wait_event_type, wait_event, left(query, 300) AS query
+  FROM pg_stat_activity
+ WHERE xact_start IS NOT NULL AND pid <> pg_backend_pid()
+ ORDER BY xact_start
  LIMIT 50`,
   },
 };
