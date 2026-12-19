@@ -17,8 +17,6 @@ const KIND_BADGE: Record<Resource['kind'], string> = {
 };
 
 const VALIDATION_KEYS: Record<string, string> = {
-  'scan-hint': 'ops.environments.validationFromScan',
-  'suggestion-hint': 'ops.environments.validationFromSuggestion',
   validating: 'ops.environments.validating',
   'validating-edit': 'ops.environments.validatingEdit',
   'fingerprint-progress': 'ops.environments.fetchFingerprintProgress',

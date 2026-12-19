@@ -10,7 +10,7 @@ import { excerpt } from './redaction.js';
 import { agentSystemPrompt, buildPrompt } from './prompts.js';
 import { scenarioFor } from './scenarios.js';
 import { parseReportJson } from './reportJson.js';
-import { scanRepo } from './repository.js';
+import { repoHead } from './repository.js';
 import { inventoryEntry } from './resourceKinds/index.js';
 
 /** 把诊断异常归类给前端展示；只按错误文案与异常名判断，不依赖具体 SDK 类型。 */
@@ -146,10 +146,10 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
         switch (input.operation) {
           case 'inventory': value = { resources: inventory, repositories: await Promise.all(enabledRepositories.map(async repository => {
             const summary = { id: repository.id, name: repository.name, ...(repository.description ? { description: repository.description } : {}), productionCommit: repository.productionCommit ?? null };
-            try { return { ...summary, scan: await scanRepo(repository.path, signal) }; }
+            try { return { ...summary, head: await repoHead(repository.path, signal) }; }
             catch (error) {
               signal.throwIfAborted();
-              return { ...summary, scan: { error: excerpt(error instanceof Error ? error.message : String(error), 500) } };
+              return { ...summary, head: null, error: excerpt(error instanceof Error ? error.message : String(error), 500) };
             }
           })) }; break;
           case 'repo_list':

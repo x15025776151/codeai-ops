@@ -114,15 +114,6 @@ export function registerProjectRoutes(deps: RouteDeps) {
       res.status(204).end();
     });
   });
-  app.post('/api/v1/projects/:id/repositories/:repoId/scan', async (req, res) => {
-    const project = projects.get(req.params.id);
-    const repository = project?.repositories.find(item => item.id === req.params.repoId);
-    if (!project || !repository) { res.status(404).json({ error: 'Repository not found' }); return; }
-    try {
-      const { scanRepo } = await import('../repository.js');
-      res.json({ data: await scanRepo(repository.path, AbortSignal.timeout(10_000)) });
-    } catch { res.status(400).json({ error: 'Repository scan failed' }); }
-  });
   app.post('/api/v1/projects/:id/resources/validate', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }

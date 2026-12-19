@@ -37,7 +37,6 @@ before(async () => {
   repo = path.join(root, 'repo'); await mkdir(repo);
   await git(repo, 'init');
   await writeFile(path.join(repo, 'index.js'), 'export const ok = true;');
-  await writeFile(path.join(repo, 'passwords.yml'), 'password: secret-value');
   await git(repo, 'add', '.');
   await git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
   repo2 = path.join(root, 'repo-commit'); await mkdir(repo2);
@@ -62,17 +61,12 @@ after(async () => {
   delete process.env.NODE_ENV;
 });
 
-test('project scan lists source files and excludes credential-like paths', async () => {
+test('project is created with a local git repository', async () => {
   const headers = { 'Content-Type': 'application/json' };
   const created = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'test', repositories: [{ name: 'test', path: repo }] }) });
   assert.equal(created.status, 201);
   const project = (await created.json() as { data: Project }).data;
-  const scanUrl = `${url}/api/v1/projects/${project.id}/repositories/${project.repositories[0].id}/scan`;
-  const scanned = await fetch(scanUrl, { method: 'POST', headers });
-  assert.equal(scanned.status, 200);
-  const result = await scanned.json() as { data: { candidates: string[]; stacks: string[] } };
-  assert.ok(result.data.stacks.includes('Node.js') === false);
-  assert.ok(result.data.candidates.every(file => !/password/i.test(file)));
+  assert.equal(project.repositories[0].name, 'test');
 });
 
 test('each diagnostic run records the engine chosen for it', async () => {

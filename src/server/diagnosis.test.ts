@@ -177,11 +177,11 @@ test('multiple repositories are exposed in prompt and inventory and addressed by
     assert.match(prompts[0], /payment-service/);
     assert.match(prompts[0], /abcdef1/);
     assert.match(prompts[0], /repoId/);
-    const summary = JSON.parse((JSON.parse(inventory) as { excerpt: string }).excerpt) as { resources: unknown[]; repositories: Array<{ id: string; name: string; description?: string; productionCommit: string | null; scan: { commit?: string; error?: string } }> };
+    const summary = JSON.parse((JSON.parse(inventory) as { excerpt: string }).excerpt) as { resources: unknown[]; repositories: Array<{ id: string; name: string; description?: string; productionCommit: string | null; head: string | null; error?: string }> };
     assert.equal(summary.repositories.length, 2);
     assert.equal(summary.repositories[0].description, '订单履约');
     assert.equal(summary.repositories[1].productionCommit, 'abcdef1');
-    assert.ok(summary.repositories.every(repository => typeof repository.scan.commit === 'string'));
+    assert.ok(summary.repositories.every(repository => typeof repository.head === 'string'));
     assert.match(outputs[0], /export const order = true;/);
     assert.match(outputs[1], /export const payment = true;/);
     assert.match(outputs[2], /Collection failed for repo_search: repoId is required/);

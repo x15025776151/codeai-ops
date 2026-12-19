@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blameSource, diffSource, isSource, listSource, logSource, readSource, searchSource, showSource } from './repository.js';
+import { blameSource, diffSource, isSource, listSource, logSource, readSource, repoHead, searchSource, showSource } from './repository.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -195,5 +195,17 @@ test('repository log, show and blame expose read-only git history', async () => 
     assert.match(blame, /export const v = 1;/);
     const range = await blameSource(root, 'src/app.js:1-1', signal);
     assert.match(range, /^[0-9a-f^]+\s.*\(Test/s);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('repoHead returns the current HEAD commit SHA', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-repo-head-'));
+  try {
+    await writeFile(path.join(root, 'app.js'), 'export const v = 1;');
+    await git(root, 'init'); await git(root, 'add', '.');
+    await git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
+    const head = await repoHead(root);
+    assert.match(head, /^[0-9a-f]{40}$/);
+    assert.equal(head, await gitOut(root, 'rev-parse', 'HEAD'));
   } finally { await rm(root, { recursive: true, force: true }); }
 });

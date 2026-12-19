@@ -1,8 +1,8 @@
-import { BookOpen, FolderGit2, GitCommitHorizontal, RefreshCw, Trash2 } from 'lucide-react';
+import { BookOpen, FolderGit2, GitCommitHorizontal, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { PROJECT_KNOWLEDGE_MAX } from '../../shared/contracts.js';
 import type { OpsState } from '../useOpsApp.js';
-import { btnDanger, btnPrimary, btnSecondary, card, cardMuted, eyebrow, input, label } from '../styles.js';
+import { btnDanger, btnPrimary, btnSecondary, card, eyebrow, input, label } from '../styles.js';
 
 export function RepositoriesPage({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
@@ -72,7 +72,7 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{t('ops.repositories.repoCount', { count: item.repositories.length })}</p>
               </div>
               <div className="flex shrink-0 flex-wrap gap-2">
-                <button className={btnSecondary} onClick={() => { ops.setSelected(item.id); ops.setScans({}); }}>{t('ops.common.select')}</button>
+                <button className={btnSecondary} onClick={() => ops.setSelected(item.id)}>{t('ops.common.select')}</button>
                 <button className={btnSecondary} onClick={() => ops.setKnowledgeEditor({ projectId: item.id, knowledge: item.knowledge ?? '' })}>
                   <BookOpen size={12} />
                   {t('ops.repositories.editKnowledge')}
@@ -147,10 +147,6 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                   </div>
 
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <button disabled={ops.busy} className={btnSecondary} onClick={() => void ops.inspectRepository(item.id, repository.id)}>
-                      <RefreshCw size={12} />
-                      {t('ops.repositories.scan')}
-                    </button>
                     <button disabled={ops.busy} className={btnSecondary} onClick={() => ops.setRepoEditor({ projectId: item.id, repoId: repository.id, description: repository.description ?? '', productionCommit: repository.productionCommit ?? '' })}>
                       <GitCommitHorizontal size={12} />
                       {t('ops.repositories.edit')}
@@ -188,27 +184,6 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                       <button className={btnPrimary} disabled={ops.busy}>{t('ops.common.save')}</button>
                       <button type="button" className={btnSecondary} disabled={ops.busy} onClick={() => ops.setRepoEditor(undefined)}>{t('ops.common.cancel')}</button>
                     </form>
-                  )}
-
-                  {ops.scans[repository.id] && (
-                    <div className={`${cardMuted} mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 p-3 text-[11px] text-slate-500 dark:text-slate-400`}>
-                      <b className="basis-full font-mono text-[10px] text-blue-600 dark:text-blue-400">
-                        {t('ops.repositories.head', { commit: ops.scans[repository.id].commit.slice(0, 8) })}
-                      </b>
-                      <span>{ops.scans[repository.id].stacks.join(' · ') || t('ops.repositories.techStackEmpty')}</span>
-                      <span>{t('ops.repositories.clues', { count: ops.scans[repository.id].candidates.length })}</span>
-                      <span>{t('ops.repositories.services', { services: ops.scans[repository.id].services.join(' · ') || t('ops.repositories.noServices') })}</span>
-                      {ops.scans[repository.id].suggestions.map(suggestion => (
-                        <button
-                          key={suggestion.kind}
-                          type="button"
-                          onClick={() => ops.applySuggestion(item.id, suggestion)}
-                          className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700/50 dark:bg-obsidian-800 dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:text-blue-400"
-                        >
-                          {suggestion.kind} · {suggestion.host}:{suggestion.port}
-                        </button>
-                      ))}
-                    </div>
                   )}
                 </div>
                 );

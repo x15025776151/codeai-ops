@@ -45,7 +45,6 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
           value={ops.selected}
           onChange={event => {
             ops.setSelected(event.target.value);
-            ops.setScans({});
             ops.setRun(undefined);
             ops.setEvents([]);
           }}
@@ -64,12 +63,6 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
                 <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
                   {t('ops.repositories.productionCommitValue', { commit: repository.productionCommit ?? t('ops.common.notRecorded') })}
                 </p>
-                {ops.scans[repository.id] && (
-                  <div className="mt-1.5 rounded-md bg-slate-50 p-2 text-[10px] leading-relaxed text-slate-500 dark:bg-obsidian-900 dark:text-slate-400">
-                    <b className="block font-mono text-[10px] text-blue-600 dark:text-blue-400">{t('ops.repositories.head', { commit: ops.scans[repository.id].commit.slice(0, 8) })}</b>
-                    <p className="mt-1">{ops.scans[repository.id].stacks.join(' · ') || t('ops.repositories.techStackEmpty')} · {t('ops.repositories.clues', { count: ops.scans[repository.id].candidates.length })}</p>
-                  </div>
-                )}
               </div>
             ))}
           </div>

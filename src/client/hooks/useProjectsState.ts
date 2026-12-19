@@ -2,14 +2,6 @@ import { useEffect, useState } from 'react';
 import type { Project } from '../../shared/contracts.js';
 import { request } from '../api.js';
 
-export type RepositoryScan = {
-  commit: string;
-  stacks: string[];
-  candidates: string[];
-  services: string[];
-  suggestions: Array<{ kind: 'mysql' | 'postgresql' | 'redis'; name: string; host: string; port: number }>;
-};
-
 /** 项目列表、当前选中项目、代码仓表单与仓库/资源开关。 */
 export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolean) => void; setError: (error: string) => void }) {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -22,7 +14,6 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
   const [targetProject, setTargetProject] = useState('');
   const [repoEditor, setRepoEditor] = useState<{ projectId: string; repoId: string; description: string; productionCommit: string }>();
   const [knowledgeEditor, setKnowledgeEditor] = useState<{ projectId: string; knowledge: string }>();
-  const [scans, setScans] = useState<Record<string, RepositoryScan>>({});
 
   async function refresh() { setProjects(await request<Project[]>('/api/v1/projects')); }
   useEffect(() => { void refresh().catch(reason => setError(reason.message)); }, []);
@@ -55,7 +46,6 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
   async function removeRepository(projectId: string, repoId: string) {
     try {
       await request(`/api/v1/projects/${projectId}/repositories/${repoId}`, { method: 'DELETE' });
-      setScans(previous => { const next = { ...previous }; delete next[repoId]; return next; });
       await refresh();
     } catch (reason) { setError(String(reason)); }
   }
@@ -93,7 +83,7 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
   return {
     projects, setProjects, selected, setSelected,
     path, setPath, name, setName, description, setDescription, productionCommit, setProductionCommit,
-    projectName, setProjectName, targetProject, setTargetProject, repoEditor, setRepoEditor, knowledgeEditor, setKnowledgeEditor, scans, setScans,
+    projectName, setProjectName, targetProject, setTargetProject, repoEditor, setRepoEditor, knowledgeEditor, setKnowledgeEditor,
     refresh, addRepository, pickRepositoryDirectory, removeResource, removeRepository, updateRepository, updateProjectKnowledge, toggleRepository, toggleResource,
   };
 }
