@@ -62,8 +62,8 @@
 ## 架构护栏（强制）
 
 - 任何改动前先读 `ARCHITECTURE.md`；跨层改动或新增扩展点必须按对应「扩展点清单」执行。
-- 开发迭代中：运行 `pnpm verify:quick`（typecheck + arch:guard）；针对改动编写/修改的测试可用单文件命令运行，例如 `node --import tsx --test src/server/prompts.test.ts`。
-- 提交 / 交付前：必须运行 `pnpm verify`（typecheck + arch:guard + lint + test + build；其中 lint + test + build 也可用 `pnpm verify:commit` 单独运行），失败不得提交或交付。
+- 开发迭代中：按需运行轻量校验（如 `pnpm arch:guard` 或针对改动的单文件测试 `node --import tsx --test src/server/prompts.test.ts`），不强制每步跑全量校验。
+- 提交 / 交付前：不再强制本地运行 `pnpm verify`（耗时约 72s），由 CI 完整校验兜底；本地按需运行 `pnpm verify:quick` 或受影响测试即可。
 - CI（`.github/workflows/verify.yml`）继续运行完整 `pnpm verify`。
 - 禁止绕过 `scripts/arch-guard.mjs`；不得随意向 `scripts/arch-allowlist.json` 的 `exceptions` / `runtimeDeps` 添加条目，确需新增须说明原因并取得用户确认。
 - 资源类型专属逻辑只能落在 `src/server/resourceKinds/` 与 `src/shared/resourceKinds.ts`，不要在 routes / diagnosis / client 新增 `resource.kind === ...` 分支。

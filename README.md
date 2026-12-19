@@ -25,7 +25,7 @@ Access token: <43 位令牌>
 ## 工作流程
 
 1. 在“仓库管理”中选择项目并添加本地 Git 代码仓，一个项目可包含多个代码仓。每个仓库可填写可选描述（服务职责、技术栈、与其他仓库的关系，帮助 Agent 在多仓间定位）并登记线上运行的生产 commit（可选，7–40 位十六进制 SHA），之后可在仓库管理中修改或清除。每个仓库有启用开关：关闭的仓库不会出现在 Agent 的 inventory 中，仓库工具也无法访问。每个项目还可以填写可选的“项目知识”（最多 4000 字，跨仓库共享的背景：部署拓扑、关键表与日志含义、排查约定等），在项目卡片的“编辑知识”中维护；诊断或分析时每轮都会作为背景参考数据注入 Agent 的提示词（不随项目导出/导入丢失）。
-2. 按仓库显式触发扫描，查看技术栈、部署文件和数据服务线索。Agent 对仓库的只读能力包括 `repo_search`、`repo_read`（读取仓库工作区内的源码文件，含未跟踪文件，仍拒绝隐藏目录、依赖目录、敏感路径与仓库外符号链接；支持 `path:start-end` 行区间，单次输出上限 32 KiB）和 `repo_diff`（对比已登记的生产 commit 与 HEAD，可带路径过滤）；多仓库时通过 `repoId`（仓库 id 或唯一名称）指定目标仓库。
+2. Agent 对仓库的只读能力包括 `repo_search`、`repo_read`（读取仓库工作区内的源码文件，含未跟踪文件，仍拒绝隐藏目录、依赖目录、敏感路径与仓库外符号链接；支持 `path:start-end` 行区间，单次输出上限 32 KiB）和 `repo_diff`（对比已登记的生产 commit 与 HEAD，可带路径过滤）；多仓库时通过 `repoId`（仓库 id 或唯一名称）指定目标仓库。诊断时的 inventory 会附带各仓库当前的 HEAD commit。
 3. 在“环境管理”里补充主机、数据库、Redis、运行时诊断和 Kubernetes Dashboard 连接信息。只有经过只读连接检查的资源才会保存并提供给 Agent。每个资源有启用开关：关闭的资源不会出现在 Agent 的 inventory 中，工具也无法访问；关闭被其他启用资源用作跳板机的 SSH 主机前，需先关闭依赖资源。
 4. 在“模型设置”中配置兼容 Anthropic Messages API 的模型服务商、模型名和 API Key。
 5. 在“故障诊断”选择仓库与环境组（单选），以自然语言描述现象并获取证据、诊断分析和建议。Agent 只看到所选环境组内已开启的资源，其它环境组与已关闭资源对本次诊断不可见；诊断台展示已验证环境，连接配置统一在环境管理中维护。
@@ -33,7 +33,7 @@ Access token: <43 位令牌>
 
 API Key 保存在 macOS Keychain 或 Windows Credential Manager。模型设置里的连接测试会向选定模型发送一条最小请求。诊断输入、模型输出和采集证据会发送到配置的模型服务商。Agent 仅能使用原型提供的只读采集工具。
 
-仓库扫描只根据已跟踪的部署文件填写服务类型、服务名和默认端口，不会推测主机地址、用户名或凭据。SSH、MySQL、PostgreSQL 和 Redis 新资源需要先通过连接验证。数据库和 Redis 支持直连或通过 SSH 跳板机连接，并使用只读探测。MySQL / PostgreSQL 不再需要配置诊断视图：请提供只读账号，Agent 可查询任意表与系统视图。慢 SQL / 锁诊断所需的数据库权限见下文。SSH 日志配置每行一项，可以是精确文件、目录或包含 `*` / `?` 的 glob；Agent 只能读取被这些配置项覆盖的路径。
+SSH、MySQL、PostgreSQL 和 Redis 新资源需要先通过连接验证。数据库和 Redis 支持直连或通过 SSH 跳板机连接，并使用只读探测。MySQL / PostgreSQL 不再需要配置诊断视图：请提供只读账号，Agent 可查询任意表与系统视图。慢 SQL / 锁诊断所需的数据库权限见下文。SSH 日志配置每行一项，可以是精确文件、目录或包含 `*` / `?` 的 glob；Agent 只能读取被这些配置项覆盖的路径。
 
 环境管理支持编辑已保存的资源，编辑时密码留空会保留当前凭据。保存前验证修改后的连接，修改 SSH 时还会验证依赖它的数据库与 Redis，全部通过后保存。诊断、环境修改以及资源/仓库开关在同一项目内互斥，避免采集中途更换连接信息。
 
@@ -178,8 +178,8 @@ macOS 使用系统钥匙串（无法编译钥匙串 helper 时降级），Window
 
 ```sh
 pnpm verify:quick  # 迭代期快检：typecheck + arch:guard
-pnpm verify:commit # 提交前：lint + test + build
-pnpm verify        # 提交 / 交付前全量：typecheck + arch:guard + lint + test + build
+pnpm verify:commit # lint + test + build
+pnpm verify        # 全量：typecheck + arch:guard + lint + test + build（CI 使用）
 node --import tsx --test src/server/<name>.test.ts  # 单文件测试
 pnpm typecheck
 pnpm arch:guard

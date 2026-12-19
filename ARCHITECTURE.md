@@ -1,7 +1,7 @@
 # ops-prototype 架构说明与护栏
 
 > 本文件是架构规则的**唯一真源**：分层依赖矩阵、扩展点操作清单、反模式红线、代码评审清单、机器门禁对照。
-> AI 或开发者改动前先读本文件；改动完成必须通过 `pnpm verify`（typecheck + arch:guard + test + build）。
+> AI 或开发者改动前先读本文件；本地开发按需运行轻量校验（`pnpm verify:quick` 或受影响单文件测试），完整 `pnpm verify` 由 CI 兜底。
 > 机器门禁脚本：`scripts/arch-guard.mjs`（规则表见 §5），例外清单：`scripts/arch-allowlist.json`。
 
 ---
@@ -185,8 +185,8 @@ CLIENT --> SH
 - `src/server/architecture.test.ts`：注册表契约测试（资源类型 / 采集器与操作 / 场景与 prompt / runtime provider / Docker・K8s 动作 / inventory 与 publicResource）。
 - `eslint.config.mjs`：`typescript-eslint` 推荐规则 + `no-floating-promises` / `no-misused-promises` / `consistent-type-imports` 等。
 - `.github/workflows/verify.yml`：CI 上运行 `pnpm verify`。
-- 门禁分层：迭代期用 `pnpm verify:quick`（typecheck + arch:guard）+ 受影响单文件测试；提交 / 交付前必须运行 `pnpm verify`（`pnpm verify:commit` 可单独跑 lint + test + build）。护栏规则本身在 quick 与 verify 中均执行，不因分层弱化。
-- Claude Code hooks（`.claude/settings.json`）：编辑后运行 `node scripts/arch-guard.mjs --quick`；结束时运行 quick 校验。
+- 门禁分层：迭代期按需用 `pnpm verify:quick`（typecheck + arch:guard）+ 受影响单文件测试；本地提交前不再强制运行完整 `pnpm verify`（约 72s），由 CI 兜底，需要时可手动运行 `pnpm verify` / `pnpm verify:commit`。护栏规则本身在 quick 与 verify 中均执行，不因分层弱化。
+- Claude Code hooks（`.claude/settings.json`）：编辑后运行 `node scripts/arch-guard.mjs --quick`；Stop 时不再跑 arch-guard + tsc（避免每次回答结束卡约 18s）。
 
 ### 后续可选收紧项（暂不启用）
 
