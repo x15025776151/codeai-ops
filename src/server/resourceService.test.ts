@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Project, Resource } from '../shared/contracts.js';
 import type { SecretStore, validateResource } from './connectors.js';
-import { saveResource } from './resourceService.js';
+import { duplicateResource, saveResource } from './resourceService.js';
 
 function fixture() {
   const ssh: Resource = { id: 'ssh', kind: 'ssh', name: 'host', host: 'old-host', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, logs: [], units: [], environment: 'default' };
@@ -17,6 +17,24 @@ function fixture() {
   return { ssh, database, project, secrets, credentials };
 }
 const available: typeof validateResource = async () => ({ status: 'available', detail: 'connected' });
+
+/** 复制测试专用 fixture：via 必须是合法 UUID（fixture() 的短 id 过不了 resourceInput 校验）。 */
+function duplicateFixture() {
+  const sshId = '11111111-1111-4111-8111-111111111111';
+  const databaseId = '22222222-2222-4222-8222-222222222222';
+  const dependentId = '33333333-3333-4333-8333-333333333333';
+  const ssh: Resource = { id: sshId, kind: 'ssh', name: 'host', host: 'old-host', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, logs: [], units: [], environment: 'default' };
+  const database: Resource = { id: databaseId, kind: 'mysql', name: 'orders', host: 'mysql', port: 3306, username: 'reader', database: 'orders', environment: 'default' };
+  const dependent: Resource = { id: dependentId, kind: 'mysql', name: 'orders-via', host: 'mysql', port: 3306, username: 'reader', database: 'orders', via: sshId, environment: 'default' };
+  const project: Project = { id: 'project', name: 'test', repositories: [{ id: 'repo', name: 'repo', path: '/repo' }], resources: [ssh, database, dependent] };
+  const credentials = new Map([[sshId, 'old-password'], [databaseId, 'db-password'], [dependentId, 'via-password']]);
+  const secrets: SecretStore = {
+    get: async id => { const value = credentials.get(id); if (!value) throw new Error('Missing credential'); return value; },
+    set: async (id, value) => { credentials.set(id, value); },
+    delete: async id => { credentials.delete(id); },
+  };
+  return { ssh, database, dependent, project, secrets, credentials };
+}
 
 test('resource edit preserves identity and blank password while validating candidate', async () => {
   const { database, project, secrets, credentials } = fixture();
@@ -102,4 +120,46 @@ test('editing an SSH host cannot move it to another group while dependents remai
   const { ssh, project, secrets } = fixture();
   await assert.rejects(saveResource(project, { ...ssh, environment: 'prod' }, '', secrets, async () => assert.fail('must not persist'), available), /依赖资源/);
   assert.equal(project.resources[0], ssh);
+});
+
+test('duplicate copies credentials under a new id, disabled, with -copy suffix', async () => {
+  const { database, project, secrets, credentials } = duplicateFixture();
+  let validatedSecret: string | undefined;
+  const created = await duplicateResource(project, database, 'staging', secrets, async () => undefined, async (_project, _candidate, secret) => {
+    validatedSecret = secret;
+    return { status: 'available', detail: 'connected' };
+  });
+  assert.equal(project.resources.length, 4);
+  assert.notEqual(created.id, database.id);
+  assert.equal(created.name, 'orders-copy');
+  assert.equal(created.environment, 'staging');
+  assert.equal(created.enabled, false);
+  assert.equal(validatedSecret, 'db-password');
+  assert.equal(credentials.get(created.id), 'db-password');
+  assert.equal(credentials.get(database.id), 'db-password');
+});
+
+test('duplicate without a credential still works for resources that do not require one', async () => {
+  const { project, secrets, credentials } = fixture();
+  const docker: Resource = { id: 'docker', kind: 'docker', name: 'engine', containers: [], logFiles: [], transport: 'socket', socketPath: '/var/run/docker.sock', environment: 'default' };
+  project.resources.push(docker);
+  const created = await duplicateResource(project, docker, 'default', secrets, async () => undefined, available);
+  assert.equal(created.kind, 'docker');
+  assert.equal(created.enabled, false);
+  assert.equal(credentials.has(created.id), false);
+});
+
+test('duplicate into a group without the SSH jump host is rejected', async () => {
+  const { dependent, project, secrets, credentials } = duplicateFixture();
+  await assert.rejects(duplicateResource(project, dependent, 'prod', secrets, async () => assert.fail('must not persist'), available), /同一资源组/);
+  assert.equal(project.resources.length, 3);
+  assert.equal(credentials.size, 3);
+});
+
+test('duplicate keeps the source resource untouched when validation fails', async () => {
+  const { database, project, secrets, credentials } = duplicateFixture();
+  const before = project.resources.map(resource => ({ ...resource }));
+  await assert.rejects(duplicateResource(project, database, 'default', secrets, async () => assert.fail('must not persist'), async () => { throw new Error('unreachable'); }), /unreachable/);
+  assert.deepEqual(project.resources, before);
+  assert.equal(credentials.size, 3);
 });

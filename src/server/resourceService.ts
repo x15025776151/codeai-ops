@@ -1,4 +1,5 @@
-import type { Project, Resource } from '../shared/contracts.js';
+import { randomUUID } from 'node:crypto';
+import { resourceInput, type Project, type Resource } from '../shared/contracts.js';
 import { validateResource, type SecretStore } from './connectors.js';
 
 export async function saveResource(
@@ -55,4 +56,21 @@ export async function saveResource(
     throw error;
   }
   return candidate;
+}
+
+/** 复制资源：剥离 id 与启用状态、改名改组并带上源凭据，复用 saveResource 的校验与回滚。 */
+export async function duplicateResource(
+  project: Project,
+  source: Resource,
+  environment: string,
+  secrets: SecretStore,
+  persist: () => Promise<void>,
+  validate = validateResource,
+) {
+  const { id: _id, enabled: _enabled, ...config } = source;
+  const parsed = resourceInput.safeParse({ ...config, name: `${source.name}-copy`, environment });
+  if (!parsed.success) throw new Error('源资源配置无效，无法复制');
+  const candidate = { ...parsed.data, id: randomUUID(), enabled: false } as Resource;
+  const secret = await secrets.get(source.id).catch(() => undefined);
+  return saveResource(project, candidate, secret, secrets, persist, validate);
 }

@@ -1,10 +1,12 @@
-import { Fingerprint, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Fragment } from 'react';
+import { Copy, Fingerprint, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { RUNTIME_PROVIDERS, runtimeDefaultBasePath, type RuntimeProviderId } from '../../shared/runtime.js';
 import type { Resource } from '../../shared/contracts.js';
 import { DOCKER_DEFAULT_SOCKET_PATH, RESOURCE_DEFAULT_PORTS } from '../../shared/resourceKinds.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label, textarea } from '../styles.js';
+import { DuplicateResourcePanel } from './DuplicateResourcePanel.js';
 
 const KIND_BADGE: Record<Resource['kind'], string> = {
   ssh: 'bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-400',
@@ -62,8 +64,10 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       </div>
                       {resources.map(resource => {
                         const enabled = resource.enabled !== false;
+                        const duplicatingHere = ops.duplicatingResource?.projectId === item.id && ops.duplicatingResource.resource.id === resource.id ? ops.duplicatingResource : undefined;
                         return (
-                        <div key={resource.id} className={`flex items-center gap-2.5 rounded-lg border border-slate-100 px-2.5 py-2 dark:border-slate-700/40 ${enabled ? '' : 'opacity-60'}`}>
+                        <Fragment key={resource.id}>
+                        <div className={`flex items-center gap-2.5 rounded-lg border border-slate-100 px-2.5 py-2 dark:border-slate-700/40 ${enabled ? '' : 'opacity-60'}`}>
                           <span className={`flex h-7 w-16 shrink-0 items-center justify-center rounded-md font-mono text-[9px] font-medium ${KIND_BADGE[resource.kind]}`}>
                             {resource.kind === 'runtime' ? 'RUNTIME' : resource.kind.toUpperCase()}
                           </span>
@@ -97,6 +101,16 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                             </button>
                             <button
                               type="button"
+                              title={t('ops.environments.duplicateResource')}
+                              aria-label={t('ops.environments.duplicateResource')}
+                              disabled={ops.busy}
+                              className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:text-slate-500 dark:hover:bg-slate-700/50 dark:hover:text-slate-300"
+                              onClick={() => ops.setDuplicatingResource({ projectId: item.id, resource, environment: resource.environment ?? 'default' })}
+                            >
+                              <Copy size={12} />
+                            </button>
+                            <button
+                              type="button"
                               title={t('ops.environments.edit')}
                               aria-label={t('ops.environments.edit')}
                               disabled={ops.busy}
@@ -117,6 +131,20 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                             </button>
                           </div>
                         </div>
+                        {duplicatingHere && (
+                          <DuplicateResourcePanel
+                            duplicating={duplicatingHere}
+                            datalistId={`env-${item.id}`}
+                            busy={ops.busy}
+                            onChange={ops.setDuplicatingResource}
+                            onCancel={() => ops.setDuplicatingResource(undefined)}
+                            onConfirm={async () => {
+                              const copy = await ops.duplicateResource(item.id, resource.id, duplicatingHere.environment.trim());
+                              if (copy) { ops.setEnvironmentFormProject(item.id); ops.editResource(copy); }
+                            }}
+                          />
+                        )}
+                        </Fragment>
                         );
                       })}
                       {!resources.length && group === 'default' && (

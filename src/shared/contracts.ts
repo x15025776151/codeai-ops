@@ -91,6 +91,7 @@ export const resourceInput = z.union([
 export const resourceRequest = z.object({ config: resourceInput, secret: z.string().min(1).max(8192).optional() }).strict();
 export const resourceValidationRequest = z.object({ config: resourceInput, secret: z.string().max(8192).optional() }).strict();
 export const resourceUpdateRequest = z.object({ config: resourceInput, secret: z.string().max(8192).optional() }).strict();
+export const resourceDuplicateInput = z.object({ environment: environmentName }).strict();
 export const AGENT_ENGINES = ['claude', 'codeai'] as const;
 export type AgentEngineId = typeof AGENT_ENGINES[number];
 export const RUN_MODES = ['incident', 'general'] as const;

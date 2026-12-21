@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { isResourceEnabled, PROJECT_KNOWLEDGE_MAX, projectInput, projectKnowledgeInput, repositoryInput, repositoryUpdateInput, resourceRequest, resourceToggleInput, resourceUpdateRequest, resourceValidationRequest, type Project, type Repository, type Resource } from '../../shared/contracts.js';
+import { isResourceEnabled, PROJECT_KNOWLEDGE_MAX, projectInput, projectKnowledgeInput, repositoryInput, repositoryUpdateInput, resourceDuplicateInput, resourceRequest, resourceToggleInput, resourceUpdateRequest, resourceValidationRequest, type Project, type Repository, type Resource } from '../../shared/contracts.js';
 import { publicResource, readSshHostFingerprint, validateResource } from '../connectors.js';
 import { repoRoot } from '../repository.js';
-import { saveResource } from '../resourceService.js';
+import { duplicateResource, saveResource } from '../resourceService.js';
 import { makeRepository } from '../store.js';
 import type { RouteDeps } from './deps.js';
 
@@ -162,6 +162,23 @@ export function registerProjectRoutes(deps: RouteDeps) {
         const resource = await saveResource(project, { ...config, id: current.id, ...(current.enabled !== undefined ? { enabled: current.enabled } : {}) }, secret, secrets, persist);
         res.json({ data: resource });
       } catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : '修改后的连接验证或保存失败' }); }
+    });
+  });
+  app.post('/api/v1/projects/:id/resources/:resourceId/duplicate', async (req, res) => {
+    const project = projects.get(req.params.id);
+    if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
+    const source = project.resources.find(resource => resource.id === req.params.resourceId);
+    if (!source) { res.status(404).json({ error: 'Resource not found' }); return; }
+    if (deps.environment().isTestProject(project.id)) { res.status(403).json({ error: '测试环境请通过验证工具管理' }); return; }
+    if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
+    let input: ReturnType<typeof resourceDuplicateInput.parse>;
+    try { input = resourceDuplicateInput.parse(req.body); }
+    catch { res.status(400).json({ error: '请提供有效的目标资源组' }); return; }
+    await projectLock.run(project.id, async () => {
+      try {
+        const resource = await duplicateResource(project, source, input.environment, secrets, persist);
+        res.status(201).json({ data: resource });
+      } catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : '复制后的连接验证或保存失败' }); }
     });
   });
   app.patch('/api/v1/projects/:id/resources/:resourceId', async (req, res) => {

@@ -66,6 +66,7 @@ export function useOpsApp() {
     projectSessions, sessionPageCount, currentSessionPage, sessionItems,
     addRepository: proj.addRepository, pickRepositoryDirectory: proj.pickRepositoryDirectory, startDiagnosis: diagnosis.startDiagnosis,
     openRepositoryManagement: nav.openRepositoryManagement, removeResource: proj.removeResource, removeProject,
+    duplicatingResource: proj.duplicatingResource, setDuplicatingResource: proj.setDuplicatingResource, duplicateResource: proj.duplicateResource,
     removeRepository: proj.removeRepository, updateRepository: proj.updateRepository, toggleRepository: proj.toggleRepository, toggleResource: proj.toggleResource, cancel: diagnosis.cancel,
     sendFollowup: diagnosis.sendFollowup, retryTurn: diagnosis.retryTurn, openConversation: diagnosis.openConversation, newConversation: diagnosis.newConversation,
     removeSession: diagnosis.removeSession, saveModelConfig: model.saveModelConfig, testModelConfig: model.testModelConfig, exportMarkdown: diagnosis.exportMarkdown,

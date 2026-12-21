@@ -460,6 +460,43 @@ test('runs bind the selected resource group and reject unknown groups', async ()
   } finally { await new Promise<void>(resolve => pprof.close(() => resolve())); }
 });
 
+test('duplicating a resource copies config under a new id in the chosen group, disabled', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const pprof = createServer((req, res) => {
+    if (req.url === '/debug/pprof/') { res.end('<html><title>/debug/pprof/</title> heap allocs goroutine</html>'); return; }
+    res.statusCode = 404; res.end('not found');
+  });
+  await new Promise<void>(resolve => pprof.listen(0, '127.0.0.1', resolve));
+  const port = (pprof.address() as { port: number }).port;
+  try {
+    const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
+    const project = projects[0];
+    const beforeCount = project.resources.length;
+    const config = { kind: 'runtime', name: 'go-api', host: '127.0.0.1', port, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none', environment: 'prod' };
+    const created = await fetch(`${url}/api/v1/projects/${project.id}/resources`, { method: 'POST', headers, body: JSON.stringify({ config }) });
+    assert.equal(created.status, 201);
+    const source = (await created.json() as { data: Record<string, unknown> }).data;
+
+    const badBody = await fetch(`${url}/api/v1/projects/${project.id}/resources/${String(source.id)}/duplicate`, { method: 'POST', headers, body: JSON.stringify({}) });
+    assert.equal(badBody.status, 400);
+    const missing = await fetch(`${url}/api/v1/projects/${project.id}/resources/not-a-resource/duplicate`, { method: 'POST', headers, body: JSON.stringify({ environment: 'staging' }) });
+    assert.equal(missing.status, 404);
+
+    const duplicated = await fetch(`${url}/api/v1/projects/${project.id}/resources/${String(source.id)}/duplicate`, { method: 'POST', headers, body: JSON.stringify({ environment: 'staging' }) });
+    assert.equal(duplicated.status, 201);
+    const copy = (await duplicated.json() as { data: Record<string, unknown> }).data;
+    assert.equal(copy.name, 'go-api-copy');
+    assert.equal(copy.environment, 'staging');
+    assert.equal(copy.enabled, false);
+    assert.notEqual(copy.id, source.id);
+
+    const listed = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === project.id)!;
+    assert.equal(listed.resources.length, beforeCount + 2);
+    assert.equal(listed.resources.find(item => item.id === copy.id)?.environment, 'staging');
+    assert.equal(listed.resources.find(item => item.id === source.id)?.environment, 'prod');
+  } finally { await new Promise<void>(resolve => pprof.close(() => resolve())); }
+});
+
 test('ssh jump host with an enabled dependent cannot be disabled', async () => {
   const headers = { 'Content-Type': 'application/json' };
   const projectId = 'a1b2c3d4-1111-4222-8333-444455556666';
