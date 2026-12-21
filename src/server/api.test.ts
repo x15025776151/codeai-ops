@@ -26,6 +26,23 @@ const agent: DiagnosticAgentPort = {
     return JSON.stringify({ findings: [{ cause: prompt.includes('Continue the existing') ? '结合上一轮继续排查' : '首轮诊断', confidence: 'low', evidenceIds: [] }], gaps: [], nextSteps: [], changeDrafts: [] });
   },
 };
+function buildSkillZip(files: Array<{ path: string; content: string }>) {
+  const locals: Buffer[] = []; const centrals: Buffer[] = []; let offset = 0;
+  for (const file of files) {
+    const name = Buffer.from(file.path); const data = Buffer.from(file.content);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(name.length, 26);
+    locals.push(local, name, data);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24); central.writeUInt16LE(name.length, 28); central.writeUInt32LE(offset, 42);
+    centrals.push(central, name);
+    offset += 30 + name.length + data.length;
+  }
+  const cd = Buffer.concat(centrals); const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(files.length, 8); eocd.writeUInt16LE(files.length, 10); eocd.writeUInt32LE(cd.length, 12); eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, eocd]);
+}
+
 const git = (cwd: string, ...args: string[]) => new Promise<void>((resolve, reject) => {
   const child = spawn('git', ['-C', cwd, ...args], { stdio: 'ignore' });
   child.once('error', reject);
@@ -555,4 +572,53 @@ test('legacy resources and runs without an environment default to default', asyn
   assert.deepEqual(restoredK8s.logFiles, []);
   const restoredRun = (await (await fetch(`${url}/api/v1/runs/${legacyRun.id}`, { headers })).json() as { data: Run }).data;
   assert.equal(restoredRun.environment, 'default');
+});
+
+test('skill-only environment groups can be bound and used for a run', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const manifest = {
+    inputs: { type: 'object', properties: {
+      appid: { type: 'string', scope: 'environment', required: true },
+      cluster: { type: 'string', scope: 'environment', enum: ['aegis'] },
+      range: { type: 'string', scope: 'query', default: '1h' },
+    } },
+    capabilities: [{ id: 'query', type: 'http-json', auth: 'cookie' }],
+  };
+  const archive = buildSkillZip([
+    { path: 'SKILL.md', content: '---\nname: api-metrics\ndescription: test skill\n---\n# Steps' },
+    { path: 'skill.json', content: JSON.stringify(manifest) },
+  ]);
+  const uploaded = await fetch(`${url}/api/v1/skills`, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: archive });
+  assert.equal(uploaded.status, 201);
+  const skill = (await uploaded.json() as { data: { id: string; name: string; instructions?: string } }).data;
+  assert.equal(skill.name, 'api-metrics');
+  assert.equal(skill.instructions, undefined);
+
+  const created = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'skill-project', repositories: [{ name: 'repo', path: repo }] }) });
+  const project = (await created.json() as { data: Project }).data;
+  const bound = await fetch(`${url}/api/v1/projects/${project.id}/skill-bindings`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ environment: 'prod', skillId: skill.id, params: { appid: 'app-1', cluster: 'aegis' }, http: { capabilityId: 'query', url: 'http://127.0.0.1:1/ds/query' }, secret: 'SESSION=abc' }),
+  });
+  assert.equal(bound.status, 201);
+  const binding = (await bound.json() as { data: Record<string, unknown> }).data;
+  assert.equal(binding.secretConfigured, true);
+  assert.equal('secret' in binding, false);
+
+  const listed = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === project.id)!;
+  assert.equal(listed.skillBindings?.[0].environment, 'prod');
+  const blockedDelete = await fetch(`${url}/api/v1/skills/${skill.id}`, { method: 'DELETE' });
+  assert.equal(blockedDelete.status, 409);
+
+  const started = await fetch(`${url}/api/v1/runs`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ projectId: project.id, symptom: '查询集群 CPU 指标', modelConsent: true, environment: 'prod' }),
+  });
+  assert.equal(started.status, 202);
+  const run = (await started.json() as { data: Run }).data;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const status = (await (await fetch(`${url}/api/v1/runs/${run.id}`, { headers })).json() as { data: Run }).data.status;
+    if (status !== 'running') break;
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
 });

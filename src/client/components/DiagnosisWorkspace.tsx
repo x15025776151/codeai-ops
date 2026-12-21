@@ -239,7 +239,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                                     const evidence = evidenceById.get(id);
                                     return evidence ? (
                                       <div key={id} className="rounded-md border border-slate-200 bg-white p-1.5 dark:border-slate-700/40 dark:bg-obsidian-800">
-                                        <b className="block font-mono text-[10px] text-slate-500 dark:text-slate-400">{evidence.operation}{evidence.resourceId ? ` · ${evidence.resourceId}` : ''}</b>
+                                        <b className="block font-mono text-[10px] text-slate-500 dark:text-slate-400">{evidence.operation === 'skill' ? `技能 ${evidence.skill ?? ''}${evidence.capability ? ` · ${evidence.capability}` : ''}` : `${evidence.operation}${evidence.resourceId ? ` · ${evidence.resourceId}` : ''}`}</b>
                                         <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-slate-600 dark:text-slate-300">{evidence.excerpt}</pre>
                                       </div>
                                     ) : null;

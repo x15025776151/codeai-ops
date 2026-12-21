@@ -76,7 +76,8 @@ export function runToMarkdown(run: Run): string {
   if (evidence.length) {
     lines.push('## 采集证据', '');
     for (const item of evidence) {
-      lines.push(`### ${item.operation}${item.resourceId ? ` · ${item.resourceId}` : ''}`, '', '```', item.excerpt, '```', '');
+      const label = item.operation === 'skill' ? `skill ${item.skill ?? ''}${item.capability ? ` · ${item.capability}` : ''}` : `${item.operation}${item.resourceId ? ` · ${item.resourceId}` : ''}`;
+      lines.push(`### ${label}`, '', '```', item.excerpt, '```', '');
     }
   }
   return `${lines.join('\n').trimEnd()}\n`;

@@ -2,10 +2,11 @@ import { query, createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { access, chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { TOOL_NAME, toolInput, type RunMode, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
+import { TOOL_NAME, skillHttpInput, skillLoadInput, toolInput, type RunMode, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
 import { toolDescription } from './collectors/index.js';
 import type { ModelConfigService } from './modelConfig.js';
 import { assetBuffer, isSeaMode } from './assets.js';
+import type { SkillCall } from './skillRuntime.js';
 
 /** 单文件二进制里 Claude Agent SDK 的平台原生 CLI 以内嵌资源提供，首次使用时释放到数据目录。 */
 async function ensureClaudeCli(dataDir: string): Promise<string | undefined> {
@@ -42,6 +43,8 @@ export interface AgentRunOptions {
   signal: AbortSignal;
   /** 默认使用引擎构造时的 cwd。 */
   cwd?: string;
+  /** 只有当前环境绑定技能时才提供技能工具。 */
+  skill?: (input: SkillCall) => Promise<string>;
   context?: AgentRunContext;
   callbacks?: AgentCallbacks;
 }
@@ -68,7 +71,7 @@ export function claudeAgent(cwd: string, modelConfig?: ModelConfigService, dataD
   return {
     engine: 'claude',
     async run(options) {
-      const { prompt, collect, signal, context, callbacks } = options;
+      const { prompt, collect, signal, context, callbacks, skill } = options;
       const workingDirectory = options.cwd ?? cwd;
       const { onText, onUsage, onDenied } = callbacks ?? {};
       const abortController = new AbortController();
@@ -76,16 +79,35 @@ export function claudeAgent(cwd: string, modelConfig?: ModelConfigService, dataD
       signal.throwIfAborted();
       signal.addEventListener('abort', abort, { once: true });
       try {
-        const server = createSdkMcpServer({ name: 'ops_diagnostic', tools: [tool('collect', toolDescription(), toolInput.shape, async input => ({ content: [{ type: 'text', text: await collect(input) }] }))] });
+        const claudeSkillLoad = 'mcp__ops_skills__load';
+        const claudeSkillHttp = 'mcp__ops_skills__http';
+        const collectServer = createSdkMcpServer({ name: 'ops_diagnostic', tools: [
+          tool('collect', toolDescription(), toolInput.shape, async input => ({ content: [{ type: 'text', text: await collect(input) }] })),
+        ] });
+        const skillServer = skill ? createSdkMcpServer({ name: 'ops_skills', tools: [
+          tool('load', 'Load an environment skill (SKILL.md) and fixed parameters. Use only names listed in the prompt.', skillLoadInput.shape, async input => {
+            const parsed = skillLoadInput.safeParse(input);
+            if (!parsed.success) return { content: [{ type: 'text', text: 'Invalid skill input' }], isError: true };
+            try { return { content: [{ type: 'text', text: await skill({ type: 'load', skill: parsed.data.skill }) }] }; }
+            catch (error) { return { content: [{ type: 'text', text: error instanceof Error ? error.message : 'Skill load failed' }], isError: true }; }
+          }),
+          tool('http', 'Call the configured read-only HTTP capability of an environment skill. Supply query params and JSON body only.', skillHttpInput.shape, async input => {
+            const parsed = skillHttpInput.safeParse(input);
+            if (!parsed.success) return { content: [{ type: 'text', text: 'Invalid skill HTTP input' }], isError: true };
+            try { return { content: [{ type: 'text', text: await skill({ type: 'http', skill: parsed.data.skill, capability: parsed.data.capability, ...(parsed.data.params ? { params: parsed.data.params } : {}), body: parsed.data.body }) }] }; }
+            catch (error) { return { content: [{ type: 'text', text: error instanceof Error ? error.message : 'Skill call failed' }], isError: true }; }
+          }),
+        ] }) : undefined;
         const cliPath = dataDir ? await ensureClaudeCli(dataDir) : undefined;
+        const allowedTools = [TOOL_NAME, ...(skill ? [claudeSkillLoad, claudeSkillHttp] : [])];
         for await (const event of query({ prompt, options: {
-          cwd: workingDirectory, abortController, tools: [], allowedTools: [TOOL_NAME], settingSources: [], strictMcpConfig: true,
+          cwd: workingDirectory, abortController, tools: [], allowedTools, settingSources: [], strictMcpConfig: true,
           persistSession: false,
           ...(context?.systemPrompt ? { systemPrompt: context.systemPrompt } : {}),
           ...(cliPath ? { pathToClaudeCodeExecutable: cliPath } : {}),
-          mcpServers: { ops_diagnostic: server }, env: modelConfig ? await modelConfig.runtimeEnv() : await configuredClaudeEnv(),
+          mcpServers: { ops_diagnostic: collectServer, ...(skillServer ? { ops_skills: skillServer } : {}) }, env: modelConfig ? await modelConfig.runtimeEnv() : await configuredClaudeEnv(),
           canUseTool: async (name, input) => {
-            if (name === TOOL_NAME) return { behavior: 'allow', updatedInput: input };
+            if (name === TOOL_NAME || allowedTools.includes(name)) return { behavior: 'allow', updatedInput: input };
             onDenied?.({ toolName: name, toolInput: input, reason: 'Tool unavailable' });
             return { behavior: 'deny', message: 'Tool unavailable' };
           },

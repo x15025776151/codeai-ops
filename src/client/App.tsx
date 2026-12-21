@@ -7,6 +7,7 @@ import { DiagnosisWorkspace } from './components/DiagnosisWorkspace.js';
 import { EnvironmentsPage } from './components/EnvironmentsPage.js';
 import { ModelSettingsPage } from './components/ModelSettingsPage.js';
 import { RepositoriesPage } from './components/RepositoriesPage.js';
+import { SkillsPanel } from './components/SkillsPanel.js';
 import { StoragePage } from './components/StoragePage.js';
 import { TransferPage } from './components/TransferPage.js';
 import { WorkspaceHeader } from './components/WorkspaceHeader.js';
@@ -93,7 +94,7 @@ function Workspace() {
               : ops.section === 'repositories'
                 ? <RepositoriesPage ops={ops} />
                 : ops.section === 'environments'
-                  ? <EnvironmentsPage ops={ops} />
+                  ? <><EnvironmentsPage ops={ops} /><div className="mx-auto mt-4 w-full max-w-5xl"><SkillsPanel ops={ops} /></div></>
                   : ops.section === 'transfer'
                     ? <TransferPage ops={ops} />
                     : ops.section === 'storage'

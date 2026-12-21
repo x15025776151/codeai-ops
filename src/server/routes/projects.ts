@@ -4,6 +4,7 @@ import { isResourceEnabled, PROJECT_KNOWLEDGE_MAX, projectInput, projectKnowledg
 import { publicResource, readSshHostFingerprint, validateResource } from '../connectors.js';
 import { repoRoot } from '../repository.js';
 import { duplicateResource, saveResource } from '../resourceService.js';
+import { skillSecretId } from '../skillRuntime.js';
 import { makeRepository } from '../store.js';
 import type { RouteDeps } from './deps.js';
 
@@ -50,6 +51,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
       projects.delete(project.id);
       try { await persist(); } catch (error) { projects.set(project.id, project); throw error; }
       for (const resource of project.resources) await secrets.delete(resource.id).catch(() => undefined);
+      for (const binding of project.skillBindings ?? []) await secrets.delete(skillSecretId(binding.id)).catch(() => undefined);
       res.status(204).end();
     });
   });

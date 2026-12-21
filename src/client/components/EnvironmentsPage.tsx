@@ -44,7 +44,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
       <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
         {ops.projects.map(item => {
           const formOpen = ops.environmentFormProject === item.id;
-          const groups = ['default', ...Array.from(new Set(item.resources.map(resource => resource.environment ?? 'default'))).filter(group => group !== 'default').sort()];
+          const groups = ['default', ...Array.from(new Set([...item.resources.map(resource => resource.environment ?? 'default'), ...(item.skillBindings ?? []).map(binding => binding.environment)])).filter(group => group !== 'default').sort()];
           const selectedGroup = ops.resourceGroup.trim() || 'default';
           const dockerSocket = ops.resourceKind === 'docker' && ops.resourceDockerTransport === 'socket';
           const redisCluster = ops.resourceKind === 'redis' && ops.resourceRedisMode === 'cluster';

@@ -22,6 +22,54 @@ export const PROJECT_KNOWLEDGE_MAX = 4000;
 export const projectKnowledgeInput = z.object({ knowledge: z.string().trim().max(PROJECT_KNOWLEDGE_MAX) }).strict();
 export const DEFAULT_ENVIRONMENT = 'default';
 export const environmentName = z.string().trim().min(1).max(40);
+export const skillParamValue = z.union([z.string(), z.number(), z.boolean()]);
+export const skillInputField = z.object({
+  type: z.enum(['string', 'number', 'integer', 'boolean']),
+  title: z.string().trim().min(1).max(120).optional(),
+  description: z.string().trim().max(1000).optional(),
+  enum: z.array(skillParamValue).min(1).max(50).optional(),
+  default: skillParamValue.optional(),
+  required: z.boolean().optional(),
+  scope: z.enum(['environment', 'query']).default('environment'),
+}).strict();
+export const skillInputsSchema = z.object({
+  type: z.literal('object').default('object'),
+  properties: z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,49}$/), skillInputField),
+}).strict();
+export const skillCapabilitySchema = z.object({
+  id: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,49}$/),
+  type: z.literal('http-json'),
+  auth: z.enum(['none', 'cookie', 'bearer']).default('none'),
+  description: z.string().trim().max(500).optional(),
+}).strict();
+export const skillManifestSchema = z.object({
+  name: z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/).optional(),
+  description: z.string().trim().max(2000).optional(),
+  inputs: skillInputsSchema.default({ type: 'object', properties: {} }),
+  capabilities: z.array(skillCapabilitySchema).max(4).default([]),
+}).strict();
+export const skillHttpConfigSchema = z.object({
+  capabilityId: z.string().trim().min(1).max(60),
+  url: z.string().trim().url().max(2000).refine(value => /^https?:\/\//i.test(value), '查询接口必须是 http 或 https 地址')
+    .refine(value => { try { const url = new URL(value); return !url.username && !url.password; } catch { return false; } }, '查询接口地址不能包含凭据'),
+  headers: z.record(z.string().regex(/^[A-Za-z0-9-]{1,64}$/), z.string().max(1000)).optional(),
+  insecureTls: z.boolean().optional(),
+  caCert: z.string().max(16384).optional(),
+}).strict();
+export const skillBindingCreateInput = z.object({
+  environment: environmentName,
+  skillId: z.uuid(),
+  params: z.record(z.string(), skillParamValue).default({}),
+  http: skillHttpConfigSchema.optional(),
+  secret: z.string().max(8192).optional(),
+  enabled: z.boolean().optional(),
+}).strict();
+export const skillBindingUpdateInput = z.object({
+  params: z.record(z.string(), skillParamValue).default({}),
+  http: skillHttpConfigSchema.optional(),
+  secret: z.string().max(8192).optional(),
+  enabled: z.boolean().optional(),
+}).strict();
 export const resourceToggleInput = z.object({ enabled: z.boolean() }).strict();
 const target = { name, host, port, username: name, environment: environmentName.default(DEFAULT_ENVIRONMENT) };
 const sqlTarget = { ...target, via: z.uuid().optional(), database: name };
@@ -118,6 +166,17 @@ export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_search', 'repo_r
 export const HOST_READ_RECIPES = ['processes', 'sockets', 'disk', 'memory', 'load', 'sysinfo', 'systemd_status', 'journal', 'docker_ps', 'docker_stats', 'docker_logs', 'http_probe', 'list_logs', 'tail_log', 'grep_log', 'journal_grep', 'docker_grep_logs', 'npu_smi'] as const;
 export const DATABASE_READ_SECTIONS = ['slow_queries', 'locks', 'activity', 'tables', 'indexes', 'transactions'] as const;
 export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(), repoId: z.string().trim().min(1).max(120).describe('Repository id or unique repository name from inventory; omit when only one repository is configured').optional(), argument: z.string().max(2048).optional(), pathGlob: z.string().trim().max(300).describe('Optional path glob filter for repo_search (e.g. relay/**/*.go)').optional(), regex: z.boolean().describe('For repo_search: treat argument as an extended regular expression').optional(), contextLines: z.number().int().min(0).max(3).describe('For repo_search: context lines around each match (0-3, default 0)').optional(), direction: z.enum(['inbound', 'outbound', 'both']).describe('For repo_trace: call graph direction (default both)').optional(), depth: z.number().int().min(1).max(5).describe('For repo_trace: call chain depth 1-5 (default 2)').optional() }).strict();
+export const skillLoadInput = z.object({ skill: z.string().trim().min(1).max(120) }).strict();
+export const skillHttpInput = z.object({
+  skill: z.string().trim().min(1).max(120),
+  capability: z.string().trim().min(1).max(60),
+  params: z.record(z.string(), skillParamValue).optional(),
+  body: z.record(z.string(), z.unknown()),
+}).strict();
+export const SKILL_LOAD_TOOL_NAME = 'ops_skill_load';
+export const SKILL_HTTP_TOOL_NAME = 'ops_skill_http';
+export const skillManifestHeader = 'x-skill-manifest';
+export const SKILLS_MAX_ARCHIVE_BYTES = 8 * 1024 * 1024;
 /** 结构化输出的字段定义（zod 单一源），reportSchema 与其严格版输出契约共用。 */
 const findingFields = { title: z.string().max(200), cause: z.string().max(1800), confidence: z.enum(['low', 'medium', 'high']), evidenceIds: z.array(z.uuid()).max(24) };
 const findingOutputSchema = z.object(findingFields);
@@ -143,32 +202,52 @@ const jsonSchemaOf = (schema: z.ZodType) => {
 };
 /** 由 zod 契约导出的模型工具入参 JSON Schema（CodeAI 引擎使用）。 */
 export const TOOL_INPUT_JSON_SCHEMA = jsonSchemaOf(toolInput);
+export const SKILL_LOAD_JSON_SCHEMA = jsonSchemaOf(skillLoadInput);
+export const SKILL_HTTP_JSON_SCHEMA = jsonSchemaOf(skillHttpInput);
 /** 由 reportOutputSchema 导出的 StructuredOutput JSON Schema（CodeAI 引擎使用）。 */
 export const REPORT_OUTPUT_JSON_SCHEMA = jsonSchemaOf(reportOutputSchema);
 export type ChangeDraft = z.infer<typeof changeDraftSchema>;
 export const TOOL_NAME = 'mcp__ops_diagnostic__collect';
 export type ToolInput = z.infer<typeof toolInput>;
+export type SkillParamValue = z.infer<typeof skillParamValue>;
+export type SkillInputField = z.infer<typeof skillInputField>;
+export type SkillInputs = z.infer<typeof skillInputsSchema>;
+export type SkillCapability = z.infer<typeof skillCapabilitySchema>;
+export type SkillManifest = z.infer<typeof skillManifestSchema>;
+export type SkillHttpConfig = z.infer<typeof skillHttpConfigSchema>;
+export type Skill = SkillManifest & { id: string; name: string; description: string; instructions: string; createdAt: string };
+export type SkillBinding = {
+  id: string; environment: string; skillId: string;
+  params: Record<string, SkillParamValue>;
+  http?: SkillHttpConfig;
+  enabled?: boolean;
+  secretConfigured?: boolean;
+};
 export type Resource = z.infer<typeof resourceInput> & { id: string; enabled?: boolean };
 export type Repository = z.infer<typeof repositoryInput> & { id: string; enabled?: boolean };
-export type Project = { id: string; name: string; repositories: Repository[]; resources: Resource[]; knowledge?: string };
+export type Project = { id: string; name: string; repositories: Repository[]; resources: Resource[]; knowledge?: string; skillBindings?: SkillBinding[] };
 export const isResourceEnabled = (resource: Resource) => resource.enabled !== false;
 export const isRepositoryEnabled = (repository: Repository) => repository.enabled !== false;
-export const projectEnvironmentNames = (project: Pick<Project, 'resources'>) =>
-  [DEFAULT_ENVIRONMENT, ...Array.from(new Set(project.resources.map(resource => resource.environment ?? DEFAULT_ENVIRONMENT)))
-    .filter(group => group !== DEFAULT_ENVIRONMENT).sort()];
+export const isSkillBindingEnabled = (binding: SkillBinding) => binding.enabled !== false;
+export const projectEnvironmentNames = (project: Pick<Project, 'resources'> & { skillBindings?: SkillBinding[] }) =>
+  [DEFAULT_ENVIRONMENT, ...Array.from(new Set([
+    ...project.resources.map(resource => resource.environment ?? DEFAULT_ENVIRONMENT),
+    ...(project.skillBindings ?? []).map(binding => binding.environment),
+  ])).filter(group => group !== DEFAULT_ENVIRONMENT).sort()];
 export type Report = z.infer<typeof reportSchema>;
 /** 一次模型调用的用量快照。上下文占用 = inputTokens + cacheReadTokens + cacheWriteTokens。 */
 export type UsageSnapshot = { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
 export type UsageTotals = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 export type TurnStatus = 'pending' | 'completed' | 'failed' | 'cancelled';
 export type ConversationTurn = { id: string; role: 'user' | 'assistant'; content: string; at: string; status?: TurnStatus; error?: string; report?: Report };
-export type Evidence = { id: string; resourceId?: string; operation: ToolInput['operation']; at: string; excerpt: string };
+export type Evidence = { id: string; resourceId?: string; operation: ToolInput['operation'] | 'skill'; at: string; excerpt: string; skill?: string; capability?: string };
 export type RunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 export const ERROR_CATEGORIES = ['auth', 'network', 'timeout', 'parse', 'engine', 'unknown'] as const;
 export type ErrorCategory = typeof ERROR_CATEGORIES[number];
 export type DiagnosticEvent = { seq: number; at: string } & (
   { type: 'state'; status: RunStatus } |
   { type: 'tool_start'; callId: string; operation: ToolInput['operation']; resourceId?: string; argument?: string } |
+  { type: 'skill_start'; callId: string; skill: string; capability: string; params?: string } |
   { type: 'evidence'; callId?: string; evidence: Evidence } |
   { type: 'text'; text: string } | { type: 'error'; message: string; category?: ErrorCategory } |
   { type: 'tool_error'; callId?: string; operation: string; resourceId?: string; message: string } |

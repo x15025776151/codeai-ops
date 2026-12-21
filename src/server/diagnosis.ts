@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type ConversationTurn, type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, isRepositoryEnabled, isResourceEnabled, reportSchema, toolInput } from '../shared/contracts.js';
+import { type ConversationTurn, type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, type Skill, DEFAULT_ENVIRONMENT, isRepositoryEnabled, isResourceEnabled, reportSchema, toolInput } from '../shared/contracts.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import { resolveResourceId } from './collectors/index.js';
 import { repoCollector } from './collectors/repo.js';
@@ -12,6 +12,7 @@ import { scenarioFor } from './scenarios.js';
 import { parseReportJson } from './reportJson.js';
 import { repoHead } from './repository.js';
 import { inventoryEntry } from './resourceKinds/index.js';
+import { callSkillHttp, loadSkillInstructions, skillCatalogFor, type SkillCall } from './skillRuntime.js';
 
 /** 把诊断异常归类给前端展示；只按错误文案与异常名判断，不依赖具体 SDK 类型。 */
 export function classifyDiagnosisError(error: unknown): ErrorCategory {
@@ -62,9 +63,10 @@ function sanitizeEvidenceIds(candidate: unknown, evidenceIds: Set<string>): unkn
   };
 }
 
-export async function diagnose(run: Run, project: Project, agent: DiagnosticAgentPort, secrets: SecretStore, signal: AbortSignal, emit: (event: EventFields) => void, userMessage = run.symptom, isFollowup = false): Promise<RunStatus> {
+export async function diagnose(run: Run, project: Project, agent: DiagnosticAgentPort, secrets: SecretStore, signal: AbortSignal, emit: (event: EventFields) => void, userMessage = run.symptom, isFollowup = false, skillLibrary?: Map<string, Skill>): Promise<RunStatus> {
   const evidenceIds = new Set(run.events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').map(event => event.evidence.id));
   const environment = run.environment ?? DEFAULT_ENVIRONMENT;
+  const skillCatalog = skillLibrary ? skillCatalogFor(project, environment, skillLibrary) : [];
   const enabledRepositories = project.repositories.filter(isRepositoryEnabled);
   const scopedProject: Project = {
     ...project,
@@ -82,6 +84,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   const context = buildConversationContext(run);
   const prompt = buildPrompt({
     mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '', userMessage, isFollowup,
+    skills: skillCatalog.map(({ skill }) => ({ name: skill.name, description: skill.description, capabilities: skill.capabilities.map(item => item.id) })),
     history: context.history, lastReport: context.lastReport, previousEvidence: context.previousEvidence,
   });
   const userTurn: ConversationTurn = { id: randomUUID(), role: 'user', content: isFollowup ? userMessage : run.symptom, at: eventTime(), status: 'pending' };
@@ -179,6 +182,27 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       },
       signal,
       cwd: enabledRepositories[0]?.path ?? process.cwd(),
+      ...(skillCatalog.length ? {
+        skill: async (call: SkillCall) => {
+          signal.throwIfAborted();
+          if (call.type === 'load') return loadSkillInstructions(skillCatalog, call.skill);
+          const callId = randomUUID();
+          const params = call.params && Object.keys(call.params).length ? excerpt(JSON.stringify(call.params), 300) : undefined;
+          emit({ type: 'skill_start', callId, skill: call.skill, capability: call.capability, ...(params ? { params } : {}) });
+          try {
+            const value = await callSkillHttp(skillCatalog, call, secrets, signal);
+            const evidence: Evidence = { id: randomUUID(), at: eventTime(), operation: 'skill', skill: call.skill, capability: call.capability, excerpt: excerpt(value) };
+            evidenceIds.add(evidence.id);
+            emit({ type: 'evidence', callId, evidence });
+            return JSON.stringify(evidence);
+          } catch (error) {
+            signal.throwIfAborted();
+            const message = excerpt(error instanceof Error ? error.message : String(error), 1500);
+            emit({ type: 'tool_error', callId, operation: 'skill', message });
+            return `Skill call failed for ${call.skill}: ${message}`;
+          }
+        },
+      } : {}),
       context: { mode, systemPrompt: agentSystemPrompt(mode) },
       callbacks: {
         onText,
