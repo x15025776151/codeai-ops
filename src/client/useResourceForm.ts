@@ -43,7 +43,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [resourceValidation, setResourceValidation] = useState('');
   const [environmentFormProject, setEnvironmentFormProject] = useState('');
   const [editingResource, setEditingResource] = useState<Resource>();
-  const [resourceGroup, setResourceGroup] = useState(DEFAULT_ENVIRONMENT);
+  const [resourceGroup, setResourceGroup] = useState('');
 
   function buildConfig() {
     if (resourceKind === 'docker') {
@@ -108,7 +108,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     setResourceNamespace(RESOURCE_FORM_DEFAULTS.namespace); setResourceWorkloads(''); setResourceTlsServerName(''); setResourceCaCert('');
     setResourceApi(RESOURCE_FORM_DEFAULTS.api); setResourceLogFiles('');
     setResourceDockerTransport(RESOURCE_FORM_DEFAULTS.dockerTransport); setResourceSocketPath(DOCKER_DEFAULT_SOCKET_PATH); setResourceContainers('');
-    setResourceGroup(DEFAULT_ENVIRONMENT);
+    setResourceGroup('');
   }
   function editResource(resource: Resource) {
     resetResourceForm();
