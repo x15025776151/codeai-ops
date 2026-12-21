@@ -35,10 +35,11 @@ export function useDiagnosisRun({ selected, project, engine, mode, setSelected, 
   const [sessions, setSessions] = useState<RunSummary[]>([]);
   const [environment, setEnvironment] = useState(DEFAULT_ENVIRONMENT);
   const [sessionPage, setSessionPage] = useState(1);
-  const projectEnvironments = project ? projectEnvironmentNames(project) : [DEFAULT_ENVIRONMENT];
+  const projectEnvironments = project ? projectEnvironmentNames(project).filter(group => group !== DEFAULT_ENVIRONMENT) : [];
+  const effectiveEnvironment = projectEnvironments.includes(environment) ? environment : (projectEnvironments[0] ?? DEFAULT_ENVIRONMENT);
 
   useEffect(() => { setSessionPage(1); }, [selected]);
-  useEffect(() => { if (!projectEnvironments.includes(environment)) setEnvironment(DEFAULT_ENVIRONMENT); }, [project, environment]);
+  useEffect(() => { if (!projectEnvironments.includes(environment)) setEnvironment(projectEnvironments[0] ?? DEFAULT_ENVIRONMENT); }, [project, environment]);
   useEffect(() => { void request<RunSummary[]>('/api/v1/runs').then(setSessions).catch(reason => setError(reason.message)); }, [run?.id, run?.status]);
   useEffect(() => {
     if (!run || run.status !== 'running') return;
@@ -98,7 +99,7 @@ export function useDiagnosisRun({ selected, project, engine, mode, setSelected, 
   async function startDiagnosis(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError(''); setEvents([]);
     try {
-      const input = runInput.parse({ projectId: selected, symptom, modelConsent, engine, mode, environment });
+      const input = runInput.parse({ projectId: selected, symptom, modelConsent, engine, mode, environment: effectiveEnvironment });
       const created = await request<Run>('/api/v1/runs', { method: 'POST', body: JSON.stringify(input) });
       setRun(created); setSymptom(''); setModelConsent(false); setEvents(created.events); setFollowup('');
     } catch (reason) { setError(String(reason)); setBusy(false); }
@@ -164,7 +165,7 @@ export function useDiagnosisRun({ selected, project, engine, mode, setSelected, 
 
   return {
     symptom, setSymptom, modelConsent, setModelConsent, events, setEvents, run, setRun,
-    followup, setFollowup, sessions, setSessions, environment, setEnvironment, sessionPage, setSessionPage,
+    followup, setFollowup, sessions, setSessions, environment: effectiveEnvironment, setEnvironment, sessionPage, setSessionPage,
     projectEnvironments,
     startDiagnosis, cancel, sendFollowup, retryTurn, openConversation, newConversation, removeSession, exportMarkdown, clearRun,
   };

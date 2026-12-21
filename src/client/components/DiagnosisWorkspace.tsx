@@ -1,17 +1,20 @@
-import { ArrowUpRight, Download, FolderGit2, Loader2, MessageSquare, Play, RotateCcw, Sparkles, Square } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Download, FolderGit2, Loader2, MessageSquare, Play, RotateCcw, Sparkles, Square } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { RUN_MODES, type ConversationTurn, type DiagnosticEvent, type Report } from '../../shared/contracts.js';
 import { CollectionTrace } from '../CollectionTrace.js';
 import { CONTEXT_WINDOW_TOKENS, contextUsage, formatTokens } from '../trace.js';
 import { ContextSidebar } from './ContextSidebar.js';
 import type { OpsState } from '../useOpsApp.js';
-import { btnPrimary, card, cardMuted, eyebrow, hint, input, sectionTitle, textarea } from '../styles.js';
+import { btnPrimary, card, cardMuted, eyebrow, hint, sectionTitle, textarea } from '../styles.js';
 
 const CONFIDENCE_STYLE: Record<Report['findings'][number]['confidence'], string> = {
   high: 'border-emerald-200 text-emerald-600 dark:border-emerald-500/30 dark:text-emerald-400',
   medium: 'border-amber-200 text-amber-600 dark:border-amber-500/30 dark:text-amber-400',
   low: 'border-slate-200 text-slate-500 dark:border-slate-700/50 dark:text-slate-400',
 };
+
+const envSelect =
+  'h-7 w-auto cursor-pointer appearance-none rounded-lg border border-slate-200 bg-white pl-2.5 pr-7 text-[11px] font-medium text-slate-700 outline-none transition-colors hover:border-slate-300 focus:border-blue-400 dark:border-slate-700/50 dark:bg-obsidian-800 dark:text-slate-200 dark:hover:border-slate-600 dark:focus:border-blue-500';
 
 export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
@@ -70,19 +73,26 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                   </button>
                 ))}
               </div>
-              <label className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400" htmlFor="diagnosis-environment">
-                {t('ops.diagnosis.environmentLabel')}
-                <select
-                  id="diagnosis-environment"
-                  className={`${input} w-auto`}
-                  value={ops.environment}
-                  onChange={event => ops.setEnvironment(event.target.value)}
-                >
-                  {ops.projectEnvironments.map(group => <option key={group} value={group}>{group}</option>)}
-                </select>
-              </label>
+              {!!ops.projectEnvironments.length && (
+                <label className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400" htmlFor="diagnosis-environment">
+                  {t('ops.diagnosis.environmentLabel')}
+                  <span className="relative inline-flex items-center">
+                    <select
+                      id="diagnosis-environment"
+                      className={envSelect}
+                      value={ops.environment}
+                      onChange={event => ops.setEnvironment(event.target.value)}
+                    >
+                      {ops.projectEnvironments.map(group => <option key={group} value={group}>{group}</option>)}
+                    </select>
+                    <ChevronDown size={12} className="pointer-events-none absolute right-2 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+                  </span>
+                </label>
+              )}
             </div>
-            <p className={`${hint} mt-1.5`}>{t('ops.diagnosis.environmentHelp')}</p>
+            {!!ops.projectEnvironments.length && (
+              <p className={`${hint} mt-1.5`}>{t('ops.diagnosis.environmentHelp')}</p>
+            )}
             <label htmlFor="symptom" className="mt-4 block text-xs font-medium text-slate-600 dark:text-slate-300">
               {general ? t('ops.diagnosis.symptomLabelGeneral') : t('ops.diagnosis.symptomLabel')}
             </label>
