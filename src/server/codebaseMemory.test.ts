@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { architectureOverview, cbmStatus, findCbmProject, parseCbmJson, resolveCbmCommand, sanitizeCbmResult, searchSymbols, startCbmIndex, traceFunction } from './codebaseMemory.js';
+import { architectureOverview, cbmStatus, configureCbmDataDir, findCbmProject, parseCbmJson, resolveCbmCommand, sanitizeCbmResult, searchSymbols, startCbmIndex, traceFunction } from './codebaseMemory.js';
 
 test('parseCbmJson handles raw JSON, MCP envelopes and log noise', () => {
   assert.deepEqual(parseCbmJson('{"projects":[]}'), { projects: [] });
@@ -37,6 +37,7 @@ test('sanitizeCbmResult drops entries outside readable source scope', () => {
 
 test('CBM integration calls fake CLI and filters results', { skip: process.platform === 'win32' }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-'));
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-data-'));
   const bin = path.join(root, 'codebase-memory-mcp');
   const previous = { CBM_PATH: process.env.CBM_PATH, FAKE_ROOT: process.env.FAKE_ROOT, PATH: process.env.PATH };
   try {
@@ -55,6 +56,7 @@ test('CBM integration calls fake CLI and filters results', { skip: process.platf
     await chmod(bin, 0o755);
     process.env.CBM_PATH = bin;
     process.env.FAKE_ROOT = root;
+    configureCbmDataDir(() => dataDir);
     const signal = new AbortController().signal;
 
     assert.equal((await resolveCbmCommand()).source, 'env');
@@ -82,11 +84,54 @@ test('CBM integration calls fake CLI and filters results', { skip: process.platf
     process.env.FAKE_ROOT = path.join(root, 'unindexed');
     await assert.rejects(searchSymbols(root, 'pay', signal), /尚未建立 Codebase Memory 索引/);
   } finally {
+    configureCbmDataDir(() => path.join(os.homedir(), '.codeai-ops'));
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
     await rm(root, { recursive: true, force: true });
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('CBM keeps index and runtime dirs under the configured data directory', { skip: process.platform === 'win32' }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-dir-'));
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-dir-data-'));
+  const nextDataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-dir-next-'));
+  const bin = path.join(root, 'codebase-memory-mcp');
+  const logFile = path.join(root, 'env.log');
+  const previous = { CBM_PATH: process.env.CBM_PATH, FAKE_ENV_LOG: process.env.FAKE_ENV_LOG };
+  try {
+    await writeFile(bin, [
+      '#!/bin/sh',
+      'printf \'%s\\n%s\\n\' "$CBM_CACHE_DIR" "$CBM_RUNTIME_DIR" >> "$FAKE_ENV_LOG"',
+      'printf \'{"projects":[]}\\n\'',
+    ].join('\n'));
+    await chmod(bin, 0o755);
+    process.env.CBM_PATH = bin;
+    process.env.FAKE_ENV_LOG = logFile;
+    configureCbmDataDir(() => dataDir);
+
+    await cbmStatus(root);
+    const cacheDir = path.join(dataDir, 'codebase-memory');
+    const runtimeDir = path.join(cacheDir, 'runtime');
+    assert.deepEqual((await readFile(logFile, 'utf8')).trim().split('\n'), [cacheDir, runtimeDir]);
+    assert.equal((await stat(cacheDir)).isDirectory(), true);
+    assert.equal((await stat(runtimeDir)).isDirectory(), true);
+
+    configureCbmDataDir(() => nextDataDir);
+    await cbmStatus(root);
+    const lines = (await readFile(logFile, 'utf8')).trim().split('\n');
+    assert.deepEqual(lines.slice(-2), [path.join(nextDataDir, 'codebase-memory'), path.join(nextDataDir, 'codebase-memory', 'runtime')]);
+  } finally {
+    configureCbmDataDir(() => path.join(os.homedir(), '.codeai-ops'));
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+    await rm(dataDir, { recursive: true, force: true });
+    await rm(nextDataDir, { recursive: true, force: true });
   }
 });
 

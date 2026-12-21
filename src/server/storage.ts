@@ -9,6 +9,11 @@ export function bootstrapDir() {
   return path.join(process.env.HOME || process.env.USERPROFILE || '.', '.codeai-ops');
 }
 
+/** Codebase Memory 索引库、配置与日志在数据目录中的位置。 */
+export function codebaseMemoryDir(dataDir: string) {
+  return path.join(dataDir, 'codebase-memory');
+}
+
 export async function readLocationPointer(bootstrap: string): Promise<string | undefined> {
   try {
     const raw = JSON.parse(await readFile(path.join(bootstrap, 'location.json'), 'utf8')) as { dataDir?: unknown };

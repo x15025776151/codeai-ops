@@ -9,6 +9,7 @@ import { gunzip } from 'node:zlib';
 import type { CbmStatus, CbmTaskSnapshot } from '../shared/contracts.js';
 import { assetBuffer, isSeaMode } from './assets.js';
 import { isSource, truncateText } from './repository.js';
+import { codebaseMemoryDir } from './storage.js';
 
 const exec = promisify(execFile);
 const gunzipAsync = promisify(gunzip);
@@ -23,9 +24,9 @@ export type CbmCommand = { command: string; source?: 'env' | 'bundled' | 'path';
 export type CbmProject = { name: string; root_path: string; nodes?: number; edges?: number; size_bytes?: number };
 const tasks = new Map<string, CbmTaskSnapshot>();
 let cbmDataDir = () => path.join(os.homedir(), '.codeai-ops');
-let bundledExtraction: Promise<string | undefined> | undefined;
+let bundledExtraction: { dataDir: string; promise: Promise<string | undefined> } | undefined;
 
-/** 由装配根注入数据目录，用于单文件二进制首次运行时释放内嵌 CBM 二进制。 */
+/** 由装配根注入数据目录根路径；CBM 索引库落在 `<数据目录>/codebase-memory`，内嵌二进制释放到 `<数据目录>/runtime`。 */
 export function configureCbmDataDir(getter: () => string) {
   cbmDataDir = getter;
 }
@@ -44,23 +45,27 @@ async function bundledBinary(): Promise<string | undefined> {
     const candidate = path.join(dir, BINARY);
     return await executable(candidate) ? candidate : undefined;
   }
-  if (!bundledExtraction) {
-    bundledExtraction = (async () => {
-      const target = path.join(cbmDataDir(), 'runtime', BINARY);
-      try {
-        const info = await stat(target);
-        if (info.isFile() && info.size > 0) return target;
-      } catch { /* extract below */ }
-      const compressed = await assetBuffer(`${BUNDLED_KEY}.gz`);
-      if (!compressed) return undefined;
-      const content = await gunzipAsync(compressed);
-      await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-      await writeFile(target, content, { mode: 0o755 });
-      if (process.platform !== 'win32') await chmod(target, 0o755);
-      return target;
-    })().catch(() => undefined);
+  const dataDir = cbmDataDir();
+  if (bundledExtraction?.dataDir !== dataDir) {
+    const target = path.join(dataDir, 'runtime', BINARY);
+    bundledExtraction = {
+      dataDir,
+      promise: (async () => {
+        try {
+          const info = await stat(target);
+          if (info.isFile() && info.size > 0) return target;
+        } catch { /* extract below */ }
+        const compressed = await assetBuffer(`${BUNDLED_KEY}.gz`);
+        if (!compressed) return undefined;
+        const content = await gunzipAsync(compressed);
+        await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+        await writeFile(target, content, { mode: 0o755 });
+        if (process.platform !== 'win32') await chmod(target, 0o755);
+        return target;
+      })().catch(() => undefined),
+    };
   }
-  return bundledExtraction;
+  return bundledExtraction.promise;
 }
 
 /** CBM 二进制：`CBM_PATH` → 内嵌二进制 → 系统 PATH 上的 `codebase-memory-mcp`。 */
@@ -88,9 +93,18 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** CBM 子进程环境：把索引库/配置/日志与 daemon 协调目录都收拢到数据目录下。 */
+async function cbmEnv(): Promise<NodeJS.ProcessEnv> {
+  const cacheDir = codebaseMemoryDir(cbmDataDir());
+  const runtimeDir = path.join(cacheDir, 'runtime');
+  await mkdir(cacheDir, { recursive: true, mode: 0o700 });
+  await mkdir(runtimeDir, { recursive: true, mode: 0o700 });
+  return { ...process.env, CBM_CACHE_DIR: cacheDir, CBM_RUNTIME_DIR: runtimeDir };
+}
+
 async function runCbm(command: string, args: string[], signal: AbortSignal | undefined, timeoutMs: number): Promise<string> {
   try {
-    const { stdout } = await exec(command, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, ...(signal ? { signal } : {}) });
+    const { stdout } = await exec(command, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: await cbmEnv(), ...(signal ? { signal } : {}) });
     return stdout;
   } catch (error) {
     if (signal?.aborted) throw error;
