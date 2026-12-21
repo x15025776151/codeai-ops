@@ -13,3 +13,4 @@ ops-keychain
 /ai-sessions/
 /.claude_snapshot/
 /.claude/
+vendor/cbm/
