@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link2, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { projectEnvironmentNames, type Skill, type SkillBinding, type SkillInputField, type SkillParamValue } from '../../shared/contracts.js';
@@ -24,26 +24,28 @@ export function SkillsPanel({ ops }: { ops: OpsState }) {
   const [editor, setEditor] = useState<BindingEditor>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => { void request<Skill[]>('/api/v1/skills').then(setSkills).catch(reason => setMessage(String(reason))); }, []);
 
-  async function upload() {
-    if (!file) return;
+  async function upload(selected = file, confirmed = false) {
+    if (!selected) return;
     setBusy(true); setMessage('');
     try {
       let manifest: unknown;
-      if (draft) {
+      if (confirmed && draft) {
         try { manifest = JSON.parse(draft.text); }
         catch { setMessage(t('ops.environments.skillManifestInvalid')); return; }
         if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) { setMessage(t('ops.environments.skillManifestInvalid')); return; }
       }
-      const result = await uploadSkillArchive<UploadResponse>(file, manifest);
+      const result = await uploadSkillArchive<UploadResponse>(selected, manifest);
       if ('requiresConfirmation' in result) {
         setDraft({ text: JSON.stringify(result.draft, null, 2), ...(result.warning ? { warning: result.warning } : {}) });
         return;
       }
       setSkills(previous => [...previous.filter(item => item.id !== result.id), result]);
       setFile(undefined); setDraft(undefined);
+      if (fileInput.current) fileInput.current.value = '';
       setMessage(`已保存技能 ${result.name}`);
     } catch (reason) { setMessage(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
@@ -151,10 +153,27 @@ export function SkillsPanel({ ops }: { ops: OpsState }) {
 
       <div className="space-y-2 rounded-lg border border-slate-100 p-3 dark:border-slate-700/40">
         <div className="flex flex-wrap items-center gap-2">
-          <input type="file" accept=".zip,application/zip" className="text-xs text-slate-600 dark:text-slate-300" onChange={event => { setFile(event.target.files?.[0]); setDraft(undefined); }} />
-          <button type="button" className={btnPrimary} disabled={!file || busy} onClick={() => void upload()}>
-            <Upload size={12} />{draft ? t('ops.environments.skillConfirm') : t('ops.environments.skillUpload')}
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".zip,application/zip"
+            className="hidden"
+            onChange={event => {
+              const next = event.target.files?.[0];
+              setDraft(undefined);
+              setFile(next);
+              if (next) void upload(next, false);
+            }}
+          />
+          <button type="button" className={btnPrimary} disabled={busy} onClick={() => fileInput.current?.click()}>
+            <Upload size={12} />{t('ops.environments.skillUpload')}
           </button>
+          {file && <span className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">{file.name}</span>}
+          {draft && (
+            <button type="button" className={btnSecondary} disabled={busy} onClick={() => void upload(file, true)}>
+              {t('ops.environments.skillConfirm')}
+            </button>
+          )}
         </div>
         {draft && (
           <div className="space-y-1.5">
