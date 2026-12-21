@@ -7,7 +7,7 @@ import { hostCommand } from './collectors/ssh.js';
 
 const ssh: Resource = { id: 'ssh', kind: 'ssh', name: 'host', host: '127.0.0.1', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, logs: [], units: [], environment: 'default' };
 const mysql: Resource = { id: 'db', kind: 'mysql', name: 'orders', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders', environment: 'default' };
-const redis: Resource = { id: 'cache', kind: 'redis', name: 'cache', host: '127.0.0.1', port: 6379, environment: 'default' };
+const redis: Resource = { id: 'cache', kind: 'redis', mode: 'standalone', name: 'cache', host: '127.0.0.1', port: 6379, environment: 'default' };
 const runtime: Resource = { id: 'go', kind: 'runtime', name: 'go-api', host: '127.0.0.1', port: 6060, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none', environment: 'default' };
 const docker: Resource = { id: 'dock', kind: 'docker', name: 'local-docker', transport: 'socket', socketPath: '/var/run/docker.sock', containers: [], logFiles: [], environment: 'default' };
 

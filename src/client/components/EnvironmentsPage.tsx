@@ -7,6 +7,7 @@ import { DOCKER_DEFAULT_SOCKET_PATH, RESOURCE_DEFAULT_PORTS } from '../../shared
 import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label, textarea } from '../styles.js';
 import { DuplicateResourcePanel } from './DuplicateResourcePanel.js';
+import { RedisResourceFields } from './RedisResourceFields.js';
 
 const KIND_BADGE: Record<Resource['kind'], string> = {
   ssh: 'bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-400',
@@ -46,6 +47,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
           const groups = ['default', ...Array.from(new Set(item.resources.map(resource => resource.environment ?? 'default'))).filter(group => group !== 'default').sort()];
           const selectedGroup = ops.resourceGroup.trim() || 'default';
           const dockerSocket = ops.resourceKind === 'docker' && ops.resourceDockerTransport === 'socket';
+          const redisCluster = ops.resourceKind === 'redis' && ops.resourceRedisMode === 'cluster';
           return (
             <article key={item.id} className={`${card} min-w-0 p-4`}>
               <h3 className="truncate text-sm font-semibold text-slate-800 dark:text-slate-200">{item.name}</h3>
@@ -81,9 +83,11 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                               )}
                             </b>
                             <small className="block truncate font-mono text-[10px] text-slate-400 dark:text-slate-500">
-                              {resource.kind === 'docker' && resource.transport === 'socket'
-                                ? `${resource.socketPath}${resource.via ? ` · ${t('ops.environments.dockerViaSshTag')}` : ''}`
-                                : `${resource.host}:${resource.port}`} · {t('ops.common.connected')}
+                              {resource.kind === 'redis' && resource.mode === 'cluster'
+                                ? `${t('ops.environments.redisClusterTag')} · ${resource.seeds[0].host}:${resource.seeds[0].port}${resource.seeds.length > 1 ? ` +${resource.seeds.length - 1}` : ''}`
+                                : resource.kind === 'docker' && resource.transport === 'socket'
+                                  ? `${resource.socketPath}${resource.via ? ` · ${t('ops.environments.dockerViaSshTag')}` : ''}`
+                                  : 'host' in resource ? `${resource.host}:${resource.port}` : ''} · {t('ops.common.connected')}
                             </small>
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
@@ -188,6 +192,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                         ops.setResourceKind(next);
                         ops.setResourcePort(RESOURCE_DEFAULT_PORTS[next]);
                         if (next === 'kubernetes') { ops.setResourceScheme('https'); ops.setResourceBasePath(''); }
+                        if (next === 'redis') ops.setResourceRedisMode('standalone');
                         if (next === 'docker') { ops.setResourceDockerTransport('socket'); ops.setResourceScheme('http'); ops.setResourceSocketPath(DOCKER_DEFAULT_SOCKET_PATH); ops.setResourceContainers(''); }
                         ops.setVia('');
                         ops.setResourceValidation('');
@@ -201,7 +206,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       <option value="kubernetes">{t('ops.environments.kindKubernetes')}</option>
                       <option value="docker">{t('ops.environments.kindDocker')}</option>
                     </select>
-
+                    {ops.resourceKind === 'redis' && <RedisResourceFields ops={ops} cluster={redisCluster} />}
                     <div className="md:col-span-2">
                       <input
                         aria-label={t('ops.environments.environment')}
@@ -218,12 +223,10 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                     </div>
 
                     <input aria-label={t('ops.environments.name')} className={`${input} ${dockerSocket ? 'md:col-span-2' : ''}`} placeholder={t('ops.environments.name')} value={ops.resourceName} onChange={event => ops.setResourceName(event.target.value)} required />
+                    {!dockerSocket && !redisCluster && <input aria-label={t('ops.environments.host')} className={input} placeholder={t('ops.environments.host')} value={ops.resourceHost} onChange={event => ops.setResourceHost(event.target.value)} required />}
                     {!dockerSocket && (
-                      <input aria-label={t('ops.environments.host')} className={input} placeholder={t('ops.environments.host')} value={ops.resourceHost} onChange={event => ops.setResourceHost(event.target.value)} required />
-                    )}
-                    {!dockerSocket && (
-                      <div className={`grid gap-2.5 ${ops.resourceKind === 'docker' ? '' : 'grid-cols-[92px_minmax(0,1fr)]'}`}>
-                        <input aria-label={t('ops.environments.port')} className={input} type="number" min="1" max="65535" value={ops.resourcePort} onChange={event => ops.setResourcePort(Number(event.target.value))} required />
+                      <div className={`grid gap-2.5 ${ops.resourceKind === 'docker' || redisCluster ? '' : 'grid-cols-[92px_minmax(0,1fr)]'}`}>
+                        {!redisCluster && <input aria-label={t('ops.environments.port')} className={input} type="number" min="1" max="65535" value={ops.resourcePort} onChange={event => ops.setResourcePort(Number(event.target.value))} required />}
                         {ops.resourceKind !== 'kubernetes' && ops.resourceKind !== 'docker' && (
                           <input
                             aria-label={t('ops.environments.username')}
@@ -237,7 +240,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       </div>
                     )}
 
-                    {ops.resourceKind === 'redis' && (
+                    {ops.resourceKind === 'redis' && !redisCluster && (
                       <div className="md:col-span-2">
                         <input aria-label={t('ops.environments.redisDb')} className={input} type="number" min="0" max="9999" value={ops.resourceDb} onChange={event => ops.setResourceDb(Number(event.target.value))} required />
                         <p className={`${hint} mt-1`}>{t('ops.environments.redisDbHelp')}</p>

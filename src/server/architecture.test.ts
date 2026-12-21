@@ -15,7 +15,7 @@ const fixtures: Resource[] = [
   { ...base, kind: 'ssh', host: '127.0.0.1', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [] },
   { ...base, kind: 'mysql', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders' },
   { ...base, kind: 'postgresql', host: '127.0.0.1', port: 5432, username: 'reader', database: 'orders' },
-  { ...base, kind: 'redis', host: '127.0.0.1', port: 6379 },
+  { ...base, kind: 'redis', mode: 'standalone', host: '127.0.0.1', port: 6379 },
   { ...base, kind: 'runtime', host: '127.0.0.1', port: 6060, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none' },
   { ...base, kind: 'kubernetes', host: '127.0.0.1', port: 443, api: 'dashboard', scheme: 'https', basePath: '', namespace: 'default', workloads: [], logFiles: [] },
   { ...base, kind: 'docker', transport: 'socket', socketPath: '/var/run/docker.sock', containers: [], logFiles: [] },
@@ -132,4 +132,11 @@ test('inventory and publicResource follow module declarations', () => {
   assert.deepEqual(k8sLegacy.logFiles, []);
   const dockerLegacy = normalizeResource({ ...fixtures.find(resource => resource.kind === 'docker')!, logFiles: undefined } as unknown as Resource) as Record<string, unknown>;
   assert.deepEqual(dockerLegacy.logFiles, []);
+  const redisLegacy = normalizeResource({ ...fixtures.find(resource => resource.kind === 'redis')!, mode: undefined } as unknown as Resource) as Record<string, unknown>;
+  assert.equal(redisLegacy.mode, 'standalone');
+  const redisCluster = { ...base, kind: 'redis', mode: 'cluster', seeds: [{ host: '10.0.0.11', port: 7000 }, { host: '10.0.0.12', port: 7000 }] } as Resource;
+  const clusterInventory = inventoryEntry(redisCluster);
+  assert.equal(clusterInventory.mode, 'cluster');
+  assert.deepEqual(clusterInventory.seeds, [{ host: '10.0.0.11', port: 7000 }, { host: '10.0.0.12', port: 7000 }]);
+  assert.equal(publicResource(redisCluster).mode, 'cluster');
 });

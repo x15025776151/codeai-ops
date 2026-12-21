@@ -171,7 +171,9 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
               <div className="min-w-0">
                 <b className="block truncate text-xs font-medium text-slate-700 dark:text-slate-200">{resource.name}</b>
                 <small className="block truncate font-mono text-[9px] text-slate-400 dark:text-slate-500">
-                  {resource.kind.toUpperCase()} · {resource.environment ?? 'default'} · {(resource.kind === 'docker' && resource.transport === 'socket') ? resource.socketPath : 'host' in resource ? `${resource.host}:${resource.port}` : ''} · {t('ops.common.verified')}
+                  {resource.kind.toUpperCase()} · {resource.environment ?? 'default'} · {resource.kind === 'redis' && resource.mode === 'cluster'
+                    ? `${t('ops.environments.redisClusterTag')} · ${resource.seeds[0].host}:${resource.seeds[0].port}${resource.seeds.length > 1 ? ` +${resource.seeds.length - 1}` : ''}`
+                    : (resource.kind === 'docker' && resource.transport === 'socket') ? resource.socketPath : 'host' in resource ? `${resource.host}:${resource.port}` : ''} · {t('ops.common.verified')}
                 </small>
               </div>
             </div>

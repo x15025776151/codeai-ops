@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Client } from 'ssh2';
 import { createServer, type Server } from 'node:net';
-import { Redis } from 'ioredis';
+import { Cluster, Redis } from 'ioredis';
 import type { Project, Resource } from '../../shared/contracts.js';
 
 export interface SecretStore {
@@ -68,6 +68,202 @@ export function createRedisClient(host: string, port: number, options: { usernam
   const redis = new Redis({ host, port, username: options.username, password: options.password, db: options.db, lazyConnect: true, enableReadyCheck: false, enableOfflineQueue: false, retryStrategy: () => null, commandTimeout: 3000, connectTimeout: 5000 });
   redis.on('error', () => undefined);
   return redis;
+}
+
+type RedisClusterResource = Extract<Extract<Resource, { kind: 'redis' }>, { mode: 'cluster' }>;
+type RedisResource = Extract<Resource, { kind: 'redis' }>;
+
+export interface RedisCaller {
+  call(command: string, ...args: string[]): Promise<unknown>;
+}
+export interface RedisNodeCaller extends RedisCaller {
+  id: string;
+  address: string;
+}
+export interface RedisSession {
+  mode: 'standalone' | 'cluster';
+  client: RedisCaller;
+  masters: RedisNodeCaller[];
+  close(): void;
+}
+
+const MAX_CLUSTER_NODES = 64;
+const MAX_CLUSTER_STARTUP_NODES = 3;
+
+function redisCaller(client: Redis | Cluster): RedisCaller {
+  return { call: (command, ...args) => (client as unknown as RedisCaller).call(command, ...args) };
+}
+
+export function parseRedisInfo(raw: unknown): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const line of String(raw ?? '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const separator = trimmed.indexOf(':');
+    if (separator > 0) result[trimmed.slice(0, separator)] = trimmed.slice(separator + 1);
+  }
+  return result;
+}
+
+function clusterRedisOptions(resource: RedisResource, password: string) {
+  return {
+    username: resource.username, password,
+    lazyConnect: true, enableReadyCheck: false, enableOfflineQueue: false, retryStrategy: () => null,
+    commandTimeout: 3000, connectTimeout: 5000,
+  };
+}
+
+function createClusterClient(startupNodes: Array<{ host: string; port: number }>, resource: RedisResource, password: string, natMap?: (key: string) => { host: string; port: number } | null) {
+  const cluster = new Cluster(startupNodes, {
+    lazyConnect: true, enableOfflineQueue: false, enableReadyCheck: false,
+    clusterRetryStrategy: () => null, clusterNodeRetryStrategy: () => null, slotsRefreshTimeout: 5000,
+    redisOptions: clusterRedisOptions(resource, password),
+    ...(natMap ? { natMap } : {}),
+  });
+  cluster.on('error', () => undefined);
+  return cluster;
+}
+
+async function buildClusterSession(cluster: Cluster, closeTunnels: () => void, advertisedByLocal: Map<string, string>): Promise<RedisSession> {
+  const nodes = cluster.nodes('master');
+  const masters = await Promise.all(nodes.map(async node => {
+    const options = node.options as { host?: string; port?: number };
+    const localKey = `${options.host ?? ''}:${options.port ?? ''}`;
+    const address = advertisedByLocal.get(localKey) ?? localKey;
+    const caller = redisCaller(node);
+    let id = address;
+    try {
+      const raw = await caller.call('CLUSTER', 'MYID');
+      if (typeof raw === 'string' && raw.trim()) id = raw.trim();
+    } catch { /* CLUSTER MYID 仅用于节点标识，受限 ACL 下退回地址 */ }
+    return { id, address, call: caller.call };
+  }));
+  if (!masters.length) {
+    cluster.disconnect();
+    closeTunnels();
+    throw new Error('Redis 集群没有可用的主节点');
+  }
+  return {
+    mode: 'cluster', client: redisCaller(cluster), masters,
+    close: () => { cluster.disconnect(); closeTunnels(); },
+  };
+}
+
+export function parseClusterSlots(raw: unknown, fallbackHost: string) {
+  if (!Array.isArray(raw)) throw new Error('Redis 集群返回了无效的 CLUSTER SLOTS 结果');
+  const nodes = new Map<string, { host: string; port: number }>();
+  for (const range of raw) {
+    if (!Array.isArray(range)) continue;
+    for (let index = 2; index < range.length; index += 1) {
+      const entry = range[index];
+      if (!Array.isArray(entry)) continue;
+      const host = entry[0] ? String(entry[0]) : fallbackHost;
+      const port = Number(entry[1]);
+      if (!/^[a-zA-Z0-9._:-]{1,253}$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) continue;
+      nodes.set(`${host}:${port}`, { host, port });
+    }
+  }
+  return [...nodes.values()];
+}
+
+async function openDirectClusterSession(resource: RedisClusterResource, password: string): Promise<RedisSession> {
+  const cluster = createClusterClient(resource.seeds, resource, password);
+  try {
+    await cluster.connect();
+  } catch (error) {
+    cluster.disconnect();
+    throw error;
+  }
+  return buildClusterSession(cluster, () => undefined, new Map());
+}
+
+async function openSshClusterSession(project: Project, resource: RedisClusterResource, password: string, secrets: SecretStore, signal: AbortSignal): Promise<RedisSession> {
+  const jump = project.resources.find((entry): entry is Host => entry.kind === 'ssh' && entry.id === resource.via);
+  if (!jump) throw new Error('所选 SSH 跳板机不存在，请重新选择');
+  const ssh = await openSsh(jump, await secrets.get(jump.id), signal);
+  const forwards = new Map<string, { server: Server; host: string; port: number }>();
+  let closed = false;
+  const closeTunnels = () => {
+    if (closed) return;
+    closed = true;
+    for (const forward of forwards.values()) if (forward.server.listening) forward.server.close();
+    ssh.destroy();
+  };
+  try {
+    const ensureForward = async (host: string, port: number) => {
+      const key = `${host}:${port}`;
+      const existing = forwards.get(key);
+      if (existing) return existing;
+      const forward = await localForward(ssh, { host, port }, signal);
+      forwards.set(key, forward);
+      return forward;
+    };
+    let discovered: Array<{ host: string; port: number }> | undefined;
+    let lastError: unknown;
+    for (const seed of resource.seeds) {
+      try {
+        const forward = await ensureForward(seed.host, seed.port);
+        const probe = createRedisClient(forward.host, forward.port, { username: resource.username, password, db: 0 });
+        try {
+          await probe.connect();
+          discovered = parseClusterSlots(await probe.call('CLUSTER', 'SLOTS'), seed.host);
+          if (!discovered.length) throw new Error('Redis 集群未返回任何节点');
+        } finally { probe.disconnect(); }
+        break;
+      } catch (error) { lastError = error; }
+    }
+    if (!discovered) throw lastError instanceof Error ? lastError : new Error('无法发现 Redis 集群节点');
+    if (discovered.length > MAX_CLUSTER_NODES) throw new Error(`Redis 集群节点数超过上限（${MAX_CLUSTER_NODES}）`);
+    const natMapEntries: Record<string, { host: string; port: number }> = {};
+    const advertisedByLocal = new Map<string, string>();
+    for (const node of discovered) {
+      const forward = await ensureForward(node.host, node.port);
+      const advertisedKey = `${node.host}:${node.port}`;
+      natMapEntries[advertisedKey] = { host: forward.host, port: forward.port };
+      advertisedByLocal.set(`${forward.host}:${forward.port}`, advertisedKey);
+    }
+    const localEndpoints = new Map<string, { host: string; port: number }>();
+    for (const forward of forwards.values()) localEndpoints.set(`${forward.host}:${forward.port}`, { host: forward.host, port: forward.port });
+    // 拓扑新增的未知节点不做隧道映射，连接会失败并暴露节点地址，避免在 ioredis 回调里抛异常
+    const natMap = (key: string) => natMapEntries[key] ?? localEndpoints.get(key) ?? null;
+    const startupNodes = discovered.slice(0, MAX_CLUSTER_STARTUP_NODES).map(node => natMapEntries[`${node.host}:${node.port}`]);
+    const cluster = createClusterClient(startupNodes, resource, password, natMap);
+    try {
+      await cluster.connect();
+    } catch (error) {
+      cluster.disconnect();
+      throw error;
+    }
+    return await buildClusterSession(cluster, closeTunnels, advertisedByLocal);
+  } catch (error) {
+    closeTunnels();
+    throw error;
+  }
+}
+
+/** 打开单机或集群 Redis 只读会话；调用方负责 close。 */
+export async function openRedisSession(project: Project, resource: RedisResource, password: string, secrets: SecretStore, signal: AbortSignal): Promise<RedisSession> {
+  if (resource.mode === 'cluster') {
+    const clusterResource: RedisClusterResource = resource;
+    return clusterResource.via
+      ? openSshClusterSession(project, clusterResource, password, secrets, signal)
+      : openDirectClusterSession(clusterResource, password);
+  }
+  const connection = await openResourceConnection(project, resource, secrets, signal);
+  const redis = createRedisClient(connection.host, connection.port, { username: resource.username, password, db: resource.db ?? 0 });
+  try {
+    await redis.connect();
+  } catch (error) {
+    redis.disconnect();
+    connection.close();
+    throw error;
+  }
+  const caller = redisCaller(redis);
+  const address = `${resource.host}:${resource.port}`;
+  return {
+    mode: 'standalone', client: caller, masters: [{ id: 'standalone', address, call: caller.call }],
+    close: () => { redis.disconnect(); connection.close(); },
+  };
 }
 async function localForward(ssh: Client, target: { host: string; port: number }, signal: AbortSignal): Promise<{ server: Server; host: string; port: number }> {
   signal.throwIfAborted();

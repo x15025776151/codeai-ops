@@ -5,6 +5,44 @@ export type RedisReadPlan = { command: string; args: string[] };
 export interface RedisLike {
   call(command: string, ...args: string[]): Promise<unknown>;
 }
+export interface RedisClusterNodeLike extends RedisLike {
+  id?: string;
+  address: string;
+}
+export interface RedisClusterLike {
+  client: RedisLike;
+  masters: RedisClusterNodeLike[];
+}
+export type RedisClusterScanState = Record<string, string | null>;
+
+const CLUSTER_CURSOR_PREFIX = 'c1.';
+const MAX_CLUSTER_CURSOR_NODES = 256;
+const MAX_CLUSTER_CURSOR_LENGTH = 1800;
+
+export function encodeClusterCursor(state: RedisClusterScanState): string {
+  return `${CLUSTER_CURSOR_PREFIX}${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`;
+}
+
+export function decodeClusterCursor(cursor: string): RedisClusterScanState {
+  if (cursor === '0') return {};
+  if (!cursor.startsWith(CLUSTER_CURSOR_PREFIX)) throw new Error('Invalid Redis cluster SCAN cursor');
+  const encoded = cursor.slice(CLUSTER_CURSOR_PREFIX.length);
+  if (!encoded || encoded.length > MAX_CLUSTER_CURSOR_LENGTH || !/^[A-Za-z0-9_-]+$/.test(encoded)) throw new Error('Invalid Redis cluster SCAN cursor');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+  } catch {
+    throw new Error('Invalid Redis cluster SCAN cursor');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid Redis cluster SCAN cursor');
+  const entries = Object.entries(parsed);
+  if (entries.length > MAX_CLUSTER_CURSOR_NODES) throw new Error('Invalid Redis cluster SCAN cursor');
+  for (const [address, value] of entries) {
+    if (!address || address.length > 300) throw new Error('Invalid Redis cluster SCAN cursor');
+    if (value !== null && (typeof value !== 'string' || !/^\d+$/.test(value))) throw new Error('Invalid Redis cluster SCAN cursor');
+  }
+  return parsed as RedisClusterScanState;
+}
 
 export const REDIS_VALUE_PREVIEW_BYTES = 4096;
 const MAX_INPUT = 2048;
@@ -43,7 +81,7 @@ export function tokenizeRedisCommand(source: string): string[] {
   return tokens;
 }
 
-export function guardRedisReadCommand(source: string): RedisReadPlan {
+export function guardRedisReadCommand(source: string, options: { cluster?: boolean } = {}): RedisReadPlan {
   const trimmed = source.trim();
   if (!trimmed) throw new Error('Enter one read-only Redis command');
   if (trimmed.length > MAX_INPUT) throw new Error(`Redis command is too long (${MAX_INPUT} characters max)`);
@@ -55,7 +93,7 @@ export function guardRedisReadCommand(source: string): RedisReadPlan {
     throw new Error(`Redis command not allowed: ${command}. Allowed: ${REDIS_READ_COMMANDS.join(', ')}. Use SCAN instead of KEYS; HGETALL/SMEMBERS and other unbounded dumps are rejected.`);
   }
   if (args.some(arg => arg.length === 0)) throw new Error('Redis arguments must not be empty');
-  return { command, args: validateRedisReadArgs(command, args) };
+  return { command, args: validateRedisReadArgs(command, args, options) };
 }
 
 function positiveInt(value: string, label: string, max: number) {
@@ -91,7 +129,7 @@ function scanOptions(args: string[], from: number) {
   }
 }
 
-function validateRedisReadArgs(command: string, args: string[]): string[] {
+function validateRedisReadArgs(command: string, args: string[], options: { cluster?: boolean }): string[] {
   const exact = (count: number) => {
     if (args.length !== count) throw new Error(`${command} expects ${count} argument${count === 1 ? '' : 's'}`);
   };
@@ -157,7 +195,15 @@ function validateRedisReadArgs(command: string, args: string[]): string[] {
     case 'ZSCAN': {
       const optionStart = command === 'SCAN' ? 1 : 2;
       if (args.length < optionStart) throw new Error(`${command} expects ${command === 'SCAN' ? 'a cursor' : 'a key and cursor'}`);
-      if (!/^\d+$/.test(args[optionStart - 1])) throw new Error('SCAN cursor must be a non-negative integer');
+      const cursor = args[optionStart - 1];
+      if (command === 'SCAN' && options.cluster) {
+        if (cursor !== '0') {
+          if (/^\d+$/.test(cursor)) throw new Error('Redis cluster SCAN must start from cursor 0 or reuse the returned cursor');
+          decodeClusterCursor(cursor);
+        }
+      } else if (!/^\d+$/.test(cursor)) {
+        throw new Error('SCAN cursor must be a non-negative integer');
+      }
       scanOptions(args, optionStart);
       return args;
     }
@@ -220,5 +266,69 @@ export async function executeRedisRead(redis: RedisLike, plan: RedisReadPlan): P
     }
     default:
       return { command: plan.command, args: plan.args, result: await redis.call(plan.command, ...plan.args) };
+  }
+}
+
+const nodeName = (node: RedisClusterNodeLike) => node.id ?? node.address;
+const slowlogTimestamp = (entry: unknown) => (Array.isArray(entry) ? Number(entry[1]) || 0 : 0);
+
+export async function executeRedisClusterRead(cluster: RedisClusterLike, plan: RedisReadPlan): Promise<unknown> {
+  switch (plan.command) {
+    case 'SCAN': {
+      const [cursorToken, ...options] = plan.args;
+      const state = decodeClusterCursor(cursorToken);
+      const results = await Promise.all(cluster.masters.map(async node => {
+        const known = Object.prototype.hasOwnProperty.call(state, node.address);
+        const saved = state[node.address];
+        if (known && saved === null) return { node, cursor: '0', finished: true, keys: [] as string[] };
+        const start = typeof saved === 'string' ? saved : '0';
+        const raw = await node.call('SCAN', start, ...options);
+        const tuple = Array.isArray(raw) ? raw : [];
+        const next = String(tuple[0] ?? '0');
+        const keys = Array.isArray(tuple[1]) ? tuple[1].map(key => String(key)) : [];
+        return { node, cursor: next, finished: next === '0', keys };
+      }));
+      const nextState: RedisClusterScanState = {};
+      for (const result of results) nextState[result.node.address] = result.finished ? null : result.cursor;
+      const done = results.every(result => result.finished);
+      return {
+        command: 'SCAN',
+        cursor: done ? '0' : encodeClusterCursor(nextState),
+        done,
+        nodes: results.map(result => ({
+          node: nodeName(result.node),
+          address: result.node.address,
+          cursor: result.finished ? '0' : result.cursor,
+          keys: result.keys,
+        })),
+      };
+    }
+    case 'DBSIZE': {
+      const nodes = await Promise.all(cluster.masters.map(async node => ({
+        node: nodeName(node),
+        address: node.address,
+        size: Number(await node.call('DBSIZE')),
+      })));
+      return { command: 'DBSIZE', total: nodes.reduce((sum, node) => sum + node.size, 0), nodes };
+    }
+    case 'SLOWLOG': {
+      const limit = plan.args.length === 2 ? Number(plan.args[1]) : 10;
+      const perNode = await Promise.all(cluster.masters.map(async node => {
+        const entries = await node.call('SLOWLOG', ...plan.args);
+        return { node: nodeName(node), address: node.address, entries: Array.isArray(entries) ? entries : [] };
+      }));
+      const entries = perNode.flatMap(item => item.entries.map(entry => ({ node: item.node, address: item.address, entry })))
+        .sort((left, right) => slowlogTimestamp(right.entry) - slowlogTimestamp(left.entry))
+        .slice(0, limit);
+      return { command: 'SLOWLOG', entries, nodes: perNode.map(item => ({ node: item.node, address: item.address, count: item.entries.length })) };
+    }
+    case 'MGET':
+      return { command: 'MGET', values: await Promise.all(plan.args.map(key => boundedString(cluster.client, key))) };
+    case 'EXISTS': {
+      const values = await Promise.all(plan.args.map(async key => ({ key, exists: Number(await cluster.client.call('EXISTS', key)) > 0 })));
+      return { command: 'EXISTS', result: values.filter(item => item.exists).length, values };
+    }
+    default:
+      return executeRedisRead(cluster.client, plan);
   }
 }

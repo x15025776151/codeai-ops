@@ -25,7 +25,17 @@ export const environmentName = z.string().trim().min(1).max(40);
 export const resourceToggleInput = z.object({ enabled: z.boolean() }).strict();
 const target = { name, host, port, username: name, environment: environmentName.default(DEFAULT_ENVIRONMENT) };
 const sqlTarget = { ...target, via: z.uuid().optional(), database: name };
-const redisTarget = { name, host, port, username: name.optional(), db: z.number().int().min(0).max(9999).optional(), via: z.uuid().optional(), environment: environmentName.default(DEFAULT_ENVIRONMENT) };
+const redisCommon = { name, username: name.optional(), via: z.uuid().optional(), environment: environmentName.default(DEFAULT_ENVIRONMENT) };
+const redisSeed = z.object({ host, port }).strict();
+const redisStandaloneInput = z.object({
+  kind: z.literal('redis'), mode: z.literal('standalone').default('standalone'), ...redisCommon,
+  host, port, db: z.number().int().min(0).max(9999).optional(),
+}).strict();
+const redisClusterInput = z.object({
+  kind: z.literal('redis'), mode: z.literal('cluster'), ...redisCommon,
+  seeds: z.array(redisSeed).min(1).max(20)
+    .refine(seeds => new Set(seeds.map(seed => `${seed.host}:${seed.port}`)).size === seeds.length, { message: '种子节点不能重复' }),
+}).strict();
 const runtimeBasePath = z.string().trim().min(1).max(120)
   .regex(/^\/[A-Za-z0-9_./-]*$/, '运行时诊断路径必须以 / 开头且只含安全字符')
   .refine(value => !value.split('/').includes('..'), '运行时诊断路径不能包含 ..');
@@ -81,7 +91,8 @@ export const resourceInput = z.union([
   z.object({ kind: z.literal('ssh'), ...target, fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/), logs: z.array(logEntry).max(20).default([]), units: z.array(z.string().regex(/^[a-zA-Z0-9_.@:-]+\.service$/)).max(20).default([]) }).strict(),
   z.object({ kind: z.literal('mysql'), ...sqlTarget }),
   z.object({ kind: z.literal('postgresql'), ...sqlTarget }),
-  z.object({ kind: z.literal('redis'), ...redisTarget }),
+  redisStandaloneInput,
+  redisClusterInput,
   runtimeSchema('go-pprof', runtimeDefaultBasePath('go-pprof')),
   runtimeSchema('vllm-metrics', runtimeDefaultBasePath('vllm-metrics')),
   z.object({ kind: z.literal('kubernetes'), ...k8sTarget }).strict(),

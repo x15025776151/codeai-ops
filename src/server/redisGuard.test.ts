@@ -74,3 +74,103 @@ test('large hash fields are not fetched', async () => {
   assert.deepEqual(result, { command: 'HGET', values: [{ key: 'h', field: 'f', length: 9000, truncated: true }] });
   assert.deepEqual(calls, [['HSTRLEN', 'h', 'f']]);
 });
+
+test('cluster SCAN accepts only start cursor 0 or an opaque composite cursor', async () => {
+  const { encodeClusterCursor, decodeClusterCursor } = await import('./redisGuard.js');
+  const token = encodeClusterCursor({ 'a:7000': '12', 'b:7000': null });
+  assert.deepEqual(decodeClusterCursor(token), { 'a:7000': '12', 'b:7000': null });
+  assert.deepEqual(guardRedisReadCommand(`scan ${token} MATCH user:* COUNT 50`, { cluster: true }).args, [token, 'MATCH', 'user:*', 'COUNT', '50']);
+  assert.throws(() => guardRedisReadCommand('scan 12', { cluster: true }), /cursor 0/);
+  assert.throws(() => guardRedisReadCommand(`scan ${token}`), /non-negative integer/);
+  assert.throws(() => guardRedisReadCommand('scan c1.bad!'), /cursor/);
+  for (const bad of ['c1.', 'c1.' + Buffer.from('[]').toString('base64url'), 'c1.' + Buffer.from('{"a":1}').toString('base64url')]) {
+    assert.throws(() => decodeClusterCursor(bad), /Invalid Redis cluster SCAN cursor/);
+  }
+});
+
+test('cluster SCAN aggregates every master and resumes finished nodes without rescanning', async () => {
+  const { executeRedisClusterRead } = await import('./redisGuard.js');
+  const calls: Record<string, string[]> = { 'a:7000': [], 'b:7000': [] };
+  const nodes = [
+    {
+      id: 'node-a', address: 'a:7000',
+      async call(command: string, ...args: string[]) {
+        calls['a:7000'].push(`${command} ${args.join(' ')}`);
+        if (command === 'SCAN' && args[0] === '0') return ['5', ['a1']];
+        if (command === 'SCAN' && args[0] === '5') return ['0', ['a2']];
+        throw new Error(`unexpected ${command}`);
+      },
+    },
+    {
+      id: 'node-b', address: 'b:7000',
+      async call(command: string, ...args: string[]) {
+        calls['b:7000'].push(`${command} ${args.join(' ')}`);
+        if (command === 'SCAN' && args[0] === '0') return ['0', ['b1']];
+        throw new Error(`unexpected ${command}`);
+      },
+    },
+  ];
+  const cluster = { client: { call: async () => { throw new Error('unexpected routed call'); } }, masters: nodes };
+  const first = await executeRedisClusterRead(cluster, { command: 'SCAN', args: ['0', 'MATCH', 'user:*', 'COUNT', '10'] }) as { cursor: string; done: boolean; nodes: Array<{ node: string; address: string; cursor: string; keys: string[] }> };
+  assert.equal(first.done, false);
+  assert.notEqual(first.cursor, '0');
+  assert.deepEqual(first.nodes.map(node => [node.address, node.cursor, node.keys]), [['a:7000', '5', ['a1']], ['b:7000', '0', ['b1']]]);
+  assert.deepEqual(calls['a:7000'], ['SCAN 0 MATCH user:* COUNT 10']);
+  assert.deepEqual(calls['b:7000'], ['SCAN 0 MATCH user:* COUNT 10']);
+  const second = await executeRedisClusterRead(cluster, { command: 'SCAN', args: [first.cursor, 'MATCH', 'user:*', 'COUNT', '10'] }) as { cursor: string; done: boolean; nodes: Array<{ address: string; keys: string[] }> };
+  assert.equal(second.done, true);
+  assert.equal(second.cursor, '0');
+  assert.deepEqual(second.nodes.map(node => [node.address, node.keys]), [['a:7000', ['a2']], ['b:7000', []]]);
+  assert.deepEqual(calls['b:7000'], ['SCAN 0 MATCH user:* COUNT 10']);
+});
+
+test('cluster DBSIZE and SLOWLOG aggregate across masters', async () => {
+  const { executeRedisClusterRead } = await import('./redisGuard.js');
+  const nodes = [
+    {
+      id: 'node-a', address: 'a:7000',
+      async call(command: string) {
+        if (command === 'DBSIZE') return 2;
+        if (command === 'SLOWLOG') return [[1, 100, 5, ['GET', 'a']]];
+        throw new Error(`unexpected ${command}`);
+      },
+    },
+    {
+      id: 'node-b', address: 'b:7000',
+      async call(command: string) {
+        if (command === 'DBSIZE') return 3;
+        if (command === 'SLOWLOG') return [[2, 300, 4, ['GET', 'b']]];
+        throw new Error(`unexpected ${command}`);
+      },
+    },
+  ];
+  const cluster = { client: { call: async () => { throw new Error('unexpected routed call'); } }, masters: nodes };
+  assert.deepEqual(await executeRedisClusterRead(cluster, { command: 'DBSIZE', args: [] }), {
+    command: 'DBSIZE', total: 5,
+    nodes: [{ node: 'node-a', address: 'a:7000', size: 2 }, { node: 'node-b', address: 'b:7000', size: 3 }],
+  });
+  const slowlog = await executeRedisClusterRead(cluster, { command: 'SLOWLOG', args: ['GET', '10'] }) as { entries: Array<{ node: string; entry: unknown[] }> };
+  assert.deepEqual(slowlog.entries.map(entry => [entry.node, entry.entry[0]]), [['node-b', 2], ['node-a', 1]]);
+});
+
+test('cluster MGET and EXISTS query each key independently for cross-slot safety', async () => {
+  const { executeRedisClusterRead } = await import('./redisGuard.js');
+  const keys: string[] = [];
+  const client = {
+    async call(command: string, ...args: string[]) {
+      if (command === 'TYPE') { keys.push(args[0]); return 'string'; }
+      if (command === 'STRLEN') return 1;
+      if (command === 'GET') return `v:${args[0]}`;
+      if (command === 'EXISTS') { keys.push(args[0]); return args[0] === 'a' ? 1 : 0; }
+      throw new Error(`unexpected ${command}`);
+    },
+  };
+  const cluster = { client, masters: [] };
+  assert.deepEqual(await executeRedisClusterRead(cluster, { command: 'MGET', args: ['a', 'b'] }), {
+    command: 'MGET', values: [{ key: 'a', type: 'string', length: 1, value: 'v:a' }, { key: 'b', type: 'string', length: 1, value: 'v:b' }],
+  });
+  assert.deepEqual(await executeRedisClusterRead(cluster, { command: 'EXISTS', args: ['a', 'b'] }), {
+    command: 'EXISTS', result: 1, values: [{ key: 'a', exists: true }, { key: 'b', exists: false }],
+  });
+  assert.deepEqual(keys, ['a', 'b', 'a', 'b']);
+});

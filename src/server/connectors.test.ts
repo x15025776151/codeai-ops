@@ -90,12 +90,29 @@ test('log configuration accepts files, directories and globs only', () => {
 });
 
 test('redis accepts optional username and an isolated db slot', () => {
-  assert.ok(resourceInput.parse({ kind: 'redis', name: 'cache', host: 'redis', port: 6379 }));
+  const legacy = resourceInput.parse({ kind: 'redis', name: 'cache', host: 'redis', port: 6379 });
+  assert.equal(legacy.kind === 'redis' && legacy.mode, 'standalone');
   assert.ok(resourceInput.parse({ kind: 'redis', name: 'cache', host: 'redis', port: 6379, db: 3 }));
   assert.ok(resourceInput.parse({ kind: 'redis', name: 'cache', host: 'redis', port: 6379, username: 'app', db: 9999 }));
   assert.throws(() => resourceInput.parse({ kind: 'redis', name: 'cache', host: 'redis', port: 6379, db: -1 }));
   assert.throws(() => resourceInput.parse({ kind: 'redis', name: 'cache', host: 'redis', port: 6379, db: 10000 }));
   assert.throws(() => resourceInput.parse({ kind: 'redis', name: 'cache', host: 'redis', port: 6379, db: 1.5 }));
+});
+
+test('redis cluster accepts multiple unique seed nodes and rejects standalone fields', () => {
+  const parsed = resourceInput.parse({
+    kind: 'redis', mode: 'cluster', name: 'cache', username: 'reader', environment: 'prod',
+    seeds: [{ host: '10.0.0.11', port: 7000 }, { host: '10.0.0.12', port: 7000 }],
+  });
+  assert.equal(parsed.kind === 'redis' && parsed.mode, 'cluster');
+  assert.ok(resourceInput.parse({ kind: 'redis', mode: 'cluster', name: 'cache', seeds: [{ host: 'redis', port: 6379 }] }));
+  assert.throws(() => resourceInput.parse({ kind: 'redis', mode: 'cluster', name: 'cache', seeds: [] }));
+  assert.throws(() => resourceInput.parse({ kind: 'redis', mode: 'cluster', name: 'cache', seeds: [{ host: 'redis', port: 6379 }, { host: 'redis', port: 6379 }] }), /重复/);
+  assert.throws(() => resourceInput.parse({ kind: 'redis', mode: 'cluster', name: 'cache', seeds: [{ host: 'redis', port: 6379 }], db: 0 }));
+  assert.throws(() => resourceInput.parse({ kind: 'redis', mode: 'cluster', name: 'cache', seeds: [{ host: 'redis', port: 6379 }], host: 'redis', port: 6379 }));
+  assert.throws(() => resourceInput.parse({ kind: 'redis', mode: 'cluster', name: 'cache', seeds: [{ host: 'bad host', port: 6379 }] }));
+  assert.throws(() => resourceInput.parse({ kind: 'redis', mode: 'cluster', name: 'cache', seeds: [{ host: 'redis', port: 70000 }] }));
+  assert.throws(() => resourceInput.parse({ kind: 'redis', mode: 'cluster', name: 'cache', host: 'redis', port: 6379 }));
 });
 
 test('mysql still requires a username', () => {

@@ -7,6 +7,16 @@ import { DOCKER_DEFAULT_SOCKET_PATH, RESOURCE_DEFAULT_PORTS, RESOURCE_FORM_DEFAU
 
 export type ApiRequest = <T>(url: string, init?: RequestInit) => Promise<T>;
 
+function parseRedisSeeds(value: string) {
+  return value.split(/[\s,]+/).map(item => item.trim()).filter(Boolean).map(item => {
+    const separator = item.lastIndexOf(':');
+    if (separator > 0 && item.indexOf(':') === separator) {
+      return { host: item.slice(0, separator), port: Number(item.slice(separator + 1)) };
+    }
+    return { host: item, port: RESOURCE_DEFAULT_PORTS.redis };
+  });
+}
+
 /** 环境管理表单的局部状态与动作；依赖 useOpsApp 的项目列表与请求函数，返回结构与 OpsState 兼容。 */
 export function useResourceForm({ projects, request, refresh, setBusy, setError }: {
   projects: Project[];
@@ -40,6 +50,8 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [via, setVia] = useState('');
   const [database, setDatabase] = useState('');
   const [resourceDb, setResourceDb] = useState(0);
+  const [resourceRedisMode, setResourceRedisMode] = useState<'standalone' | 'cluster'>('standalone');
+  const [resourceRedisSeeds, setResourceRedisSeeds] = useState('');
   const [resourceValidation, setResourceValidation] = useState('');
   const [environmentFormProject, setEnvironmentFormProject] = useState('');
   const [editingResource, setEditingResource] = useState<Resource>();
@@ -68,6 +80,15 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
         ...(resourceCaCert.trim() ? { caCert: resourceCaCert.trim() } : {}),
       };
     }
+    if (resourceKind === 'redis' && resourceRedisMode === 'cluster') {
+      return {
+        kind: 'redis' as const, mode: 'cluster' as const, name: resourceName,
+        seeds: parseRedisSeeds(resourceRedisSeeds),
+        username: resourceUser.trim() || undefined,
+        environment: resourceGroup.trim() || DEFAULT_ENVIRONMENT,
+        ...(via ? { via } : {}),
+      };
+    }
     const base = { kind: resourceKind, name: resourceName, host: resourceHost, port: resourcePort, environment: resourceGroup.trim() || DEFAULT_ENVIRONMENT };
     if (resourceKind === 'kubernetes') {
       return {
@@ -86,7 +107,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     return resourceKind === 'ssh'
       ? { ...target, fingerprint, logs: logs.split('\n').map(item => item.trim()).filter(Boolean), units: units.split(',').map(item => item.trim()).filter(Boolean) }
       : resourceKind === 'runtime' ? { ...target, username: resourceUser.trim() || undefined, provider: resourceProvider, scheme: resourceScheme, basePath: resourceBasePath, auth: resourceAuth, ...(via ? { via } : {}) }
-      : resourceKind === 'redis' ? { ...target, username: resourceUser.trim() || undefined, db: resourceDb, ...(via ? { via } : {}) }
+      : resourceKind === 'redis' ? { ...target, mode: 'standalone' as const, username: resourceUser.trim() || undefined, db: resourceDb, ...(via ? { via } : {}) }
       : { ...target, ...(via ? { via } : {}), database };
   }
 
@@ -103,7 +124,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     } catch (reason) { setError(String(reason)); setResourceValidation(String(reason)); } finally { setBusy(false); }
   }
   function resetResourceForm() {
-    setResourceKind(RESOURCE_FORM_DEFAULTS.kind); setResourcePort(RESOURCE_DEFAULT_PORTS.ssh); setEditingResource(undefined); setResourceName(''); setResourceHost(''); setResourceUser(''); setResourceSecret(''); setFingerprint(''); setLogs(''); setUnits(''); setVia(''); setDatabase(''); setResourceDb(0); setResourceValidation('');
+    setResourceKind(RESOURCE_FORM_DEFAULTS.kind); setResourcePort(RESOURCE_DEFAULT_PORTS.ssh); setEditingResource(undefined); setResourceName(''); setResourceHost(''); setResourceUser(''); setResourceSecret(''); setFingerprint(''); setLogs(''); setUnits(''); setVia(''); setDatabase(''); setResourceDb(0); setResourceRedisMode('standalone'); setResourceRedisSeeds(''); setResourceValidation('');
     setResourceProvider(RESOURCE_FORM_DEFAULTS.provider); setResourceScheme(RESOURCE_FORM_DEFAULTS.scheme); setResourceBasePath(runtimeDefaultBasePath(RESOURCE_FORM_DEFAULTS.provider)); setResourceAuth(RESOURCE_FORM_DEFAULTS.auth);
     setResourceNamespace(RESOURCE_FORM_DEFAULTS.namespace); setResourceWorkloads(''); setResourceTlsServerName(''); setResourceCaCert('');
     setResourceApi(RESOURCE_FORM_DEFAULTS.api); setResourceLogFiles('');
@@ -120,7 +141,15 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' ? '' : resource.via ?? '');
     if (resource.kind === 'ssh') { setFingerprint(resource.fingerprint); setLogs(resource.logs.join('\n')); setUnits(resource.units.join(', ')); }
     if (resource.kind === 'mysql' || resource.kind === 'postgresql') setDatabase(resource.database);
-    if (resource.kind === 'redis') setResourceDb(resource.db ?? 0);
+    if (resource.kind === 'redis') {
+      if (resource.mode === 'cluster') {
+        setResourceRedisMode('cluster');
+        setResourceRedisSeeds(resource.seeds.map(seed => `${seed.host}:${seed.port}`).join('\n'));
+      } else {
+        setResourceRedisMode('standalone');
+        setResourceDb(resource.db ?? 0);
+      }
+    }
     if (resource.kind === 'runtime') { setResourceProvider(resource.provider); setResourceScheme(resource.scheme); setResourceBasePath(resource.basePath); setResourceAuth(resource.auth); }
     if (resource.kind === 'kubernetes') {
       setResourceApi(resource.api ?? 'dashboard');
@@ -190,6 +219,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     fingerprint, setFingerprint,
     logs, setLogs, units, setUnits, via, setVia,
     database, setDatabase, resourceDb, setResourceDb,
+    resourceRedisMode, setResourceRedisMode, resourceRedisSeeds, setResourceRedisSeeds,
     resourceValidation, setResourceValidation,
     environmentFormProject, setEnvironmentFormProject,
     editingResource,
