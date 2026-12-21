@@ -69,7 +69,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
           },
         },
         {
-          name: SKILL_LOAD_TOOL_NAME, description: 'Load an environment skill (SKILL.md) and its fixed parameters. Only skills bound to the selected environment are available.', inputSchema: SKILL_LOAD_JSON_SCHEMA, readOnly: true,
+          name: SKILL_LOAD_TOOL_NAME, description: 'Load an environment skill (SKILL.md) and its environment binding JSON. Only skills bound to the selected environment are available.', inputSchema: SKILL_LOAD_JSON_SCHEMA, readOnly: true,
           execute: async (input: Record<string, unknown>, ctx: { sessionId: string }) => {
             const parsed = skillLoadInput.safeParse(input);
             if (!parsed.success) return { content: 'Invalid skill name', isError: true };

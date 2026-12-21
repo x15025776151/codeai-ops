@@ -23,32 +23,21 @@ export const PROJECT_KNOWLEDGE_MAX = 4000;
 export const projectKnowledgeInput = z.object({ knowledge: z.string().trim().max(PROJECT_KNOWLEDGE_MAX) }).strict();
 export const DEFAULT_ENVIRONMENT = 'default';
 export const environmentName = z.string().trim().min(1).max(40);
-export const skillParamValue = z.union([z.string(), z.number(), z.boolean()]);
-export const skillInputField = z.object({
-  type: z.enum(['string', 'number', 'integer', 'boolean']),
-  title: z.string().trim().min(1).max(120).optional(),
-  description: z.string().trim().max(1000).optional(),
-  enum: z.array(skillParamValue).min(1).max(50).optional(),
-  default: skillParamValue.optional(),
-  required: z.boolean().optional(),
-  scope: z.enum(['environment', 'query']).default('environment'),
-}).strict();
-export const skillInputsSchema = z.object({
-  type: z.literal('object').default('object'),
-  properties: z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,49}$/), skillInputField),
-}).strict();
+/** 技能参数定义与环境绑定值均为自由 JSON 对象（可含嵌套结构），由用户自行编写、原样交给模型理解。 */
+export const skillParamsSchema = z.record(z.string(), z.unknown());
+export const skillInputsSchema = skillParamsSchema.default({});
 export const skillCapabilitySchema = z.object({
-  id: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,49}$/),
+  id: z.string().trim().min(1).max(120),
   type: z.literal('http-json'),
   auth: z.enum(['none', 'cookie', 'bearer']).default('none'),
   description: z.string().trim().max(500).optional(),
-}).strict();
+}).passthrough();
 export const skillManifestSchema = z.object({
   name: z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/).optional(),
   description: z.string().trim().max(2000).optional(),
-  inputs: skillInputsSchema.default({ type: 'object', properties: {} }),
-  capabilities: z.array(skillCapabilitySchema).max(4).default([]),
-}).strict();
+  inputs: skillInputsSchema,
+  capabilities: z.array(skillCapabilitySchema).default([]),
+}).passthrough();
 export const skillHttpConfigSchema = z.object({
   capabilityId: z.string().trim().min(1).max(60),
   url: z.string().trim().url().max(2000).refine(value => /^https?:\/\//i.test(value), '查询接口必须是 http 或 https 地址')
@@ -60,13 +49,13 @@ export const skillHttpConfigSchema = z.object({
 export const skillBindingCreateInput = z.object({
   environment: environmentName,
   skillId: z.uuid(),
-  params: z.record(z.string(), skillParamValue).default({}),
+  params: skillParamsSchema.default({}),
   http: skillHttpConfigSchema.optional(),
   secret: z.string().max(8192).optional(),
   enabled: z.boolean().optional(),
 }).strict();
 export const skillBindingUpdateInput = z.object({
-  params: z.record(z.string(), skillParamValue).default({}),
+  params: skillParamsSchema.default({}),
   http: skillHttpConfigSchema.optional(),
   secret: z.string().max(8192).optional(),
   enabled: z.boolean().optional(),
@@ -171,7 +160,7 @@ export const skillLoadInput = z.object({ skill: z.string().trim().min(1).max(120
 export const skillHttpInput = z.object({
   skill: z.string().trim().min(1).max(120),
   capability: z.string().trim().min(1).max(60),
-  params: z.record(z.string(), skillParamValue).optional(),
+  params: skillParamsSchema.optional(),
   body: z.record(z.string(), z.unknown()),
 }).strict();
 export const SKILL_LOAD_TOOL_NAME = 'ops_skill_load';
@@ -210,8 +199,6 @@ export const REPORT_OUTPUT_JSON_SCHEMA = jsonSchemaOf(reportOutputSchema);
 export type ChangeDraft = z.infer<typeof changeDraftSchema>;
 export const TOOL_NAME = 'mcp__ops_diagnostic__collect';
 export type ToolInput = z.infer<typeof toolInput>;
-export type SkillParamValue = z.infer<typeof skillParamValue>;
-export type SkillInputField = z.infer<typeof skillInputField>;
 export type SkillInputs = z.infer<typeof skillInputsSchema>;
 export type SkillCapability = z.infer<typeof skillCapabilitySchema>;
 export type SkillManifest = z.infer<typeof skillManifestSchema>;
@@ -219,7 +206,7 @@ export type SkillHttpConfig = z.infer<typeof skillHttpConfigSchema>;
 export type Skill = SkillManifest & { id: string; name: string; description: string; instructions: string; createdAt: string };
 export type SkillBinding = {
   id: string; environment: string; skillId: string;
-  params: Record<string, SkillParamValue>;
+  params: Record<string, unknown>;
   http?: SkillHttpConfig;
   enabled?: boolean;
   secretConfigured?: boolean;

@@ -85,7 +85,7 @@ export function claudeAgent(cwd: string, modelConfig?: ModelConfigService, dataD
           tool('collect', toolDescription(), toolInput.shape, async input => ({ content: [{ type: 'text', text: await collect(input) }] })),
         ] });
         const skillServer = skill ? createSdkMcpServer({ name: 'ops_skills', tools: [
-          tool('load', 'Load an environment skill (SKILL.md) and fixed parameters. Use only names listed in the prompt.', skillLoadInput.shape, async input => {
+          tool('load', 'Load an environment skill (SKILL.md) and its environment binding JSON. Use only names listed in the prompt.', skillLoadInput.shape, async input => {
             const parsed = skillLoadInput.safeParse(input);
             if (!parsed.success) return { content: [{ type: 'text', text: 'Invalid skill input' }], isError: true };
             try { return { content: [{ type: 'text', text: await skill({ type: 'load', skill: parsed.data.skill }) }] }; }

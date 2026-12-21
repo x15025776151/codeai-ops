@@ -1,7 +1,7 @@
 import { inflateRawSync } from 'node:zlib';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { skillManifestSchema, type Skill, type SkillInputField, type SkillManifest, type SkillParamValue } from '../shared/contracts.js';
+import { skillManifestSchema, type SkillManifest } from '../shared/contracts.js';
 
 const MAX_ENTRIES = 200;
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -141,46 +141,3 @@ export async function removeSkillFiles(dataDir: string, id: string) {
   await rm(skillFilesRoot(dataDir, id), { recursive: true, force: true });
 }
 
-function matchesType(field: SkillInputField, value: SkillParamValue) {
-  if (field.enum && !field.enum.some(item => item === value)) return false;
-  if (field.type === 'string') return typeof value === 'string';
-  if (field.type === 'number') return typeof value === 'number' && Number.isFinite(value);
-  if (field.type === 'integer') return typeof value === 'number' && Number.isInteger(value);
-  return typeof value === 'boolean';
-}
-
-export function validateSkillParams(skill: Pick<Skill, 'inputs'>, values: Record<string, SkillParamValue>, scope: 'environment' | 'query') {
-  const fields = Object.entries(skill.inputs.properties).filter(([, field]) => field.scope === scope);
-  const unknown = Object.keys(values).filter(key => !skill.inputs.properties[key] || skill.inputs.properties[key].scope !== scope);
-  if (unknown.length) return `不支持的${scope === 'environment' ? '环境' : '查询'}参数：${unknown.join(', ')}`;
-  for (const [key, field] of fields) {
-    const value = values[key];
-    if (value === undefined) {
-      if (field.required && field.scope === 'environment') return `缺少必填参数：${field.title ?? key}`;
-      continue;
-    }
-    if (!matchesType(field, value)) return `参数 ${field.title ?? key} 的取值类型或可选范围不合法`;
-  }
-  return undefined;
-}
-
-export function resolveSkillParams(skill: Pick<Skill, 'inputs'>, bound: Record<string, SkillParamValue>, query: Record<string, SkillParamValue> = {}) {
-  const merged: Record<string, SkillParamValue> = {};
-  const envValues: Record<string, SkillParamValue> = {};
-  const queryValues: Record<string, SkillParamValue> = {};
-  for (const [key, field] of Object.entries(skill.inputs.properties)) {
-    if (field.scope === 'environment') {
-      if (bound[key] !== undefined) { merged[key] = bound[key]; envValues[key] = bound[key]; }
-      continue;
-    }
-    const value = query[key] ?? field.default;
-    if (value === undefined) {
-      if (field.required) return { ok: false as const, message: `缺少必填参数：${field.title ?? key}` };
-      continue;
-    }
-    merged[key] = value;
-    queryValues[key] = value;
-  }
-  const error = validateSkillParams(skill, envValues, 'environment') ?? validateSkillParams(skill, queryValues, 'query');
-  return error ? { ok: false as const, message: error } : { ok: true as const, params: merged };
-}

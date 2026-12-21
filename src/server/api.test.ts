@@ -619,12 +619,13 @@ test('skill-only environment groups can be bound and used for a run', async () =
   const project = (await created.json() as { data: Project }).data;
   const bound = await fetch(`${url}/api/v1/projects/${project.id}/skill-bindings`, {
     method: 'POST', headers,
-    body: JSON.stringify({ environment: 'prod', skillId: skill.id, params: { appid: 'app-1', cluster: 'aegis' }, http: { capabilityId: 'query', url: 'http://127.0.0.1:1/ds/query' }, secret: 'SESSION=abc' }),
+    body: JSON.stringify({ environment: 'prod', skillId: skill.id, params: { appid: 'app-1', cluster: 'aegis', nested: { region: 'cn', list: [1, 2] } }, http: { capabilityId: 'query', url: 'http://127.0.0.1:1/ds/query' }, secret: 'SESSION=abc' }),
   });
   assert.equal(bound.status, 201);
   const binding = (await bound.json() as { data: Record<string, unknown> }).data;
   assert.equal(binding.secretConfigured, true);
   assert.equal('secret' in binding, false);
+  assert.deepEqual(binding.params, { appid: 'app-1', cluster: 'aegis', nested: { region: 'cn', list: [1, 2] } });
 
   const listed = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === project.id)!;
   assert.equal(listed.skillBindings?.[0].environment, 'prod');

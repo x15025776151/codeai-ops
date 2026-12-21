@@ -8,12 +8,8 @@ const skill: Skill = {
   id: '11111111-1111-4111-8111-111111111111', name: 'demo-metrics', description: 'metrics', createdAt: '2026-01-01T00:00:00.000Z',
   instructions: '# Demo\nUse SQL.',
   inputs: {
-    type: 'object',
-    properties: {
-      appid: { type: 'string', scope: 'environment', required: true, title: 'APPID' },
-      cluster: { type: 'string', scope: 'environment', enum: ['aegis', 'aegis-prod'] },
-      range: { type: 'string', scope: 'query', default: '1h' },
-    },
+    appid: 'env-appid',
+    nested: { cluster: ['aegis', 'aegis-prod'] },
   },
   capabilities: [{ id: 'query', type: 'http-json', auth: 'cookie' }],
 };
@@ -43,11 +39,14 @@ test('catalog only exposes enabled bindings for the selected environment', () =>
   assert.equal(skillCatalogFor(project([prod]), 'test', library).length, 0);
 });
 
-test('loads skill instructions with fixed parameters and host capability guidance', () => {
-  const catalog = skillCatalogFor(project([binding()]), 'prod', new Map([[skill.id, skill]]));
+test('loads skill instructions with the binding JSON and inputs JSON verbatim', () => {
+  const catalog = skillCatalogFor(project([binding({ params: { appid: 'app-1', nested: { region: 'cn', list: [1, 2] } } })]), 'prod', new Map([[skill.id, skill]]));
   const text = loadSkillInstructions(catalog, 'demo-metrics');
   assert.match(text, /Use SQL/);
-  assert.match(text, /"appid":"app-1"/);
+  assert.match(text, /Environment binding JSON.*"appid":"app-1"/);
+  assert.match(text, /"region":"cn"/);
+  assert.match(text, /"headers":\{"x-org-id":"7"\}/);
+  assert.match(text, /Skill parameter definition JSON.*"env-appid"/);
   assert.match(text, /ops_skill_http/);
   assert.match(text, /no shell, curl/);
 });
@@ -78,14 +77,12 @@ test('calls the configured endpoint with host-injected headers and secret', asyn
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
-test('rejects overrides of environment parameters and unconfigured secrets', async () => {
+test('accepts free-form body values and requires a configured secret', async () => {
   const entry = binding({ http: { capabilityId: 'query', url: 'http://127.0.0.1:1/ds/query' } });
   const catalog = skillCatalogFor(project([entry]), 'prod', new Map([[skill.id, skill]]));
-  const base: Extract<SkillCall, { type: 'http' }> = { type: 'http', skill: 'demo-metrics', capability: 'query', body: { queries: [] } };
-  await assert.rejects(() => callSkillHttp(catalog, { ...base, params: { appid: 'other' } }, secrets('x'), new AbortController().signal), /环境固定参数/);
-  const noSecret = skillCatalogFor(project([binding({ id: '66666666-6666-4666-8666-666666666666' })]), 'prod', new Map([[skill.id, skill]]));
   const missing = { get: async () => { throw new Error('Secret not found'); }, set: async () => undefined, delete: async () => undefined };
-  await assert.rejects(() => callSkillHttp(noSecret, base, missing, new AbortController().signal), /凭据尚未配置/);
+  const base: Extract<SkillCall, { type: 'http' }> = { type: 'http', skill: 'demo-metrics', capability: 'query', body: { queries: [{ nested: { deep: true } }] } };
+  await assert.rejects(() => callSkillHttp(catalog, base, missing, new AbortController().signal), /凭据尚未配置/);
   assert.equal(skillSecretId(entry.id), `skill-binding:${entry.id}`);
 });
 

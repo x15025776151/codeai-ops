@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseFrontmatter, parseSkillPackage, resolveSkillParams, validateSkillParams } from './skills.js';
+import { parseFrontmatter, parseSkillPackage } from './skills.js';
 
 function buildZip(entries: Array<{ path: string; content: string }>) {
   const locals: Buffer[] = [];
@@ -62,21 +62,19 @@ test('rejects path traversal in archives', () => {
   ])), /非法路径/);
 });
 
-test('validates environment parameters and resolves query defaults', () => {
-  const skill = parseSkillPackage(buildZip([{ path: 'SKILL.md', content: markdown }])).manifest;
-  skill.inputs = {
-    type: 'object',
-    properties: {
-      appid: { type: 'string', scope: 'environment', required: true, title: 'APPID' },
-      cluster: { type: 'string', scope: 'environment', enum: ['aegis', 'aegis-prod'] },
-      range: { type: 'string', scope: 'query', default: '1h' },
-    },
+test('accepts free-form skill.json inputs with extra fields and nested structures', () => {
+  const manifest = {
+    inputs: { custom: { appid: 'env-appid', nested: { list: [1, 'two', { deep: true }] } } },
+    capabilities: [{ id: 'query', type: 'http-json', auth: 'cookie', extra: 'kept' }],
+    notes: 'operator notes',
   };
-  assert.match(validateSkillParams(skill, {}, 'environment') ?? '', /缺少必填参数/);
-  assert.match(validateSkillParams(skill, { appid: '123', cluster: 'other' }, 'environment') ?? '', /不合法/);
-  assert.equal(validateSkillParams(skill, { appid: '123', cluster: 'aegis' }, 'environment'), undefined);
-  const resolved = resolveSkillParams(skill, { appid: '123', cluster: 'aegis-prod' }, { range: '15m' });
-  assert.deepEqual(resolved, { ok: true, params: { appid: '123', cluster: 'aegis-prod', range: '15m' } });
-  assert.deepEqual(resolveSkillParams(skill, { appid: '123' }), { ok: true, params: { appid: '123', range: '1h' } });
+  const parsed = parseSkillPackage(buildZip([
+    { path: 'SKILL.md', content: markdown },
+    { path: 'skill.json', content: JSON.stringify(manifest) },
+  ]));
+  assert.equal(parsed.explicitManifest, true);
+  assert.deepEqual(parsed.manifest.inputs, manifest.inputs);
+  assert.equal((parsed.manifest as Record<string, unknown>).notes, 'operator notes');
+  assert.equal(parsed.name, 'demo-metrics');
   assert.equal(parseFrontmatter('no frontmatter').name, undefined);
 });

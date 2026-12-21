@@ -6,7 +6,7 @@ import {
 } from '../../shared/contracts.js';
 import { draftSkillManifest } from '../skillDraft.js';
 import { skillSecretId } from '../skillRuntime.js';
-import { parseSkillPackage, removeSkillFiles, validateSkillParams, writeSkillFiles } from '../skills.js';
+import { parseSkillPackage, removeSkillFiles, writeSkillFiles } from '../skills.js';
 import type { RouteDeps } from './deps.js';
 
 function publicSkill(skill: Skill) {
@@ -89,8 +89,6 @@ export function registerSkillRoutes(deps: RouteDeps) {
     if (!parsed.success) { res.status(400).json({ error: '技能绑定参数不合法' }); return; }
     const skill = skills.get(parsed.data.skillId);
     if (!skill) { res.status(404).json({ error: 'Skill not found' }); return; }
-    const paramError = validateSkillParams(skill, parsed.data.params, 'environment');
-    if (paramError) { res.status(400).json({ error: paramError }); return; }
     if (parsed.data.http) {
       const error = validateHttpConfig(skill, parsed.data.http);
       if (error) { res.status(400).json({ error }); return; }
@@ -129,8 +127,6 @@ export function registerSkillRoutes(deps: RouteDeps) {
     if (!skill) { res.status(404).json({ error: 'Skill not found' }); return; }
     const parsed = skillBindingUpdateInput.safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ error: '技能绑定参数不合法' }); return; }
-    const paramError = validateSkillParams(skill, parsed.data.params, 'environment');
-    if (paramError) { res.status(400).json({ error: paramError }); return; }
     if (parsed.data.http) {
       const error = validateHttpConfig(skill, parsed.data.http);
       if (error) { res.status(400).json({ error }); return; }

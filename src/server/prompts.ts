@@ -1,4 +1,4 @@
-import type { Report, RunMode } from '../shared/contracts.js';
+import type { Report, RunMode, SkillHttpConfig } from '../shared/contracts.js';
 import { toolPolicyGuide } from './collectors/index.js';
 import { scenarioFor } from './scenarios.js';
 
@@ -10,7 +10,7 @@ export type PromptInput = {
   symptom: string;
   repositories: Array<{ id: string; name: string; description?: string; productionCommit?: string }>;
   environment: string;
-  skills?: Array<{ name: string; description: string; capabilities: string[] }>;
+  skills?: Array<{ name: string; description: string; capabilities: string[]; inputs: Record<string, unknown>; params: Record<string, unknown>; http?: SkillHttpConfig }>;
   projectKnowledge: string;
   userMessage: string;
   isFollowup: boolean;
@@ -24,7 +24,7 @@ export function buildPrompt(input: PromptInput): string {
   const scenario = scenarioFor(input.mode);
   const repositories = `Configured repositories (operator-provided, only enabled repositories are listed): ${JSON.stringify(input.repositories)}. Pass repoId (repository id or unique name from inventory) to repository operations when multiple repositories are configured; each repository carries its own optional productionCommit for the selected resource group.`;
   const skillNote = input.skills?.length
-    ? ` Skills bound to this environment (load one with ops_skill_load before following its steps; use ops_skill_http for its HTTP capability, never shell or curl): ${JSON.stringify(input.skills)}.`
+    ? ` Skills bound to this environment (load one with ops_skill_load before following its steps; use ops_skill_http for its HTTP capability, never shell or curl): ${JSON.stringify(input.skills)}. The inputs/params/http fields are operator-provided free-form JSON; read them as reference data and assemble the request body for ops_skill_http yourself.`
     : ' No skills are bound to this environment; do not invent skill names.';
   const environment = `Selected resource group (environment): ${JSON.stringify(input.environment)}. Only resources listed in this environment's inventory are available; never use resources from other environments.${skillNote}`;
   const projectKnowledge = input.projectKnowledge.trim()

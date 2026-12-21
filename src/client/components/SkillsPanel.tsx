@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link2, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { projectEnvironmentNames, type Skill, type SkillBinding, type SkillInputField, type SkillParamValue } from '../../shared/contracts.js';
+import { projectEnvironmentNames, type Skill, type SkillBinding } from '../../shared/contracts.js';
 import { request, uploadSkillArchive } from '../api.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label, textarea } from '../styles.js';
 import type { OpsState } from '../useOpsApp.js';
 
-type UploadResponse = Skill | { requiresConfirmation: true; draft: unknown; skillName: string; warning?: string };
+type UploadDraftResponse = { requiresConfirmation: true; draft: unknown; skillName: string; warning?: string };
+type UploadResponse = Skill | UploadDraftResponse;
+function isUploadDraft(value: UploadResponse): value is UploadDraftResponse {
+  return 'requiresConfirmation' in value && value.requiresConfirmation === true;
+}
 type BindingEditor = {
   projectId: string; bindingId?: string; environment: string; skillId: string; enabled: boolean;
-  params: Record<string, string>; capabilityId: string; url: string; headers: string; insecureTls: boolean; caCert: string; secret: string;
+  params: string; capabilityId: string; url: string; headers: string; insecureTls: boolean; caCert: string; secret: string;
 };
 
 function toggle(enabled: boolean) {
@@ -39,7 +43,7 @@ export function SkillsPanel({ ops }: { ops: OpsState }) {
         if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) { setMessage(t('ops.environments.skillManifestInvalid')); return; }
       }
       const result = await uploadSkillArchive<UploadResponse>(selected, manifest);
-      if ('requiresConfirmation' in result) {
+      if (isUploadDraft(result)) {
         setDraft({ text: JSON.stringify(result.draft, null, 2), ...(result.warning ? { warning: result.warning } : {}) });
         return;
       }
@@ -65,7 +69,7 @@ export function SkillsPanel({ ops }: { ops: OpsState }) {
     setEditor({
       projectId, ...(binding ? { bindingId: binding.id } : {}),
       environment: binding?.environment ?? 'default', skillId: skill?.id ?? '', enabled: binding?.enabled !== false,
-      params: Object.fromEntries(Object.entries(binding?.params ?? {}).map(([key, value]) => [key, String(value)])),
+      params: JSON.stringify(binding?.params ?? {}, null, 2),
       capabilityId: binding?.http?.capabilityId ?? skill?.capabilities[0]?.id ?? '',
       url: binding?.http?.url ?? '', headers: binding?.http?.headers ? JSON.stringify(binding.http.headers, null, 2) : '',
       insecureTls: binding?.http?.insecureTls === true, caCert: binding?.http?.caCert ?? '', secret: '',
@@ -75,7 +79,7 @@ export function SkillsPanel({ ops }: { ops: OpsState }) {
   function selectSkill(skillId: string) {
     if (!editor) return;
     const skill = skills.find(item => item.id === skillId);
-    setEditor({ ...editor, skillId, params: {}, capabilityId: skill?.capabilities[0]?.id ?? '', url: '', headers: '', insecureTls: false, caCert: '', secret: '' });
+    setEditor({ ...editor, skillId, params: '{}', capabilityId: skill?.capabilities[0]?.id ?? '', url: '', headers: '', insecureTls: false, caCert: '', secret: '' });
   }
 
   async function saveBinding(event: React.FormEvent) {
@@ -85,13 +89,10 @@ export function SkillsPanel({ ops }: { ops: OpsState }) {
     if (!skill) { setMessage(t('ops.environments.skillSelect')); return; }
     setBusy(true); setMessage('');
     try {
-      const params: Record<string, SkillParamValue> = {};
-      for (const [key, field] of Object.entries(skill.inputs.properties)) {
-        if (field.scope !== 'environment') continue;
-        const raw = editor.params[key];
-        if (raw === undefined || raw === '') continue;
-        params[key] = parseField(field, raw);
-      }
+      let params: unknown;
+      try { params = JSON.parse(editor.params.trim() || '{}'); }
+      catch { throw new Error(t('ops.environments.skillParamsInvalid')); }
+      if (!params || typeof params !== 'object' || Array.isArray(params)) throw new Error(t('ops.environments.skillParamsInvalid'));
       let http: Record<string, unknown> | undefined;
       if (editor.url.trim()) {
         if (!editor.capabilityId) throw new Error('技能未声明能力');
@@ -252,13 +253,10 @@ export function SkillsPanel({ ops }: { ops: OpsState }) {
             </label>
           </div>
 
-          {Object.entries(editorSkill.inputs.properties).filter(([, field]) => field.scope === 'environment').map(([key, field]) => (
-            <label key={key} className={`${label} block space-y-1`}>
-              <span>{field.title ?? key}{field.required ? ' *' : ''}</span>
-              <ParamsInput field={field} value={editor.params[key] ?? ''} onChange={value => setEditor({ ...editor, params: { ...editor.params, [key]: value } })} />
-              {field.description && <small className={hint}>{field.description}</small>}
-            </label>
-          ))}
+          <label className={`${label} block space-y-1`}>
+            <span>{t('ops.environments.skillParams')}</span>
+            <textarea className={`${textarea} min-h-28 font-mono`} value={editor.params} onChange={event => setEditor({ ...editor, params: event.target.value })} />
+          </label>
 
           {!!editorSkill.capabilities.length && (
             <div className="space-y-2 rounded-lg border border-slate-200 p-2.5 dark:border-slate-700/50">
@@ -292,25 +290,4 @@ export function SkillsPanel({ ops }: { ops: OpsState }) {
       {message && <p className="text-[11px] text-amber-600 dark:text-amber-400">{message}</p>}
     </section>
   );
-}
-
-function parseField(field: SkillInputField, raw: string): SkillParamValue {
-  if (field.type === 'boolean') return raw === 'true';
-  if (field.type === 'number' || field.type === 'integer') return Number(raw);
-  return raw;
-}
-
-function ParamsInput({ field, value, onChange }: { field: SkillInputField; value: string; onChange: (value: string) => void }) {
-  if (field.enum) {
-    return (
-      <select className={input} value={value} onChange={event => onChange(event.target.value)}>
-        <option value="">—</option>
-        {field.enum.map(item => <option key={String(item)} value={String(item)}>{String(item)}</option>)}
-      </select>
-    );
-  }
-  if (field.type === 'boolean') {
-    return <input type="checkbox" className="h-3.5 w-3.5 accent-blue-600" checked={value === 'true'} onChange={event => onChange(event.target.checked ? 'true' : 'false')} />;
-  }
-  return <input className={input} type={field.type === 'string' ? 'text' : 'number'} step={field.type === 'integer' ? 1 : undefined} value={value} onChange={event => onChange(event.target.value)} />;
 }

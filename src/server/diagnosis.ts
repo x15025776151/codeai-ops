@@ -83,7 +83,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   const context = buildConversationContext(run);
   const prompt = buildPrompt({
     mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '', userMessage, isFollowup,
-    skills: skillCatalog.map(({ skill }) => ({ name: skill.name, description: skill.description, capabilities: skill.capabilities.map(item => item.id) })),
+    skills: skillCatalog.map(({ skill, binding }) => ({ name: skill.name, description: skill.description, capabilities: skill.capabilities.map(item => item.id), inputs: skill.inputs, params: binding.params, ...(binding.http ? { http: binding.http } : {}) })),
     history: context.history, lastReport: context.lastReport, previousEvidence: context.previousEvidence,
   });
   const userTurn: ConversationTurn = { id: randomUUID(), role: 'user', content: isFollowup ? userMessage : run.symptom, at: eventTime(), status: 'pending' };
