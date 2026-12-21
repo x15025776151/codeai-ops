@@ -115,6 +115,20 @@ test('docker and k8s action lists are consistent', () => {
   assert.deepEqual(inventoryEntry(k8sFixture).actions, k8s);
 });
 
+test('docker inventory exposes embedded SSH host facts and no jump-host reference', () => {
+  const ssh = { host: '10.0.0.5', port: 2222, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}` };
+  const dockerWithSsh: Resource = { ...base, kind: 'docker', transport: 'socket', socketPath: '/var/run/docker.sock', ssh, containers: [], logFiles: [] };
+  const inventory = inventoryEntry(dockerWithSsh);
+  assert.equal(inventory.host, '10.0.0.5');
+  assert.equal(inventory.sshConfigured, true);
+  assert.equal('via' in inventory, false);
+  assert.ok(findRemoteCollector(dockerWithSsh, 'host_status'), 'docker with ssh supports host_status');
+  const dockerDirect: Resource = { ...base, kind: 'docker', transport: 'tcp', host: '10.0.0.6', port: 2375, scheme: 'http', containers: [], logFiles: [] };
+  assert.equal(inventoryEntry(dockerDirect).host, '10.0.0.6');
+  assert.equal(inventoryEntry(dockerDirect).sshConfigured, false);
+  assert.equal(findRemoteCollector(dockerDirect, 'host_status'), undefined);
+});
+
 test('inventory and publicResource follow module declarations', () => {
   for (const fixture of fixtures) {
     const inventory = inventoryEntry(fixture);

@@ -1,16 +1,23 @@
 import { createServer, type Server } from 'node:net';
 import type { Client } from 'ssh2';
-import type { Project, Resource } from '../shared/contracts.js';
-import { openResourceConnection, openSsh, type Host, type SecretStore } from './collectors/connection.js';
+import type { Resource } from '../shared/contracts.js';
+import { localForward, openSsh, type Host, type SecretStore } from './collectors/connection.js';
 import type { DockerConnection } from './dockerClient.js';
 
 export type DockerResource = Extract<Resource, { kind: 'docker' }>;
 
+/** 内嵌 SSH 连接信息构成的 SSH 主机视图（与 docker 资源共用 id 与密钥）。 */
+export function dockerSshHost(resource: DockerResource): Host | undefined {
+  if (!resource.ssh) return undefined;
+  return {
+    id: resource.id, kind: 'ssh', name: resource.name, environment: resource.environment ?? 'default',
+    host: resource.ssh.host, port: resource.ssh.port, username: resource.ssh.username, fingerprint: resource.ssh.fingerprint,
+    logs: [], units: [],
+  };
+}
+
 /** Bridges a remote Unix socket exposed by sshd (direct-streamlocal) to a local loopback TCP port. */
-async function streamLocalBridge(project: Project, socketPath: string, via: string, secrets: SecretStore, signal: AbortSignal): Promise<{ host: string; port: number; close: () => void }> {
-  const jump = project.resources.find((entry): entry is Host => entry.kind === 'ssh' && entry.id === via);
-  if (!jump) throw new Error('所选 SSH 跳板机不存在，请重新选择');
-  const ssh: Client = await openSsh(jump, await secrets.get(jump.id), signal);
+async function streamLocalBridge(ssh: Client, socketPath: string, signal: AbortSignal): Promise<{ host: string; port: number; close: () => void }> {
   const server: Server = createServer(socket => {
     ssh.openssh_forwardOutStreamLocal(socketPath, (error, channel) => {
       if (error) { socket.destroy(); return; }
@@ -31,20 +38,33 @@ async function streamLocalBridge(project: Project, socketPath: string, via: stri
   return { host: '127.0.0.1', port: address.port, close };
 }
 
-export async function openDockerConnection(project: Project, resource: DockerResource, secrets: SecretStore, signal: AbortSignal): Promise<{ connection: DockerConnection; close: () => void }> {
+export async function openDockerConnection(resource: DockerResource, secrets: SecretStore, signal: AbortSignal): Promise<{ connection: DockerConnection; close: () => void }> {
+  const host = dockerSshHost(resource);
+  const ssh = host ? await openSsh(host, await secrets.get(resource.id), signal) : undefined;
   if (resource.transport === 'socket') {
-    if (!resource.via) return { connection: { transport: 'socket', socketPath: resource.socketPath, signal }, close: () => undefined };
-    const bridge = await streamLocalBridge(project, resource.socketPath, resource.via, secrets, signal);
-    return { connection: { transport: 'tcp', scheme: 'http', host: bridge.host, port: bridge.port, signal }, close: bridge.close };
+    if (!ssh) return { connection: { transport: 'socket', socketPath: resource.socketPath, signal }, close: () => undefined };
+    try {
+      const bridge = await streamLocalBridge(ssh, resource.socketPath, signal);
+      return { connection: { transport: 'tcp', scheme: 'http', host: bridge.host, port: bridge.port, signal }, close: bridge.close };
+    } catch (error) {
+      ssh.destroy();
+      throw error;
+    }
   }
-  const forwarded = await openResourceConnection(project, { host: resource.host, port: resource.port, via: resource.via }, secrets, signal);
-  return {
-    connection: {
-      transport: 'tcp', scheme: resource.scheme, host: forwarded.host, port: forwarded.port,
-      ...(resource.caCert ? { caCert: resource.caCert } : {}),
-      ...(resource.tlsServerName ? { tlsServerName: resource.tlsServerName } : {}),
-      signal,
-    },
-    close: () => forwarded.close(),
-  };
+  if (!ssh) return { connection: { transport: 'tcp', scheme: resource.scheme, host: resource.host, port: resource.port, ...(resource.caCert ? { caCert: resource.caCert } : {}), ...(resource.tlsServerName ? { tlsServerName: resource.tlsServerName } : {}), signal }, close: () => undefined };
+  try {
+    const tunnel = await localForward(ssh, { host: resource.host, port: resource.port }, signal);
+    return {
+      connection: {
+        transport: 'tcp', scheme: resource.scheme, host: tunnel.host, port: tunnel.port,
+        ...(resource.caCert ? { caCert: resource.caCert } : {}),
+        ...(resource.tlsServerName ? { tlsServerName: resource.tlsServerName } : {}),
+        signal,
+      },
+      close: () => { tunnel.server.close(); ssh.destroy(); },
+    };
+  } catch (error) {
+    ssh.destroy();
+    throw error;
+  }
 }

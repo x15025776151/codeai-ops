@@ -37,6 +37,12 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [resourceDockerTransport, setResourceDockerTransport] = useState<'socket' | 'tcp'>(RESOURCE_FORM_DEFAULTS.dockerTransport);
   const [resourceSocketPath, setResourceSocketPath] = useState(DOCKER_DEFAULT_SOCKET_PATH);
   const [resourceContainers, setResourceContainers] = useState('');
+  const [dockerSshEnabled, setDockerSshEnabled] = useState(false);
+  const [dockerSshHost, setDockerSshHost] = useState('');
+  const [dockerSshPort, setDockerSshPort] = useState(RESOURCE_DEFAULT_PORTS.ssh);
+  const [dockerSshUser, setDockerSshUser] = useState('');
+  const [dockerSshSecret, setDockerSshSecret] = useState('');
+  const [dockerSshFingerprint, setDockerSshFingerprint] = useState('');
   const [resourceTlsServerName, setResourceTlsServerName] = useState('');
   const [resourceCaCert, setResourceCaCert] = useState('');
   const [resourceName, setResourceName] = useState('');
@@ -65,7 +71,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
         containers: resourceContainers.split(/[,\s]+/).map(item => item.trim()).filter(Boolean),
         logFiles: resourceLogFiles.split('\n').map(item => item.trim()).filter(Boolean),
         environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT,
-        ...(via ? { via } : {}),
+        ...(dockerSshEnabled ? { ssh: { host: dockerSshHost, port: dockerSshPort, username: dockerSshUser, fingerprint: dockerSshFingerprint } } : {}),
       };
       if (resourceDockerTransport === 'socket') {
         return { ...common, transport: 'socket' as const, socketPath: resourceSocketPath.trim() || DOCKER_DEFAULT_SOCKET_PATH };
@@ -111,6 +117,11 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       : { ...target, ...(via ? { via } : {}), database };
   }
 
+  function submittedSecret() {
+    if (resourceKind === 'docker') return dockerSshSecret;
+    return resourceSecret;
+  }
+
   async function addResource(event: React.FormEvent) {
     event.preventDefault();
     const targetProject = projects.find(item => item.id === environmentFormProject);
@@ -118,8 +129,9 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     setBusy(true); setError('');
     try {
       const config = buildConfig();
+      const secret = submittedSecret();
       setResourceValidation('validating');
-      await request(`/api/v1/projects/${targetProject.id}/resources`, { method: 'POST', body: JSON.stringify({ config, ...(resourceSecret ? { secret: resourceSecret } : {}) }) });
+      await request(`/api/v1/projects/${targetProject.id}/resources`, { method: 'POST', body: JSON.stringify({ config, ...(secret ? { secret } : {}) }) });
       await refresh(); resetResourceForm(); setEnvironmentFormProject('');
     } catch (reason) { setError(String(reason)); setResourceValidation(String(reason)); } finally { setBusy(false); }
   }
@@ -129,6 +141,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     setResourceNamespace(RESOURCE_FORM_DEFAULTS.namespace); setResourceWorkloads(''); setResourceTlsServerName(''); setResourceCaCert('');
     setResourceApi(RESOURCE_FORM_DEFAULTS.api); setResourceLogFiles('');
     setResourceDockerTransport(RESOURCE_FORM_DEFAULTS.dockerTransport); setResourceSocketPath(DOCKER_DEFAULT_SOCKET_PATH); setResourceContainers('');
+    setDockerSshEnabled(false); setDockerSshHost(''); setDockerSshPort(RESOURCE_DEFAULT_PORTS.ssh); setDockerSshUser(''); setDockerSshSecret(''); setDockerSshFingerprint('');
     setResourceGroup('');
   }
   function editResource(resource: Resource) {
@@ -138,7 +151,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     if ('host' in resource) { setResourceHost(resource.host); setResourcePort(resource.port); }
     setResourceGroup(resource.environment ?? DEFAULT_ENVIRONMENT);
     setResourceUser('username' in resource ? resource.username ?? '' : '');
-    setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' ? '' : resource.via ?? '');
+    setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' || resource.kind === 'docker' ? '' : resource.via ?? '');
     if (resource.kind === 'ssh') { setFingerprint(resource.fingerprint); setLogs(resource.logs.join('\n')); setUnits(resource.units.join(', ')); }
     if (resource.kind === 'mysql' || resource.kind === 'postgresql') setDatabase(resource.database);
     if (resource.kind === 'redis') {
@@ -169,8 +182,10 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       }
       setResourceContainers(resource.containers.join(', '));
       setResourceLogFiles((resource.logFiles ?? []).join('\n'));
+      setDockerSshEnabled(Boolean(resource.ssh));
+      if (resource.ssh) { setDockerSshHost(resource.ssh.host); setDockerSshPort(resource.ssh.port); setDockerSshUser(resource.ssh.username); setDockerSshFingerprint(resource.ssh.fingerprint); }
     }
-    setResourceSecret(''); setResourceValidation('');
+    setResourceSecret(''); setDockerSshSecret(''); setResourceValidation('');
   }
   async function updateResource(event: React.FormEvent) {
     event.preventDefault();
@@ -179,16 +194,20 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     setBusy(true); setResourceValidation('validating-edit'); setError('');
     try {
       const config = buildConfig();
-      await request(`/api/v1/projects/${targetProject.id}/resources/${editingResource.id}`, { method: 'PUT', body: JSON.stringify({ config, ...(resourceSecret ? { secret: resourceSecret } : {}) }) });
+      const secret = submittedSecret();
+      await request(`/api/v1/projects/${targetProject.id}/resources/${editingResource.id}`, { method: 'PUT', body: JSON.stringify({ config, ...(secret ? { secret } : {}) }) });
       await refresh(); resetResourceForm(); setEnvironmentFormProject('');
     } catch (reason) { setError(String(reason)); setResourceValidation(String(reason)); }
     finally { setBusy(false); }
   }
   async function fetchSshFingerprint() {
     setResourceValidation('fingerprint-progress');
+    const host = resourceKind === 'docker' ? dockerSshHost : resourceHost;
+    const port = resourceKind === 'docker' ? dockerSshPort : resourcePort;
     try {
-      const result = await request<{ fingerprint: string }>('/api/v1/ssh/fingerprint', { method: 'POST', body: JSON.stringify({ host: resourceHost, port: resourcePort }) });
-      setFingerprint(result.fingerprint);
+      const result = await request<{ fingerprint: string }>('/api/v1/ssh/fingerprint', { method: 'POST', body: JSON.stringify({ host, port }) });
+      if (resourceKind === 'docker') setDockerSshFingerprint(result.fingerprint);
+      else setFingerprint(result.fingerprint);
       setResourceValidation('fingerprint-done');
     } catch (reason) {
       setResourceValidation(String(reason));
@@ -208,6 +227,12 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     resourceDockerTransport, setResourceDockerTransport,
     resourceSocketPath, setResourceSocketPath,
     resourceContainers, setResourceContainers,
+    dockerSshEnabled, setDockerSshEnabled,
+    dockerSshHost, setDockerSshHost,
+    dockerSshPort, setDockerSshPort,
+    dockerSshUser, setDockerSshUser,
+    dockerSshSecret, setDockerSshSecret,
+    dockerSshFingerprint, setDockerSshFingerprint,
     resourceTlsServerName, setResourceTlsServerName,
     resourceCaCert, setResourceCaCert,
     resourceName, setResourceName,

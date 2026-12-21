@@ -7,6 +7,7 @@ import { ENV_BUNDLE_FORMAT, ENV_BUNDLE_VERSION, MODEL_SECRET_ID, type EnvBundle,
 import type { SecretStore } from './connectors.js';
 import type { ModelConfigService } from './modelConfig.js';
 import { repoRoot, resolveCommit } from './repository.js';
+import { convertRawDockerViaResources } from './resourceMigration.js';
 
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
@@ -165,6 +166,7 @@ export async function applyEnvBundle(options: {
   const resolveRepo = options.resolveRepo ?? repoRoot;
   const warnings: string[] = [];
   const imported: Project[] = [];
+  const dockerSecretSources = new Map<string, string>();
   for (const rawProject of options.bundle.projects) {
     const repositories: Repository[] = [];
     const seenPaths = new Set<string>();
@@ -204,7 +206,9 @@ export async function applyEnvBundle(options: {
       continue;
     }
     const resources: Resource[] = [];
-    for (const rawResource of rawProject.resources) {
+    const converted = convertRawDockerViaResources(rawProject.resources);
+    for (const [dockerId, sshId] of converted.secretSources) dockerSecretSources.set(dockerId, sshId);
+    for (const rawResource of converted.resources) {
       const { id, enabled, ...config } = rawResource;
       const parsed = resourceInput.safeParse(config);
       if (!parsed.success) {
@@ -262,6 +266,10 @@ export async function applyEnvBundle(options: {
 
     for (const resourceId of removedResourceIds) await options.secrets.delete(resourceId).catch(() => undefined);
     if (options.secretValues) {
+      for (const [dockerId, sshId] of dockerSecretSources) {
+        const value = options.secretValues[sshId];
+        if (value) options.secretValues[dockerId] = value;
+      }
       for (const [id, value] of Object.entries(options.secretValues)) {
         if (!value) continue;
         if (id !== MODEL_SECRET_ID && !importedResourceIds.has(id)) continue;

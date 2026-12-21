@@ -19,6 +19,7 @@ import { TestEnvironmentService } from './testEnvironment.js';
 import { ModelConfigService } from './modelConfig.js';
 import type { RouteDeps, StorageState } from './routes/deps.js';
 import { registerLabRoutes } from './routes/lab.js';
+import { migrateDockerViaResources } from './resourceMigration.js';
 import { registerCodebaseMemoryRoutes } from './routes/codebaseMemory.js';
 import { configureCbmDataDir } from './codebaseMemory.js';
 import { configureWorktreeDir } from './repoWorktree.js';
@@ -118,6 +119,7 @@ async function restore() {
   storageState.envLocked = resolved.envLocked;
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   await store.restore();
+  await migrateDockerViaResources(projects.values(), secretsRef, persist);
   await environment.restore();
 }
 function lanAddresses() {

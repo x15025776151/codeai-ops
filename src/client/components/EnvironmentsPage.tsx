@@ -7,6 +7,7 @@ import { DOCKER_DEFAULT_SOCKET_PATH, RESOURCE_DEFAULT_PORTS } from '../../shared
 import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label, textarea } from '../styles.js';
 import { DuplicateResourcePanel } from './DuplicateResourcePanel.js';
+import { DockerSshFields } from './DockerSshFields.js';
 import { RedisResourceFields } from './RedisResourceFields.js';
 
 const KIND_BADGE: Record<Resource['kind'], string> = {
@@ -86,7 +87,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                               {resource.kind === 'redis' && resource.mode === 'cluster'
                                 ? `${t('ops.environments.redisClusterTag')} · ${resource.seeds[0].host}:${resource.seeds[0].port}${resource.seeds.length > 1 ? ` +${resource.seeds.length - 1}` : ''}`
                                 : resource.kind === 'docker' && resource.transport === 'socket'
-                                  ? `${resource.socketPath}${resource.via ? ` · ${t('ops.environments.dockerViaSshTag')}` : ''}`
+                                  ? `${resource.socketPath}${resource.ssh ? ` · ${resource.ssh.host}` : ''}`
                                   : 'host' in resource ? `${resource.host}:${resource.port}` : ''} · {t('ops.common.connected')}
                             </small>
                           </div>
@@ -401,20 +402,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                           <small className={hint}>{t('ops.environments.dockerLogFilesHelp')}</small>
                         </label>
 
-                        <label className={`${label} space-y-1.5 md:col-span-2`}>
-                          <span>{t('ops.environments.connectionMode')}</span>
-                          <select
-                            className={input}
-                            value={ops.via ? `ssh:${ops.via}` : 'direct'}
-                            onChange={event => ops.setVia(event.target.value === 'direct' ? '' : event.target.value.slice(4))}
-                          >
-                            <option value="direct">{dockerSocket ? t('ops.environments.dockerDirectLocal') : t('ops.environments.dockerDirectTcp')}</option>
-                            {item.resources.filter(resource => resource.kind === 'ssh' && normalizeEnvironmentName(resource.environment ?? 'default') === selectedGroup).map(resource => (
-                              <option key={resource.id} value={`ssh:${resource.id}`}>{t('ops.environments.viaSsh', { name: resource.name })}</option>
-                            ))}
-                          </select>
-                          <small className={hint}>{ops.via ? t('ops.environments.dockerViaSshHelp') : t('ops.environments.dockerDirectHelp')}</small>
-                        </label>
+                        <DockerSshFields ops={ops} socket={dockerSocket} editing={Boolean(ops.editingResource)} />
 
                         <p className={`${hint} md:col-span-2`}>{t('ops.environments.dockerHelp')}</p>
                       </>

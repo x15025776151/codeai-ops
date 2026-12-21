@@ -265,7 +265,7 @@ export async function openRedisSession(project: Project, resource: RedisResource
     close: () => { redis.disconnect(); connection.close(); },
   };
 }
-async function localForward(ssh: Client, target: { host: string; port: number }, signal: AbortSignal): Promise<{ server: Server; host: string; port: number }> {
+export async function localForward(ssh: Client, target: { host: string; port: number }, signal: AbortSignal): Promise<{ server: Server; host: string; port: number }> {
   signal.throwIfAborted();
   const server = createServer(socket => {
     ssh.forwardOut('127.0.0.1', 0, target.host, target.port, (error, channel) => {

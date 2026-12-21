@@ -107,17 +107,18 @@ const dockerSocketPath = z.string().trim().min(1).max(512)
   .refine(value => /^\/[A-Za-z0-9_./-]*$/.test(value) || /^\\\\\.\\pipe\\[A-Za-z0-9_.-]+$/.test(value), 'socket 路径必须为绝对路径或 Windows 命名管道')
   .refine(value => !value.split('/').includes('..'), 'socket 路径不能包含 ..')
   .default('/var/run/docker.sock');
+const dockerSshTarget = { host, port, username: name, fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/) };
 const dockerBase = {
   name,
   containers: z.array(dockerContainerName).max(50).default([]),
   logFiles: z.array(logEntry).max(20).default([]),
   environment: environmentName.default(DEFAULT_ENVIRONMENT),
+  ssh: z.object(dockerSshTarget).strict().optional(),
 };
-const dockerSocketInput = z.object({ kind: z.literal('docker'), ...dockerBase, transport: z.literal('socket'), socketPath: dockerSocketPath, via: z.uuid().optional() }).strict();
+const dockerSocketInput = z.object({ kind: z.literal('docker'), ...dockerBase, transport: z.literal('socket'), socketPath: dockerSocketPath }).strict();
 const dockerTcpInput = z.object({
   kind: z.literal('docker'), ...dockerBase, transport: z.literal('tcp'), host, port,
   scheme: z.enum(['http', 'https']).default('http'),
-  via: z.uuid().optional(),
   tlsServerName: z.string().trim().regex(/^[a-zA-Z0-9._-]{1,253}$/).optional(),
   caCert: z.string().trim().max(16384).optional(),
 }).strict();

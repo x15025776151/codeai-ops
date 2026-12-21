@@ -131,6 +131,10 @@ test('docker resource schema accepts socket/tcp configs and rejects unsafe input
   assert.throws(() => resourceInput.parse({ kind: 'docker', name: 'bad', transport: 'socket', containers: ['../x'] }));
   assert.throws(() => resourceInput.parse({ kind: 'docker', name: 'bad', transport: 'socket', containers: ['has space'] }));
   assert.throws(() => resourceInput.parse({ kind: 'docker', name: 'bad', transport: 'sock' }));
+  assert.throws(() => resourceInput.parse({ kind: 'docker', name: 'bad', transport: 'socket', via: '11111111-1111-4111-8111-111111111111' }));
+  const withSsh = resourceInput.parse({ kind: 'docker', name: 'remote', transport: 'socket', ssh: { host: '10.0.0.5', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}` } });
+  assert.equal(withSsh.kind === 'docker' && withSsh.ssh?.host, '10.0.0.5');
+  assert.throws(() => resourceInput.parse({ kind: 'docker', name: 'bad', transport: 'socket', ssh: { host: '10.0.0.5', port: 22, username: 'ops' } }));
   assert.equal(resourceRequest.parse({ config: { kind: 'docker', name: 'local', transport: 'socket' } }).secret, undefined);
 });
 
@@ -171,8 +175,7 @@ test('docker socket transport connects over a Unix socket', async () => {
   await new Promise<void>(resolve => server.listen(socketPath, resolve));
   try {
     const resource: DockerResource = { id: 'dock', kind: 'docker', name: 'local', transport: 'socket', socketPath, containers: [], logFiles: [], environment: 'default' };
-    const project: Project = { id: 'p', name: 'p', repositories: [], resources: [resource] };
-    const { connection: conn, close } = await openDockerConnection(project, resource, secrets, AbortSignal.timeout(5000));
+    const { connection: conn, close } = await openDockerConnection(resource, secrets, AbortSignal.timeout(5000));
     try {
       assert.deepEqual(await validateDockerEndpoint(conn), { version: '27.1.2', apiVersion: '1.46' });
       assert.equal(requests[0], 'GET /version');
@@ -183,12 +186,19 @@ test('docker socket transport connects over a Unix socket', async () => {
   }
 });
 
-test('docker connection rejects a missing SSH jump host for socket and tcp transports', async () => {
+test('docker connection uses embedded SSH and rejects an unreachable SSH host', async () => {
+  const ssh = { host: '127.0.0.1', port: 1, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}` };
+  const socket: DockerResource = { id: 'dock', kind: 'docker', name: 'remote', transport: 'socket', socketPath: '/var/run/docker.sock', ssh, containers: [], logFiles: [], environment: 'default' };
+  await assert.rejects(openDockerConnection(socket, secrets, AbortSignal.timeout(5000)));
+  const tcp: DockerResource = { id: 'dock2', kind: 'docker', name: 'remote', transport: 'tcp', host: '127.0.0.1', port: 2375, scheme: 'http', ssh, containers: [], logFiles: [], environment: 'default' };
+  await assert.rejects(openDockerConnection(tcp, secrets, AbortSignal.timeout(5000)));
+});
+
+test('docker resource with embedded SSH requires a credential on save', async () => {
   const project: Project = { id: 'p', name: 'p', repositories: [], resources: [] };
-  const socket: DockerResource = { id: 'dock', kind: 'docker', name: 'remote', transport: 'socket', socketPath: '/var/run/docker.sock', via: 'missing-ssh', containers: [], logFiles: [], environment: 'default' };
-  await assert.rejects(openDockerConnection(project, socket, secrets, AbortSignal.timeout(5000)), /所选 SSH 跳板机不存在/);
-  const tcp: DockerResource = { id: 'dock2', kind: 'docker', name: 'remote', transport: 'tcp', host: '127.0.0.1', port: 2375, scheme: 'http', via: 'missing-ssh', containers: [], logFiles: [], environment: 'default' };
-  await assert.rejects(openDockerConnection(project, tcp, secrets, AbortSignal.timeout(5000)), /所选 SSH 跳板机不存在/);
+  const ssh = { host: '127.0.0.1', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}` };
+  const resource: DockerResource = { id: 'dock', kind: 'docker', name: 'remote', transport: 'socket', socketPath: '/var/run/docker.sock', ssh, containers: [], logFiles: [], environment: 'default' };
+  await assert.rejects(saveResource(project, resource, undefined, secrets, async () => undefined, async () => ({ status: 'available', detail: 'ok' })), /请填写连接凭据/);
 });
 
 test('rejects unknown actions and invalid arguments before any request', async () => {
