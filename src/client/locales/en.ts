@@ -292,7 +292,7 @@ const en = {
       kind: 'Resource type',
       environment: 'Resource group',
       environmentPlaceholder: 'Resource group (defaults to default, e.g. test, prod)',
-      environmentHelp: 'Leave empty for the default group; type a new name to create one. An SSH jump host must belong to the same group as the resource.',
+      environmentHelp: 'Leave empty for the default group; type a new name to create one (case-insensitive, saved in lowercase). An SSH jump host must belong to the same group as the resource.',
       defaultGroup: 'Default group',
       toggleResourceOn: 'Disable resource {{name}}',
       toggleResourceOff: 'Enable resource {{name}}',

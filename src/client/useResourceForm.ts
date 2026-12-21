@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Project, Resource } from '../shared/contracts.js';
-import { DEFAULT_ENVIRONMENT } from '../shared/contracts.js';
+import { DEFAULT_ENVIRONMENT, normalizeEnvironmentName } from '../shared/contracts.js';
 import { runtimeDefaultBasePath, type RuntimeProviderId } from '../shared/runtime.js';
 import type { K8sApiType } from '../shared/kubernetes.js';
 import { DOCKER_DEFAULT_SOCKET_PATH, RESOURCE_DEFAULT_PORTS, RESOURCE_FORM_DEFAULTS } from '../shared/resourceKinds.js';
@@ -64,7 +64,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
         name: resourceName,
         containers: resourceContainers.split(/[,\s]+/).map(item => item.trim()).filter(Boolean),
         logFiles: resourceLogFiles.split('\n').map(item => item.trim()).filter(Boolean),
-        environment: resourceGroup.trim() || DEFAULT_ENVIRONMENT,
+        environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT,
         ...(via ? { via } : {}),
       };
       if (resourceDockerTransport === 'socket') {
@@ -85,11 +85,11 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
         kind: 'redis' as const, mode: 'cluster' as const, name: resourceName,
         seeds: parseRedisSeeds(resourceRedisSeeds),
         username: resourceUser.trim() || undefined,
-        environment: resourceGroup.trim() || DEFAULT_ENVIRONMENT,
+        environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT,
         ...(via ? { via } : {}),
       };
     }
-    const base = { kind: resourceKind, name: resourceName, host: resourceHost, port: resourcePort, environment: resourceGroup.trim() || DEFAULT_ENVIRONMENT };
+    const base = { kind: resourceKind, name: resourceName, host: resourceHost, port: resourcePort, environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT };
     if (resourceKind === 'kubernetes') {
       return {
         ...base,

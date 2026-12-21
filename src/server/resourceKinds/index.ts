@@ -1,4 +1,4 @@
-import { DEFAULT_ENVIRONMENT, type Project, type Resource } from '../../shared/contracts.js';
+import { DEFAULT_ENVIRONMENT, normalizeEnvironmentName, type Project, type Resource } from '../../shared/contracts.js';
 import type { SecretStore } from '../collectors/connection.js';
 import { dockerKind } from './docker.js';
 import { kubernetesKind } from './kubernetes.js';
@@ -43,6 +43,6 @@ export function inventoryEntry(resource: Resource): Record<string, unknown> {
 /** 旧数据迁移：补齐 environment 与资源类型专属默认字段。 */
 export function normalizeResource(raw: Resource): Resource {
   const module = (RESOURCE_KINDS as Record<string, ResourceKindModule | undefined>)[raw.kind];
-  const withEnvironment = { ...raw, environment: raw.environment ?? DEFAULT_ENVIRONMENT };
+  const withEnvironment = { ...raw, environment: normalizeEnvironmentName(raw.environment ?? DEFAULT_ENVIRONMENT) };
   return (module ? module.normalize(withEnvironment as Record<string, unknown>) : withEnvironment) as Resource;
 }

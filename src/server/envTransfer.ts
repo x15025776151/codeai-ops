@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync }
 import { copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { DEFAULT_ENVIRONMENT, PROJECT_KNOWLEDGE_MAX, resourceInput, type Project, type Repository, type Resource, type Run } from '../shared/contracts.js';
+import { DEFAULT_ENVIRONMENT, normalizeEnvironmentName, PROJECT_KNOWLEDGE_MAX, resourceInput, type Project, type Repository, type Resource, type Run } from '../shared/contracts.js';
 import { ENV_BUNDLE_FORMAT, ENV_BUNDLE_VERSION, MODEL_SECRET_ID, type EnvBundle, type EnvImportResult, type EnvImportSummary } from '../shared/envTransfer.js';
 import type { SecretStore } from './connectors.js';
 import type { ModelConfigService } from './modelConfig.js';
@@ -185,7 +185,8 @@ export async function applyEnvBundle(options: {
       seenNames.add(rawRepository.name);
       const rawCommits = rawRepository.productionCommits ?? (rawRepository.productionCommit ? { [DEFAULT_ENVIRONMENT]: rawRepository.productionCommit } : {});
       const productionCommits: Record<string, string> = {};
-      for (const [environment, commit] of Object.entries(rawCommits)) {
+      for (const [rawEnvironment, commit] of Object.entries(rawCommits)) {
+        const environment = normalizeEnvironmentName(rawEnvironment);
         try { productionCommits[environment] = await resolveCommit(root, commit); }
         catch { warnings.push(`项目「${rawProject.name}」的仓库「${rawRepository.name}」资源组「${environment}」的生产 commit ${commit} 不存在于仓库历史中，已忽略`); }
       }

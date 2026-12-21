@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { resourceDuplicateInput, resourceInput, runInput, projectEnvironmentNames } from '../shared/contracts.js';
 import type { Project, Resource } from '../shared/contracts.js';
 import type { SecretStore, validateResource } from './connectors.js';
 import { duplicateResource, saveResource } from './resourceService.js';
@@ -162,4 +163,16 @@ test('duplicate keeps the source resource untouched when validation fails', asyn
   await assert.rejects(duplicateResource(project, database, 'default', secrets, async () => assert.fail('must not persist'), async () => { throw new Error('unreachable'); }), /unreachable/);
   assert.deepEqual(project.resources, before);
   assert.equal(credentials.size, 3);
+});
+
+test('resource group names are trimmed, lowercased and case-insensitive', async () => {
+  const parsed = resourceInput.parse({ kind: 'runtime', name: 'go-api', host: '127.0.0.1', port: 6060, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none', environment: ' DEV ' });
+  assert.equal(parsed.environment, 'dev');
+  assert.equal(resourceDuplicateInput.parse({ environment: 'DEV' }).environment, 'dev');
+  assert.equal(runInput.parse({ projectId: '11111111-1111-4111-8111-111111111111', symptom: 'x', modelConsent: true, environment: 'DEV' }).environment, 'dev');
+  assert.deepEqual(projectEnvironmentNames({ resources: [{ environment: 'DEV' }, { environment: 'dev' }, {}] as Resource[], skillBindings: [{ environment: ' TEST ' }] as never }), ['default', 'dev', 'test']);
+
+  const { database, project, secrets } = duplicateFixture();
+  const copy = await duplicateResource(project, database, ' STAGING ', secrets, async () => undefined, available);
+  assert.equal(copy.environment, 'staging');
 });

@@ -9,7 +9,11 @@ const logEntry = z.string().max(1024)
   .regex(/^\/[a-zA-Z0-9_./*?-]+$/)
   .refine(path => !path.split('/').includes('..'));
 const commitId = z.string().trim().regex(/^[0-9a-fA-F]{7,40}$/, '生产 commit 必须是 7–40 位十六进制 SHA');
-const environmentKey = z.string().min(1).max(40);
+export const DEFAULT_ENVIRONMENT = 'default';
+/** 资源组名大小写不敏感：统一去空白并转小写后再存储与比较。 */
+export const normalizeEnvironmentName = (value: string) => value.trim().toLowerCase();
+const environmentName = z.string().trim().min(1).max(40).transform(normalizeEnvironmentName);
+const environmentKey = z.string().trim().min(1).max(40).transform(normalizeEnvironmentName);
 export const repositoryInput = z.object({
   name, path: z.string().min(1).max(4096), description: z.string().trim().max(500).optional(), productionCommits: z.record(environmentKey, commitId).optional(),
 }).strict();
@@ -21,8 +25,6 @@ export const repositoryUpdateInput = z.object({
 export const projectInput = z.object({ name, repositories: z.array(repositoryInput).min(1).max(20) }).strict();
 export const PROJECT_KNOWLEDGE_MAX = 4000;
 export const projectKnowledgeInput = z.object({ knowledge: z.string().trim().max(PROJECT_KNOWLEDGE_MAX) }).strict();
-export const DEFAULT_ENVIRONMENT = 'default';
-export const environmentName = z.string().trim().min(1).max(40);
 /** 技能参数定义与环境绑定值均为自由 JSON 对象（可含嵌套结构），由用户自行编写、原样交给模型理解。 */
 export const skillParamsSchema = z.record(z.string(), z.unknown());
 export const skillInputsSchema = skillParamsSchema.default({});
@@ -220,8 +222,8 @@ export const isRepositoryEnabled = (repository: Repository) => repository.enable
 export const isSkillBindingEnabled = (binding: SkillBinding) => binding.enabled !== false;
 export const projectEnvironmentNames = (project: Pick<Project, 'resources'> & { skillBindings?: SkillBinding[] }) =>
   [DEFAULT_ENVIRONMENT, ...Array.from(new Set([
-    ...project.resources.map(resource => resource.environment ?? DEFAULT_ENVIRONMENT),
-    ...(project.skillBindings ?? []).map(binding => binding.environment),
+    ...project.resources.map(resource => normalizeEnvironmentName(resource.environment ?? DEFAULT_ENVIRONMENT)),
+    ...(project.skillBindings ?? []).map(binding => normalizeEnvironmentName(binding.environment)),
   ])).filter(group => group !== DEFAULT_ENVIRONMENT).sort()];
 export type Report = z.infer<typeof reportSchema>;
 /** 一次模型调用的用量快照。上下文占用 = inputTokens + cacheReadTokens + cacheWriteTokens。 */

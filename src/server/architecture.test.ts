@@ -126,6 +126,8 @@ test('inventory and publicResource follow module declarations', () => {
     assert.equal(normalized.environment, fixture.environment);
     const legacy = normalizeResource({ ...fixture, environment: undefined } as unknown as Resource);
     assert.equal(legacy.environment, 'default');
+    const lower = normalizeResource({ ...fixture, environment: ' DEV ' } as unknown as Resource);
+    assert.equal(lower.environment, 'dev');
   }
   const k8sLegacy = normalizeResource({ ...fixtures.find(resource => resource.kind === 'kubernetes')!, api: undefined, logFiles: undefined } as unknown as Resource) as Record<string, unknown>;
   assert.equal(k8sLegacy.api, 'dashboard');

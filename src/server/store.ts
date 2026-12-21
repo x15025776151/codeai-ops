@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
-import { DEFAULT_ENVIRONMENT, type Project, type Repository, type Resource, type Run, type RunSummary, type Skill } from '../shared/contracts.js';
+import { DEFAULT_ENVIRONMENT, normalizeEnvironmentName, type Project, type Repository, type Resource, type Run, type RunSummary, type Skill } from '../shared/contracts.js';
 import { sumUsage } from '../shared/usage.js';
 import { appendEvent, restoreConversation } from './diagnosis.js';
 import { log } from './log.js';
@@ -16,7 +16,10 @@ export type LegacyProject = Omit<Project, 'repositories'> & { path?: string; pro
 
 function migrateRepository(repository: StoredRepository): Repository {
   const { productionCommit, ...rest } = repository;
-  const productionCommits = rest.productionCommits ?? (productionCommit ? { [DEFAULT_ENVIRONMENT]: productionCommit } : undefined);
+  const rawCommits = rest.productionCommits ?? (productionCommit ? { [DEFAULT_ENVIRONMENT]: productionCommit } : undefined);
+  const productionCommits = rawCommits
+    ? Object.fromEntries(Object.entries(rawCommits).map(([environment, commit]) => [normalizeEnvironmentName(environment), commit]))
+    : undefined;
   return { ...rest, ...(productionCommits ? { productionCommits } : {}) };
 }
 
@@ -35,7 +38,8 @@ function migrateProject(raw: LegacyProject): Project | undefined {
     ? rawRepositories.map(migrateRepository)
     : legacyPath ? [makeRepository({ name: raw.name, ...(legacyCommit ? { productionCommits: { [DEFAULT_ENVIRONMENT]: legacyCommit } } : {}) }, legacyPath)] : [];
   const resources = (rawResources ?? []).map(resource => normalizeResource(resource as Resource));
-  return { ...rest, resources, repositories };
+  const skillBindings = rest.skillBindings?.map(binding => ({ ...binding, environment: normalizeEnvironmentName(binding.environment) }));
+  return { ...rest, resources, repositories, ...(skillBindings ? { skillBindings } : {}) };
 }
 
 export function runSummary(run: Run): RunSummary {
@@ -94,6 +98,7 @@ export function createStore({ getDataDir, isTestProject }: OpsStoreDeps) {
       }
       for (const run of state.runs) if (projects.has(run.projectId)) {
         if (!run.environment) run.environment = DEFAULT_ENVIRONMENT;
+        run.environment = normalizeEnvironmentName(run.environment);
         restoreConversation(run);
         if (run.status === 'running') {
           run.status = 'cancelled';

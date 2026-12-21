@@ -2,7 +2,7 @@ import { Fragment } from 'react';
 import { Copy, Fingerprint, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { RUNTIME_PROVIDERS, runtimeDefaultBasePath, type RuntimeProviderId } from '../../shared/runtime.js';
-import type { Resource } from '../../shared/contracts.js';
+import { normalizeEnvironmentName, type Resource } from '../../shared/contracts.js';
 import { DOCKER_DEFAULT_SOCKET_PATH, RESOURCE_DEFAULT_PORTS } from '../../shared/resourceKinds.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label, textarea } from '../styles.js';
@@ -44,8 +44,8 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
       <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
         {ops.projects.map(item => {
           const formOpen = ops.environmentFormProject === item.id;
-          const groups = ['default', ...Array.from(new Set([...item.resources.map(resource => resource.environment ?? 'default'), ...(item.skillBindings ?? []).map(binding => binding.environment)])).filter(group => group !== 'default').sort()];
-          const selectedGroup = ops.resourceGroup.trim() || 'default';
+          const groups = ['default', ...Array.from(new Set([...item.resources.map(resource => normalizeEnvironmentName(resource.environment ?? 'default')), ...(item.skillBindings ?? []).map(binding => normalizeEnvironmentName(binding.environment))])).filter(group => group !== 'default').sort()];
+          const selectedGroup = normalizeEnvironmentName(ops.resourceGroup) || 'default';
           const dockerSocket = ops.resourceKind === 'docker' && ops.resourceDockerTransport === 'socket';
           const redisCluster = ops.resourceKind === 'redis' && ops.resourceRedisMode === 'cluster';
           return (
@@ -55,7 +55,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
 
               <div className="mt-3 space-y-3">
                 {groups.map(group => {
-                  const resources = item.resources.filter(resource => (resource.environment ?? 'default') === group);
+                  const resources = item.resources.filter(resource => normalizeEnvironmentName(resource.environment ?? 'default') === group);
                   return (
                     <div key={group} className="space-y-2">
                       <div className="flex items-center justify-between px-0.5">
@@ -409,7 +409,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                             onChange={event => ops.setVia(event.target.value === 'direct' ? '' : event.target.value.slice(4))}
                           >
                             <option value="direct">{dockerSocket ? t('ops.environments.dockerDirectLocal') : t('ops.environments.dockerDirectTcp')}</option>
-                            {item.resources.filter(resource => resource.kind === 'ssh' && (resource.environment ?? 'default') === selectedGroup).map(resource => (
+                            {item.resources.filter(resource => resource.kind === 'ssh' && normalizeEnvironmentName(resource.environment ?? 'default') === selectedGroup).map(resource => (
                               <option key={resource.id} value={`ssh:${resource.id}`}>{t('ops.environments.viaSsh', { name: resource.name })}</option>
                             ))}
                           </select>
@@ -428,7 +428,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                             onChange={event => ops.setVia(event.target.value === 'direct' ? '' : event.target.value.slice(4))}
                           >
                             <option value="direct">{t('ops.environments.direct')}</option>
-                            {item.resources.filter(resource => resource.kind === 'ssh' && (resource.environment ?? 'default') === selectedGroup).map(resource => (
+                            {item.resources.filter(resource => resource.kind === 'ssh' && normalizeEnvironmentName(resource.environment ?? 'default') === selectedGroup).map(resource => (
                               <option key={resource.id} value={`ssh:${resource.id}`}>{t('ops.environments.viaSsh', { name: resource.name })}</option>
                             ))}
                           </select>

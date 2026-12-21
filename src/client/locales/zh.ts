@@ -292,7 +292,7 @@ const zh = {
       kind: '资源类型',
       environment: '资源组',
       environmentPlaceholder: '资源组（默认 default，如 test、prod）',
-      environmentHelp: '留空归入 default 组；输入新名称可新建资源组。SSH 跳板机需与资源属于同一资源组。',
+      environmentHelp: '留空归入 default 组；输入新名称可新建资源组（不区分大小写，统一按小写保存）。SSH 跳板机需与资源属于同一资源组。',
       defaultGroup: '默认组',
       toggleResourceOn: '关闭资源 {{name}}',
       toggleResourceOff: '开启资源 {{name}}',
