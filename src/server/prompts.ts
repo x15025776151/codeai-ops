@@ -22,7 +22,7 @@ export type PromptInput = {
 /** 组装一轮 user prompt：只含每轮变化的动态内容（环境、仓库、历史、报告、证据、问题），首轮与追问共用。 */
 export function buildPrompt(input: PromptInput): string {
   const scenario = scenarioFor(input.mode);
-  const repositories = `Configured repositories (operator-provided, only enabled repositories are listed): ${JSON.stringify(input.repositories)}. Pass repoId (repository id or unique name from inventory) to repository operations when multiple repositories are configured; each repository carries its own optional productionCommit.`;
+  const repositories = `Configured repositories (operator-provided, only enabled repositories are listed): ${JSON.stringify(input.repositories)}. Pass repoId (repository id or unique name from inventory) to repository operations when multiple repositories are configured; each repository carries its own optional productionCommit for the selected resource group.`;
   const skillNote = input.skills?.length
     ? ` Skills bound to this environment (load one with ops_skill_load before following its steps; use ops_skill_http for its HTTP capability, never shell or curl): ${JSON.stringify(input.skills)}.`
     : ' No skills are bound to this environment; do not invent skill names.';

@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { isResourceEnabled, PROJECT_KNOWLEDGE_MAX, projectInput, projectKnowledgeInput, repositoryInput, repositoryUpdateInput, resourceDuplicateInput, resourceRequest, resourceToggleInput, resourceUpdateRequest, resourceValidationRequest, type Project, type Repository, type Resource } from '../../shared/contracts.js';
 import { publicResource, readSshHostFingerprint, validateResource } from '../connectors.js';
-import { repoRoot } from '../repository.js';
+import { repoRoot, resolveRepositoryCommits } from '../repository.js';
+import { removeWorktrees } from '../repoWorktree.js';
 import { duplicateResource, saveResource } from '../resourceService.js';
 import { skillSecretId } from '../skillRuntime.js';
 import { makeRepository } from '../store.js';
@@ -25,23 +26,28 @@ export function registerProjectRoutes(deps: RouteDeps) {
 
   app.get('/api/v1/projects', (_req, res) => res.json({ data: [...projects.values()].filter(project => !deps.environment().isTestProject(project.id)).map(publicProject) }));
   app.post('/api/v1/projects', async (req, res) => {
-    try {
-      const input = projectInput.parse(req.body);
-      const repositories: Repository[] = [];
-      const seenPaths = new Set<string>();
-      const seenNames = new Set<string>();
-      for (const item of input.repositories) {
-        const root = await repoRoot(validatePath(item.path));
-        if (seenPaths.has(root) || seenNames.has(item.name)) { res.status(409).json({ error: '同一项目内仓库路径和名称不能重复' }); return; }
-        seenPaths.add(root);
-        seenNames.add(item.name);
-        repositories.push(makeRepository(item, root));
-      }
-      const project: Project = { id: randomUUID(), name: input.name, repositories, resources: [] };
-      projects.set(project.id, project);
-      await persist();
-      res.status(201).json({ data: publicProject(project) });
-    } catch { res.status(400).json({ error: 'Select a readable local Git repository' }); }
+    let input: ReturnType<typeof projectInput.parse>;
+    try { input = projectInput.parse(req.body); }
+    catch { res.status(400).json({ error: '请填写仓库名称、有效的仓库目录，生产 commit 须为 7–40 位十六进制 SHA' }); return; }
+    const repositories: Repository[] = [];
+    const seenPaths = new Set<string>();
+    const seenNames = new Set<string>();
+    for (const item of input.repositories) {
+      let root: string;
+      try { root = await repoRoot(validatePath(item.path)); }
+      catch { res.status(400).json({ error: 'Select a readable local Git repository' }); return; }
+      if (seenPaths.has(root) || seenNames.has(item.name)) { res.status(409).json({ error: '同一项目内仓库路径和名称不能重复' }); return; }
+      let productionCommits: Record<string, string> | undefined;
+      try { productionCommits = await resolveRepositoryCommits(root, item.productionCommits); }
+      catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : String(error) }); return; }
+      seenPaths.add(root);
+      seenNames.add(item.name);
+      repositories.push(makeRepository({ ...item, productionCommits }, root));
+    }
+    const project: Project = { id: randomUUID(), name: input.name, repositories, resources: [] };
+    projects.set(project.id, project);
+    await persist();
+    res.status(201).json({ data: publicProject(project) });
   });
   app.delete('/api/v1/projects/:id', async (req, res) => {
     const project = projects.get(req.params.id);
@@ -50,6 +56,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
     await projectLock.run(project.id, async () => {
       projects.delete(project.id);
       try { await persist(); } catch (error) { projects.set(project.id, project); throw error; }
+      for (const repository of project.repositories) await removeWorktrees(repository.path);
       for (const resource of project.resources) await secrets.delete(resource.id).catch(() => undefined);
       for (const binding of project.skillBindings ?? []) await secrets.delete(skillSecretId(binding.id)).catch(() => undefined);
       res.status(204).end();
@@ -61,14 +68,17 @@ export function registerProjectRoutes(deps: RouteDeps) {
     if (projectIsBusy(project.id)) { res.status(409).json({ error: '项目正在诊断或修改环境，请完成后重试' }); return; }
     let input: ReturnType<typeof repositoryInput.parse>;
     try { input = repositoryInput.parse(req.body); }
-    catch { res.status(400).json({ error: '请填写仓库名称与有效的仓库目录' }); return; }
+    catch { res.status(400).json({ error: '请填写仓库名称、有效的仓库目录，生产 commit 须为 7–40 位十六进制 SHA' }); return; }
     let root: string;
     try { root = await repoRoot(validatePath(input.path)); }
     catch { res.status(400).json({ error: 'Select a readable local Git repository' }); return; }
     if (project.repositories.some(repository => repository.path === root || repository.name === input.name)) { res.status(409).json({ error: '同一项目内仓库路径和名称不能重复' }); return; }
+    let productionCommits: Record<string, string> | undefined;
+    try { productionCommits = await resolveRepositoryCommits(root, input.productionCommits); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : String(error) }); return; }
     const previous = project.repositories;
     await projectLock.run(project.id, async () => {
-      const repository = makeRepository(input, root);
+      const repository = makeRepository({ ...input, productionCommits }, root);
       project.repositories = [...previous, repository];
       try { await persist(); } catch (error) { project.repositories = previous; throw error; }
       res.status(201).json({ data: repository });
@@ -85,10 +95,22 @@ export function registerProjectRoutes(deps: RouteDeps) {
     const previous = project.repositories;
     const next: Repository = { ...repository };
     if (input.description !== undefined) { if (input.description) next.description = input.description; else delete next.description; }
-    if (input.productionCommit !== undefined) { if (input.productionCommit) next.productionCommit = input.productionCommit; else delete next.productionCommit; }
+    if (input.productionCommits !== undefined) {
+      const nonEmpty = Object.fromEntries(Object.entries(input.productionCommits).filter(([, sha]) => sha));
+      let resolved: Record<string, string> | undefined;
+      try { resolved = await resolveRepositoryCommits(repository.path, nonEmpty); }
+      catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : String(error) }); return; }
+      const merged: Record<string, string> = { ...(repository.productionCommits ?? {}) };
+      for (const [group, sha] of Object.entries(input.productionCommits)) {
+        if (!sha) delete merged[group];
+        else merged[group] = resolved?.[group] ?? sha;
+      }
+      if (Object.keys(merged).length) next.productionCommits = merged; else delete next.productionCommits;
+    }
     if (input.enabled !== undefined) next.enabled = input.enabled;
     project.repositories = previous.map(item => item.id === next.id ? next : item);
     try { await persist(); } catch (error) { project.repositories = previous; throw error; }
+    if (input.productionCommits !== undefined) await removeWorktrees(repository.path);
     res.json({ data: next });
   });
   app.patch('/api/v1/projects/:id/knowledge', async (req, res) => {
@@ -113,6 +135,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
     await projectLock.run(project.id, async () => {
       project.repositories = previous.filter(item => item.id !== repository.id);
       try { await persist(); } catch (error) { project.repositories = previous; throw error; }
+      await removeWorktrees(repository.path);
       res.status(204).end();
     });
   });

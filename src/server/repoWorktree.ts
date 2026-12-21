@@ -1,0 +1,64 @@
+import { createHash } from 'node:crypto';
+import { mkdir, realpath } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { resolveCommit, runGit } from './repository.js';
+
+const pending = new Map<string, Promise<string>>();
+let worktreeBaseDir = () => path.join(os.tmpdir(), 'codeai-ops-worktrees');
+
+/** 由装配根注入 worktree 根目录（位于数据目录下）。 */
+export function configureWorktreeDir(getter: () => string) {
+  worktreeBaseDir = getter;
+}
+
+function repositoryHash(root: string) {
+  return createHash('sha256').update(root).digest('hex').slice(0, 12);
+}
+
+function normalize(value: string) {
+  return value.replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
+async function registeredWorktrees(root: string, signal?: AbortSignal) {
+  const list = await runGit(root, ['worktree', 'list', '--porcelain'], signal, { timeout: 10_000 });
+  return list.split('\n').filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length));
+}
+
+/** 规范化路径（跟随符号链接）用于比较 git 记录的 worktree 路径，如 macOS /var → /private/var。 */
+async function canonical(value: string) {
+  try { return normalize(await realpath(value)); } catch { return normalize(path.resolve(value)); }
+}
+
+/** 为仓库的指定 commit 创建（或复用）只读 detached worktree，返回目录路径；不触碰用户工作区。 */
+export async function worktreeForCommit(root: string, commit: string, signal?: AbortSignal, directory?: string): Promise<string> {
+  const full = await resolveCommit(root, commit, signal);
+  const base = directory ?? worktreeBaseDir();
+  const dir = path.join(base, repositoryHash(root), full);
+  const existing = pending.get(dir);
+  if (existing) return existing;
+  const task = (async () => {
+    const target = await canonical(dir);
+    if ((await Promise.all((await registeredWorktrees(root, signal)).map(canonical))).includes(target)) return dir;
+    await mkdir(path.dirname(dir), { recursive: true });
+    await runGit(root, ['worktree', 'add', '--detach', dir, full], signal, { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
+    return dir;
+  })().finally(() => { pending.delete(dir); });
+  pending.set(dir, task);
+  return task;
+}
+
+/** 删除仓库在本 worktree 根目录下登记的所有 worktree（仓库/commit 变更或删除时调用）。 */
+export async function removeWorktrees(root: string, directory?: string) {
+  const base = path.join(directory ?? worktreeBaseDir(), repositoryHash(root));
+  const canonicalBase = await canonical(base);
+  const prefix = `${canonicalBase}/`;
+  try {
+    const listed = await registeredWorktrees(root);
+    const dirs = (await Promise.all(listed.map(async dir => ({ dir, resolved: await canonical(dir) }))))
+      .filter(({ resolved }) => resolved === canonicalBase || resolved.startsWith(prefix))
+      .map(({ dir }) => dir);
+    for (const dir of dirs) await runGit(root, ['worktree', 'remove', '--force', dir], undefined, { timeout: 10_000 }).catch(() => undefined);
+    if (dirs.length) await runGit(root, ['worktree', 'prune'], undefined, { timeout: 10_000 }).catch(() => undefined);
+  } catch { /* repository unavailable or removed */ }
+}

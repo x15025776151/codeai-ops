@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, FolderGit2, GitCommitHorizontal, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { PROJECT_KNOWLEDGE_MAX, type CbmStatus } from '../../shared/contracts.js';
+import { DEFAULT_ENVIRONMENT, PROJECT_KNOWLEDGE_MAX, projectEnvironmentNames, type CbmStatus, type Repository } from '../../shared/contracts.js';
 import { request } from '../api.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnDanger, btnPrimary, btnSecondary, card, eyebrow, input, label } from '../styles.js';
@@ -9,32 +9,36 @@ import { btnDanger, btnPrimary, btnSecondary, card, eyebrow, input, label } from
 export function RepositoriesPage({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
   const [cbm, setCbm] = useState<Record<string, CbmStatus>>({});
+  const [cbmEnv, setCbmEnv] = useState<Record<string, string>>({});
   const [cbmError, setCbmError] = useState('');
   const repoEntries = useMemo(() => ops.projects.flatMap(project => project.repositories.map(repository => ({ projectId: project.id, repository }))), [ops.projects]);
+  const repositoryEnvironments = (repository: Repository) => Array.from(new Set([DEFAULT_ENVIRONMENT, ...Object.keys(repository.productionCommits ?? {})]));
+  const environmentOf = (repository: Repository) => cbmEnv[repository.id] ?? DEFAULT_ENVIRONMENT;
+  const cbmKey = (repository: Repository) => `${repository.id}:${environmentOf(repository)}`;
 
   async function loadCbmStatus() {
     const loaded = await Promise.all(repoEntries.map(async ({ projectId, repository }) => {
       try {
-        const status = await request<CbmStatus>(`/api/v1/projects/${projectId}/repositories/${repository.id}/codebase-memory`);
-        return [repository.id, status] as const;
+        const status = await request<CbmStatus>(`/api/v1/projects/${projectId}/repositories/${repository.id}/codebase-memory?environment=${encodeURIComponent(environmentOf(repository))}`);
+        return [cbmKey(repository), status] as const;
       } catch { return undefined; }
     }));
     const entries = loaded.filter((item): item is readonly [string, CbmStatus] => !!item);
     if (entries.length) setCbm(previous => ({ ...previous, ...Object.fromEntries(entries) }));
   }
-  useEffect(() => { void loadCbmStatus(); }, [repoEntries]);
-  const cbmRunning = Object.values(cbm).some(status => status.task?.state === 'running');
+  useEffect(() => { void loadCbmStatus(); }, [repoEntries, cbmEnv]);
+  const cbmRunning = repoEntries.some(({ repository }) => cbm[cbmKey(repository)]?.task?.state === 'running');
   useEffect(() => {
     if (!cbmRunning) return;
     const timer = setInterval(() => { void loadCbmStatus(); }, 2000);
     return () => clearInterval(timer);
-  }, [cbmRunning, repoEntries]);
+  }, [cbmRunning, repoEntries, cbmEnv]);
 
-  async function indexRepository(projectId: string, repoId: string) {
+  async function indexRepository(projectId: string, repository: Repository) {
     setCbmError('');
     try {
-      const status = await request<CbmStatus>(`/api/v1/projects/${projectId}/repositories/${repoId}/codebase-memory/index`, { method: 'POST' });
-      setCbm(previous => ({ ...previous, [repoId]: status }));
+      const status = await request<CbmStatus>(`/api/v1/projects/${projectId}/repositories/${repository.id}/codebase-memory/index?environment=${encodeURIComponent(environmentOf(repository))}`, { method: 'POST' });
+      setCbm(previous => ({ ...previous, [cbmKey(repository)]: status }));
     } catch (reason) { setCbmError(reason instanceof Error ? reason.message : String(reason)); }
   }
   return (
@@ -160,11 +164,17 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                         {repository.description || t('ops.repositories.descriptionEmpty')}
                       </p>
                       <p className="mt-1 break-all font-mono text-[10px] text-slate-400 dark:text-slate-500">{repository.path}</p>
-                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                        {t('ops.repositories.productionCommitValue', { commit: repository.productionCommit ?? t('ops.common.notRecorded') })}
-                      </p>
+                      {Object.entries(repository.productionCommits ?? {}).length ? Object.entries(repository.productionCommits ?? {}).map(([group, commit]) => (
+                        <p key={group} className="mt-1 break-all text-[11px] text-slate-500 dark:text-slate-400">
+                          {t('ops.repositories.productionCommitGroupValue', { group, commit })}
+                        </p>
+                      )) : (
+                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                          {t('ops.repositories.productionCommitValue', { commit: t('ops.common.notRecorded') })}
+                        </p>
+                      )}
                       {(() => {
-                        const status = cbm[repository.id];
+                        const status = cbm[cbmKey(repository)];
                         const running = status?.task?.state === 'running';
                         const failed = status?.task?.state === 'error';
                         return (
@@ -177,12 +187,22 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                                 : t('ops.repositories.cbmNotIndexed')}
                               {failed && status.task?.message ? `: ${status.task.message}` : ''}
                             </span>
+                            {repositoryEnvironments(repository).length > 1 && (
+                              <select
+                                className={`${input} w-28 py-1 text-[10px]`}
+                                aria-label={t('ops.repositories.cbmEnvironment')}
+                                value={environmentOf(repository)}
+                                onChange={event => setCbmEnv(previous => ({ ...previous, [repository.id]: event.target.value }))}
+                              >
+                                {repositoryEnvironments(repository).map(group => <option key={group} value={group}>{group}</option>)}
+                              </select>
+                            )}
                             {status?.available && (
                               <button
                                 type="button"
                                 disabled={ops.busy || running}
                                 className={btnSecondary}
-                                onClick={() => void indexRepository(item.id, repository.id)}
+                                onClick={() => void indexRepository(item.id, repository)}
                               >
                                 {running ? t('ops.repositories.cbmIndexingButton') : status.indexed ? t('ops.repositories.cbmReindex') : t('ops.repositories.cbmIndex')}
                               </button>
@@ -209,7 +229,7 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                   </div>
 
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <button disabled={ops.busy} className={btnSecondary} onClick={() => ops.setRepoEditor({ projectId: item.id, repoId: repository.id, description: repository.description ?? '', productionCommit: repository.productionCommit ?? '' })}>
+                    <button disabled={ops.busy} className={btnSecondary} onClick={() => ops.setRepoEditor({ projectId: item.id, repoId: repository.id, description: repository.description ?? '', productionCommits: { ...(repository.productionCommits ?? {}) } })}>
                       <GitCommitHorizontal size={12} />
                       {t('ops.repositories.edit')}
                     </button>
@@ -225,26 +245,35 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                   </div>
 
                   {ops.repoEditor?.repoId === repository.id && (
-                    <form className="mt-3 flex flex-wrap gap-2" onSubmit={ops.updateRepository}>
+                    <form className="mt-3 space-y-2" onSubmit={ops.updateRepository}>
                       <input
                         autoFocus
-                        className={`${input} min-w-48 flex-1`}
+                        className={input}
                         placeholder={t('ops.repositories.descriptionPlaceholder')}
                         aria-label={t('ops.repositories.description')}
                         value={ops.repoEditor.description}
                         maxLength={500}
                         onChange={event => ops.setRepoEditor({ ...ops.repoEditor!, description: event.target.value })}
                       />
-                      <input
-                        className={`${input} w-56`}
-                        placeholder={t('ops.repositories.commitPlaceholder')}
-                        aria-label={t('ops.repositories.commitAria')}
-                        value={ops.repoEditor.productionCommit}
-                        maxLength={40}
-                        onChange={event => ops.setRepoEditor({ ...ops.repoEditor!, productionCommit: event.target.value })}
-                      />
-                      <button className={btnPrimary} disabled={ops.busy}>{t('ops.common.save')}</button>
-                      <button type="button" className={btnSecondary} disabled={ops.busy} onClick={() => ops.setRepoEditor(undefined)}>{t('ops.common.cancel')}</button>
+                      <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                        {Array.from(new Set([DEFAULT_ENVIRONMENT, ...projectEnvironmentNames(item), ...Object.keys(repository.productionCommits ?? {})])).map(group => (
+                          <label key={group} className="space-y-1">
+                            <span className={label}>{t('ops.repositories.productionCommitForGroup', { group })}</span>
+                            <input
+                              className={input}
+                              placeholder={t('ops.repositories.commitPlaceholder')}
+                              aria-label={t('ops.repositories.productionCommitForGroup', { group })}
+                              value={ops.repoEditor!.productionCommits[group] ?? ''}
+                              maxLength={40}
+                              onChange={event => ops.setRepoEditor({ ...ops.repoEditor!, productionCommits: { ...ops.repoEditor!.productionCommits, [group]: event.target.value } })}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                      <div className="flex gap-2">
+                        <button className={btnPrimary} disabled={ops.busy}>{t('ops.common.save')}</button>
+                        <button type="button" className={btnSecondary} disabled={ops.busy} onClick={() => ops.setRepoEditor(undefined)}>{t('ops.common.cancel')}</button>
+                      </div>
                     </form>
                   )}
                 </div>

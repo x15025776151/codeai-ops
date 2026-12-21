@@ -9,14 +9,15 @@ const logEntry = z.string().max(1024)
   .regex(/^\/[a-zA-Z0-9_./*?-]+$/)
   .refine(path => !path.split('/').includes('..'));
 const commitId = z.string().trim().regex(/^[0-9a-fA-F]{7,40}$/, '生产 commit 必须是 7–40 位十六进制 SHA');
+const environmentKey = z.string().min(1).max(40);
 export const repositoryInput = z.object({
-  name, path: z.string().min(1).max(4096), description: z.string().trim().max(500).optional(), productionCommit: commitId.optional(),
+  name, path: z.string().min(1).max(4096), description: z.string().trim().max(500).optional(), productionCommits: z.record(environmentKey, commitId).optional(),
 }).strict();
 export const repositoryUpdateInput = z.object({
   description: z.union([z.string().trim().max(500), z.literal('')]).optional(),
-  productionCommit: z.union([commitId, z.literal('')]).optional(),
+  productionCommits: z.record(environmentKey, z.union([commitId, z.literal('')])).optional(),
   enabled: z.boolean().optional(),
-}).strict().refine(value => value.description !== undefined || value.productionCommit !== undefined || value.enabled !== undefined, { message: '至少修改描述、生产 commit 或启用状态一项' });
+}).strict().refine(value => value.description !== undefined || value.productionCommits !== undefined || value.enabled !== undefined, { message: '至少修改描述、生产 commit 或启用状态一项' });
 export const projectInput = z.object({ name, repositories: z.array(repositoryInput).min(1).max(20) }).strict();
 export const PROJECT_KNOWLEDGE_MAX = 4000;
 export const projectKnowledgeInput = z.object({ knowledge: z.string().trim().max(PROJECT_KNOWLEDGE_MAX) }).strict();
@@ -225,6 +226,7 @@ export type SkillBinding = {
 };
 export type Resource = z.infer<typeof resourceInput> & { id: string; enabled?: boolean };
 export type Repository = z.infer<typeof repositoryInput> & { id: string; enabled?: boolean };
+export const repositoryCommit = (repository: Pick<Repository, 'productionCommits'>, environment: string) => repository.productionCommits?.[environment];
 export type Project = { id: string; name: string; repositories: Repository[]; resources: Resource[]; knowledge?: string; skillBindings?: SkillBinding[] };
 export const isResourceEnabled = (resource: Resource) => resource.enabled !== false;
 export const isRepositoryEnabled = (repository: Repository) => repository.enabled !== false;

@@ -8,25 +8,32 @@ import { log } from './log.js';
 import { normalizeResource } from './resourceKinds/index.js';
 import { repoRoot } from './repository.js';
 
-const STATE_VERSION = 4;
+const STATE_VERSION = 5;
 const MAX_PERSISTED_RUNS = 100;
 
-export type LegacyProject = Omit<Project, 'repositories'> & { path?: string; productionCommit?: string; repositories?: Repository[] };
+type StoredRepository = Repository & { productionCommit?: string };
+export type LegacyProject = Omit<Project, 'repositories'> & { path?: string; productionCommit?: string; repositories?: StoredRepository[] };
 
-export function makeRepository(input: { name: string; description?: string; productionCommit?: string }, root: string): Repository {
+function migrateRepository(repository: StoredRepository): Repository {
+  const { productionCommit, ...rest } = repository;
+  const productionCommits = rest.productionCommits ?? (productionCommit ? { [DEFAULT_ENVIRONMENT]: productionCommit } : undefined);
+  return { ...rest, ...(productionCommits ? { productionCommits } : {}) };
+}
+
+export function makeRepository(input: { name: string; description?: string; productionCommits?: Record<string, string> }, root: string): Repository {
   return {
     id: randomUUID(), name: input.name, path: root,
     ...(input.description ? { description: input.description } : {}),
-    ...(input.productionCommit ? { productionCommit: input.productionCommit } : {}),
+    ...(input.productionCommits && Object.keys(input.productionCommits).length ? { productionCommits: input.productionCommits } : {}),
   };
 }
 
-/** 旧版单仓库项目（顶层 path / productionCommit）迁移为 repositories 数组；资源默认字段由资源类型模块补齐。 */
+/** 旧版单仓库项目（顶层 path / productionCommit）与旧仓库 productionCommit 迁移为 productionCommits 映射；资源默认字段由资源类型模块补齐。 */
 function migrateProject(raw: LegacyProject): Project | undefined {
   const { path: legacyPath, productionCommit: legacyCommit, repositories: rawRepositories, resources: rawResources, ...rest } = raw;
   const repositories = Array.isArray(rawRepositories)
-    ? rawRepositories
-    : legacyPath ? [makeRepository({ name: raw.name, ...(legacyCommit ? { productionCommit: legacyCommit } : {}) }, legacyPath)] : [];
+    ? rawRepositories.map(migrateRepository)
+    : legacyPath ? [makeRepository({ name: raw.name, ...(legacyCommit ? { productionCommits: { [DEFAULT_ENVIRONMENT]: legacyCommit } } : {}) }, legacyPath)] : [];
   const resources = (rawResources ?? []).map(resource => normalizeResource(resource as Resource));
   return { ...rest, resources, repositories };
 }

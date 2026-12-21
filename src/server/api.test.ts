@@ -3,10 +3,10 @@ import { mkdtemp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import type { DiagnosticAgentPort } from './agent.js';
-import type { Project, Run } from '../shared/contracts.js';
+import type { Project, Repository, Run } from '../shared/contracts.js';
 let startServer: typeof import('./main.js').startServer;
 
 let appServer: Server;
@@ -42,6 +42,8 @@ function buildSkillZip(files: Array<{ path: string; content: string }>) {
   eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(files.length, 8); eocd.writeUInt16LE(files.length, 10); eocd.writeUInt32LE(cd.length, 12); eocd.writeUInt32LE(offset, 16);
   return Buffer.concat([...locals, cd, eocd]);
 }
+
+const gitHead = (cwd: string) => execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
 const git = (cwd: string, ...args: string[]) => new Promise<void>((resolve, reject) => {
   const child = spawn('git', ['-C', cwd, ...args], { stdio: 'ignore' });
@@ -201,29 +203,47 @@ test('API creates and resumes one conversation, replays turn events and rejects 
   assert.deepEqual(second.events.map(event => event.seq), second.events.map((_, index) => index + 1));
 });
 
-test('repository accepts, updates and clears a description and production commit', async () => {
+test('repository accepts, validates, updates and clears per-group production commits and description', async () => {
   const headers = { 'Content-Type': 'application/json' };
-  const created = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'commit', repositories: [{ name: 'repo-commit', path: repo2, description: '订单服务', productionCommit: 'abcdef1' }] }) });
+  const head1 = gitHead(repo2);
+  await writeFile(path.join(repo2, 'app.js'), 'export const v = 2;');
+  await git(repo2, 'add', '.');
+  await git(repo2, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'second');
+  const head2 = gitHead(repo2);
+  const created = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'commit', repositories: [{ name: 'repo-commit', path: repo2, description: '订单服务', productionCommits: { default: head1.slice(0, 7), prod: head1 } }] }) });
   assert.equal(created.status, 201);
   const project = (await created.json() as { data: Project }).data;
   const repository = project.repositories[0];
   assert.equal(repository.description, '订单服务');
-  assert.equal(repository.productionCommit, 'abcdef1');
-  const invalid = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'bad', repositories: [{ name: 'bad', path: repo2, productionCommit: 'not-a-sha' }] }) });
+  assert.deepEqual(repository.productionCommits, { default: head1, prod: head1 });
+  const invalid = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'bad', repositories: [{ name: 'bad', path: repo2, productionCommits: { prod: 'abcdef1' } }] }) });
   assert.equal(invalid.status, 400);
+  assert.match(((await invalid.json()) as { error: string }).error, /资源组「prod」.*不存在/);
+  const invalidFormat = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'bad2', repositories: [{ name: 'bad2', path: repo2, productionCommits: { prod: 'not-a-sha' } }] }) });
+  assert.equal(invalidFormat.status, 400);
   const repositoryUrl = `${url}/api/v1/projects/${project.id}/repositories/${repository.id}`;
-  const patched = await fetch(repositoryUrl, { method: 'PATCH', headers, body: JSON.stringify({ productionCommit: '1234567abcdef', description: '支付回调' }) });
+  const patched = await fetch(repositoryUrl, { method: 'PATCH', headers, body: JSON.stringify({ productionCommits: { prod: head2.slice(0, 7) }, description: '支付回调' }) });
   assert.equal(patched.status, 200);
-  const updated = (await patched.json() as { data: { description?: string; productionCommit?: string } }).data;
+  const updated = (await patched.json() as { data: Repository }).data;
   assert.equal(updated.description, '支付回调');
-  assert.equal(updated.productionCommit, '1234567abcdef');
-  const rejected = await fetch(repositoryUrl, { method: 'PATCH', headers, body: JSON.stringify({ productionCommit: 'xyz' }) });
+  assert.deepEqual(updated.productionCommits, { default: head1, prod: head2 });
+  const rejected = await fetch(repositoryUrl, { method: 'PATCH', headers, body: JSON.stringify({ productionCommits: { prod: 'xyz' } }) });
   assert.equal(rejected.status, 400);
-  const cleared = await fetch(repositoryUrl, { method: 'PATCH', headers, body: JSON.stringify({ productionCommit: '', description: '' }) });
-  assert.equal(cleared.status, 200);
-  const clearedData = (await cleared.json() as { data: { description?: string; productionCommit?: string } }).data;
-  assert.equal(clearedData.productionCommit, undefined);
-  assert.equal(clearedData.description, undefined);
+  const missing = await fetch(repositoryUrl, { method: 'PATCH', headers, body: JSON.stringify({ productionCommits: { prod: 'abcdef1' } }) });
+  assert.equal(missing.status, 400);
+  const clearedProd = await fetch(repositoryUrl, { method: 'PATCH', headers, body: JSON.stringify({ productionCommits: { prod: '' }, description: '' }) });
+  assert.equal(clearedProd.status, 200);
+  const clearedProdData = (await clearedProd.json() as { data: Repository }).data;
+  assert.deepEqual(clearedProdData.productionCommits, { default: head1 });
+  assert.equal(clearedProdData.description, undefined);
+  const clearedAll = await fetch(repositoryUrl, { method: 'PATCH', headers, body: JSON.stringify({ productionCommits: { default: '' } }) });
+  const clearedAllData = (await clearedAll.json() as { data: Repository }).data;
+  assert.equal(clearedAllData.productionCommits, undefined);
+  const otherProject = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'repo-add', repositories: [{ name: 'repo-add', path: repo }] }) });
+  const other = (await otherProject.json() as { data: Project }).data;
+  const badAdd = await fetch(`${url}/api/v1/projects/${other.id}/repositories`, { method: 'POST', headers, body: JSON.stringify({ name: 'bad-add', path: repo2, productionCommits: { prod: 'abcdef1' } }) });
+  assert.equal(badAdd.status, 400);
+  assert.match(((await badAdd.json()) as { error: string }).error, /不存在/);
 });
 
 test('project knowledge is saved, cleared and length-validated', async () => {
@@ -297,7 +317,7 @@ test('diagnostic session can be deleted once finished but not while running', as
   assert.ok(list.every(item => item.id !== run.id));
   assert.ok(list.every(item => !('events' in item) && typeof item.eventCount === 'number' && typeof item.usage === 'object'));
   const state = JSON.parse(await readFile(path.join(root, 'data/state.json'), 'utf8')) as { version?: number };
-  assert.equal(state.version, 4);
+  assert.equal(state.version, 5);
 });
 
 test('diagnostic run can be exported as markdown', async () => {
@@ -422,7 +442,8 @@ test('legacy single-repository state migrates to a repositories array', async ()
   assert.equal(migrated.repositories.length, 1);
   assert.equal(migrated.repositories[0].name, 'legacy');
   assert.equal(migrated.repositories[0].path, legacyPath);
-  assert.equal(migrated.repositories[0].productionCommit, 'abcdef1');
+  assert.equal(migrated.repositories[0].productionCommits?.default, 'abcdef1');
+  assert.equal('productionCommit' in migrated.repositories[0], false);
   assert.equal('path' in migrated, false);
   assert.equal('productionCommit' in migrated, false);
 });

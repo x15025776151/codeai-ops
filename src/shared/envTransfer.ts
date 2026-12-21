@@ -33,7 +33,7 @@ export type EnvBundle = {
   projects: Array<{
     id: string;
     name: string;
-    repositories: Array<{ id: string; name: string; path: string; description?: string; productionCommit?: string; enabled?: boolean }>;
+    repositories: Array<{ id: string; name: string; path: string; description?: string; productionCommits?: Record<string, string>; productionCommit?: string; enabled?: boolean }>;
     resources: Array<Record<string, unknown>>;
     knowledge?: string;
   }>;

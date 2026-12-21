@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type ConversationTurn, type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, type Skill, DEFAULT_ENVIRONMENT, isRepositoryEnabled, isResourceEnabled, reportSchema, toolInput } from '../shared/contracts.js';
+import { type ConversationTurn, type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, type Skill, DEFAULT_ENVIRONMENT, isRepositoryEnabled, isResourceEnabled, reportSchema, repositoryCommit, toolInput } from '../shared/contracts.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import { resolveResourceId } from './collectors/index.js';
 import { repoCollector } from './collectors/repo.js';
@@ -73,11 +73,10 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     repositories: enabledRepositories,
     resources: project.resources.filter(resource => (resource.environment ?? DEFAULT_ENVIRONMENT) === environment && isResourceEnabled(resource)),
   };
-  const repositories = enabledRepositories.map(repository => ({
-    id: repository.id, name: repository.name,
-    ...(repository.description ? { description: repository.description } : {}),
-    ...(repository.productionCommit ? { productionCommit: repository.productionCommit } : {}),
-  }));
+  const repositories = enabledRepositories.map(repository => {
+    const productionCommit = repositoryCommit(repository, environment);
+    return { id: repository.id, name: repository.name, ...(repository.description ? { description: repository.description } : {}), ...(productionCommit ? { productionCommit } : {}) };
+  });
   const inventory = scopedProject.resources.map(inventoryEntry);
   const mode = run.mode ?? 'incident';
   if (!run.turns) restoreConversation(run);
@@ -148,7 +147,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       try {
         switch (input.operation) {
           case 'inventory': value = { resources: inventory, repositories: await Promise.all(enabledRepositories.map(async repository => {
-            const summary = { id: repository.id, name: repository.name, ...(repository.description ? { description: repository.description } : {}), productionCommit: repository.productionCommit ?? null };
+            const summary = { id: repository.id, name: repository.name, ...(repository.description ? { description: repository.description } : {}), productionCommit: repositoryCommit(repository, environment) ?? null };
             try { return { ...summary, head: await repoHead(repository.path, signal) }; }
             catch (error) {
               signal.throwIfAborted();
@@ -164,7 +163,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
           case 'repo_blame':
           case 'repo_symbols':
           case 'repo_trace':
-          case 'repo_architecture': value = await repoCollector.collect(scopedProject, input, secrets, signal); break;
+          case 'repo_architecture': value = await repoCollector.collect(scopedProject, input, secrets, signal, environment); break;
           default: value = await collectRemote(scopedProject, input, secrets, signal);
         }
       } catch (error) {

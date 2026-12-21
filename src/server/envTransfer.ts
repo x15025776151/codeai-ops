@@ -2,11 +2,11 @@ import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync }
 import { copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { PROJECT_KNOWLEDGE_MAX, resourceInput, type Project, type Repository, type Resource, type Run } from '../shared/contracts.js';
+import { DEFAULT_ENVIRONMENT, PROJECT_KNOWLEDGE_MAX, resourceInput, type Project, type Repository, type Resource, type Run } from '../shared/contracts.js';
 import { ENV_BUNDLE_FORMAT, ENV_BUNDLE_VERSION, MODEL_SECRET_ID, type EnvBundle, type EnvImportResult, type EnvImportSummary } from '../shared/envTransfer.js';
 import type { SecretStore } from './connectors.js';
 import type { ModelConfigService } from './modelConfig.js';
-import { repoRoot } from './repository.js';
+import { repoRoot, resolveCommit } from './repository.js';
 
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
@@ -46,6 +46,7 @@ const repositoryBundleSchema = z.object({
   name: z.string().min(1).max(120),
   path: z.string().min(1).max(4096),
   description: z.string().max(500).optional(),
+  productionCommits: z.record(z.string().min(1).max(40), z.string().regex(/^[0-9a-fA-F]{7,40}$/)).optional(),
   productionCommit: z.string().regex(/^[0-9a-fA-F]{7,40}$/).optional(),
   enabled: z.boolean().optional(),
 });
@@ -91,7 +92,7 @@ export async function buildEnvBundle(options: {
       name: repository.name,
       path: repository.path,
       ...(repository.description ? { description: repository.description } : {}),
-      ...(repository.productionCommit ? { productionCommit: repository.productionCommit } : {}),
+      ...(repository.productionCommits && Object.keys(repository.productionCommits).length ? { productionCommits: repository.productionCommits } : {}),
       ...(repository.enabled !== undefined ? { enabled: repository.enabled } : {}),
     })),
     resources: project.resources.map(resource => ({ ...resource }) as Record<string, unknown>),
@@ -182,12 +183,18 @@ export async function applyEnvBundle(options: {
       }
       seenPaths.add(root);
       seenNames.add(rawRepository.name);
+      const rawCommits = rawRepository.productionCommits ?? (rawRepository.productionCommit ? { [DEFAULT_ENVIRONMENT]: rawRepository.productionCommit } : {});
+      const productionCommits: Record<string, string> = {};
+      for (const [environment, commit] of Object.entries(rawCommits)) {
+        try { productionCommits[environment] = await resolveCommit(root, commit); }
+        catch { warnings.push(`项目「${rawProject.name}」的仓库「${rawRepository.name}」资源组「${environment}」的生产 commit ${commit} 不存在于仓库历史中，已忽略`); }
+      }
       repositories.push({
         id: rawRepository.id,
         name: rawRepository.name,
         path: root,
         ...(rawRepository.description ? { description: rawRepository.description } : {}),
-        ...(rawRepository.productionCommit ? { productionCommit: rawRepository.productionCommit } : {}),
+        ...(Object.keys(productionCommits).length ? { productionCommits } : {}),
         ...(rawRepository.enabled !== undefined ? { enabled: rawRepository.enabled } : {}),
       });
     }

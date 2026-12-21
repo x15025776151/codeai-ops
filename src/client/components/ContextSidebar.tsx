@@ -60,9 +60,15 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
                 <b className="block truncate text-[11px] font-medium text-slate-700 dark:text-slate-200">{repository.name}</b>
                 {repository.description && <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">{repository.description}</p>}
                 <p className="mt-0.5 break-all font-mono text-[9px] leading-relaxed text-slate-400 dark:text-slate-500">{repository.path}</p>
-                <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-                  {t('ops.repositories.productionCommitValue', { commit: repository.productionCommit ?? t('ops.common.notRecorded') })}
-                </p>
+                {Object.entries(repository.productionCommits ?? {}).length ? Object.entries(repository.productionCommits ?? {}).map(([group, commit]) => (
+                  <p key={group} className="mt-0.5 break-all text-[10px] text-slate-500 dark:text-slate-400">
+                    {t('ops.repositories.productionCommitGroupValue', { group, commit })}
+                  </p>
+                )) : (
+                  <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                    {t('ops.repositories.productionCommitValue', { commit: t('ops.common.notRecorded') })}
+                  </p>
+                )}
               </div>
             ))}
           </div>

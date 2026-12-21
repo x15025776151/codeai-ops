@@ -15,6 +15,25 @@ export async function repoRoot(input: string) {
 export async function repoHead(root: string, signal?: AbortSignal) {
   return (await git(root, ['rev-parse', 'HEAD'], signal)).trim();
 }
+export const runGit = git;
+export async function resolveCommit(root: string, commit: string, signal?: AbortSignal) {
+  if (!/^[0-9a-fA-F]{7,40}$/.test(commit)) throw new Error('生产 commit 必须是 7–40 位十六进制 SHA');
+  try {
+    return (await git(root, ['rev-parse', '--verify', '--quiet', `${commit}^{commit}`], signal)).trim();
+  } catch {
+    throw new Error(`生产 commit ${commit} 不存在于本地仓库历史中（如为远端提交请先 git fetch）`);
+  }
+}
+export async function resolveRepositoryCommits(root: string, commits: Record<string, string> | undefined, signal?: AbortSignal) {
+  if (!commits) return undefined;
+  const resolved: Record<string, string> = {};
+  for (const [environment, commit] of Object.entries(commits)) {
+    if (!commit) continue;
+    try { resolved[environment] = await resolveCommit(root, commit, signal); }
+    catch (error) { throw new Error(`资源组「${environment}」的${error instanceof Error ? error.message : String(error)}`); }
+  }
+  return Object.keys(resolved).length ? resolved : undefined;
+}
 const allowed = /(?:\.(?:[cm]?[jt]sx?|py|go|java|rb|rs|php|cs|xml|ya?ml|toml|json|md|properties|conf|service|sql|txt|mod|gradle|csproj)|(?:^|\/)(?:Dockerfile|Makefile))$/i;
 const sensitive = /(?:^|\/)(?:\.[^/]+|node_modules|vendor)(?:\/|$)|(?:secret|credential|passwd|private.?key|lock\.json)/i;
 const SECRET_PART = /(?:password|passwd|secret|credential|private.?key|\.env)/i;

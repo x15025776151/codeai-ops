@@ -10,5 +10,5 @@ export interface Collector {
   describe(): string;
   /** 工具说明片段：操作清单与参数约束。 */
   describeTool(): string;
-  collect(project: Project, input: ToolInput, secrets: SecretStore, signal: AbortSignal): Promise<string>;
+  collect(project: Project, input: ToolInput, secrets: SecretStore, signal: AbortSignal, environment?: string): Promise<string>;
 }

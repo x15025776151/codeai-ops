@@ -11,6 +11,7 @@ import { appendEvent, classifyDiagnosisError, diagnose, restoreConversation } fr
 import type { DiagnosticAgentPort } from './agent.js';
 import type { SecretStore } from './connectors.js';
 import { resolveResourceId } from './collectors/index.js';
+import { configureWorktreeDir } from './repoWorktree.js';
 
 const report: Report = { findings: [{ cause: '数据库连接池耗尽', confidence: 'high', evidenceIds: [] }], gaps: ['待确认影响范围'], nextSteps: ['检查连接泄漏'], changeDrafts: ['调整前记录当前配置'] };
 const secrets: SecretStore = { get: async () => '', set: async () => undefined, delete: async () => undefined };
@@ -95,7 +96,7 @@ test('diagnosis prompt and inventory expose the production revision', async () =
     await git('init'); await git('add', '.');
     await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
     const run = createRun();
-    const promoted: Project = { ...project, repositories: [{ id: 'repo-1', name: 'repo', path: repo, productionCommit: 'abcdef1234567' }] };
+    const promoted: Project = { ...project, repositories: [{ id: 'repo-1', name: 'repo', path: repo, productionCommits: { default: 'abcdef1234567' } }] };
     const prompts: string[] = [];
     let inventory = '';
     const agent: DiagnosticAgentPort = { engine: 'test', async run({ prompt, collect }) { prompts.push(prompt); inventory = await collect({ operation: 'inventory' }); return JSON.stringify(report); } };
@@ -121,7 +122,7 @@ test('repo_diff collects the diff between the production commit and HEAD', async
     await git('add', '.');
     await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'change');
     const run = createRun();
-    const promoted: Project = { ...project, repositories: [{ id: 'repo-1', name: 'repo', path: repo, productionCommit: base }] };
+    const promoted: Project = { ...project, repositories: [{ id: 'repo-1', name: 'repo', path: repo, productionCommits: { default: base } }] };
     let evidenceText = '';
     const agent: DiagnosticAgentPort = { engine: 'test', async run({ collect }) { evidenceText = await collect({ operation: 'repo_diff' }); return JSON.stringify(report); } };
     await diagnose(run, promoted, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
@@ -148,11 +149,13 @@ test('multiple repositories are exposed in prompt and inventory and addressed by
       await git(dir, 'init'); await git(dir, 'add', '.');
       await git(dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
     }
+    const paymentHead = (await promisify(execFile)('git', ['-C', second, 'rev-parse', 'HEAD'])).stdout.trim();
+    configureWorktreeDir(() => path.join(root, 'worktrees'));
     const multi: Project = {
       id: 'p', name: 'shop', resources: [],
       repositories: [
         { id: 'repo-order', name: 'order-service', path: first, description: '订单履约' },
-        { id: 'repo-pay', name: 'payment-service', path: second, description: '支付回调', productionCommit: 'abcdef1' },
+        { id: 'repo-pay', name: 'payment-service', path: second, description: '支付回调', productionCommits: { default: paymentHead } },
       ],
     };
     const run = createRun();
@@ -175,12 +178,12 @@ test('multiple repositories are exposed in prompt and inventory and addressed by
     assert.match(prompts[0], /order-service/);
     assert.match(prompts[0], /订单履约/);
     assert.match(prompts[0], /payment-service/);
-    assert.match(prompts[0], /abcdef1/);
+    assert.ok(prompts[0].includes(paymentHead));
     assert.match(prompts[0], /repoId/);
     const summary = JSON.parse((JSON.parse(inventory) as { excerpt: string }).excerpt) as { resources: unknown[]; repositories: Array<{ id: string; name: string; description?: string; productionCommit: string | null; head: string | null; error?: string }> };
     assert.equal(summary.repositories.length, 2);
     assert.equal(summary.repositories[0].description, '订单履约');
-    assert.equal(summary.repositories[1].productionCommit, 'abcdef1');
+    assert.equal(summary.repositories[1].productionCommit, paymentHead);
     assert.ok(summary.repositories.every(repository => typeof repository.head === 'string'));
     assert.match(outputs[0], /export const order = true;/);
     assert.match(outputs[1], /export const payment = true;/);
@@ -211,7 +214,7 @@ test('repo_diff uses the selected repository production commit', async () => {
     const multi: Project = {
       ...project,
       repositories: [
-        { id: 'repo-order', name: 'order-service', path: first, productionCommit: base },
+        { id: 'repo-order', name: 'order-service', path: first, productionCommits: { default: base } },
         { id: 'repo-pay', name: 'payment-service', path: second },
       ],
     };
@@ -227,7 +230,52 @@ test('repo_diff uses the selected repository production commit', async () => {
     const run = createRun();
     assert.equal(await diagnose(run, multi, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); }), 'completed');
     assert.match(outputs.order, /生产 commit 与 HEAD 之间没有差异/);
-    assert.match(outputs.pay, /Collection failed for repo_diff: 仓库「payment-service」未配置生产 commit/);
+    assert.match(outputs.pay, /Collection failed for repo_diff: 仓库「payment-service」在资源组「default」未配置生产 commit/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('repository tools read the selected resource group production commit via worktree', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-envcommit-'));
+  const repo = path.join(root, 'repo');
+  const git = (...args: string[]) => new Promise<void>((resolve, reject) => {
+    const child = spawn('git', ['-C', repo, ...args], { stdio: 'ignore' });
+    child.once('error', reject); child.once('close', code => code === 0 ? resolve() : reject(new Error('git failed')));
+  });
+  try {
+    configureWorktreeDir(() => path.join(root, 'worktrees'));
+    await mkdir(path.join(repo, 'src'), { recursive: true });
+    await writeFile(path.join(repo, 'src', 'app.ts'), 'export const version = 1;\n');
+    await git('init'); await git('add', '.');
+    await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'v1');
+    const v1 = (await promisify(execFile)('git', ['-C', repo, 'rev-parse', 'HEAD'])).stdout.trim();
+    await writeFile(path.join(repo, 'src', 'app.ts'), 'export const version = 2;\n');
+    await git('add', '.');
+    await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'v2');
+    const scoped: Project = {
+      ...project,
+      repositories: [{ id: 'repo-1', name: 'repo', path: repo, productionCommits: { prod: v1 } }],
+    };
+    const output: { read?: string; search?: string; prompt?: string } = {};
+    const agent: DiagnosticAgentPort = {
+      engine: 'test',
+      async run({ prompt, collect }) {
+        output.prompt = prompt;
+        output.read = await collect({ operation: 'repo_read', argument: 'src/app.ts' });
+        output.search = await collect({ operation: 'repo_search', argument: 'version = 1' });
+        return JSON.stringify(report);
+      },
+    };
+    const prodRun: Run = { ...createRun(), environment: 'prod' };
+    assert.equal(await diagnose(prodRun, scoped, agent, secrets, new AbortController().signal, event => { appendEvent(prodRun, event); }), 'completed');
+    assert.ok(output.prompt?.includes(v1));
+    assert.match(output.read ?? '', /export const version = 1;/);
+    assert.doesNotMatch(output.read ?? '', /version = 2/);
+    assert.match(output.search ?? '', /src\/app\.ts/);
+    const defaultRun: Run = { ...createRun() };
+    assert.equal(await diagnose(defaultRun, scoped, agent, secrets, new AbortController().signal, event => { appendEvent(defaultRun, event); }), 'completed');
+    assert.ok(!output.prompt?.includes(v1));
+    assert.match(output.read ?? '', /export const version = 2;/);
+    assert.match(output.search ?? '', /No matches for/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -243,6 +244,51 @@ test('env bundle round-trips resource and repository enabled flags', async () =>
     });
     const legacyApplied = legacyExisting.projects.get('p-legacy')!;
     assert.equal(legacyApplied.repositories[0].enabled, undefined);
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+function initGitRepo(dir: string) {
+  execFileSync('git', ['-C', dir, 'init'], { stdio: 'ignore' });
+  execFileSync('git', ['-C', dir, 'add', '.'], { stdio: 'ignore' });
+  execFileSync('git', ['-C', dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init'], { stdio: 'ignore' });
+  return execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+}
+
+test('env bundle round-trips per-group production commits and accepts legacy bundles', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-env-commits-'));
+  try {
+    const repoDir = path.join(dataDir, 'repo');
+    await mkdir(repoDir, { recursive: true });
+    await writeFile(path.join(repoDir, 'app.js'), 'export const ok = true;\n');
+    const sha = initGitRepo(repoDir);
+    const source = project('p-commits', { repositories: [{ id: 'r-commits', name: 'repo', path: repoDir, productionCommits: { default: sha, prod: sha } }] });
+    const { store } = memoryStore();
+    const bundle = await buildEnvBundle({ projects: [source], secrets: store, modelConfig: fakeModelConfig, includeModelConfig: false, includeSecrets: false });
+    assert.deepEqual(bundle.projects[0].repositories[0].productionCommits, { default: sha, prod: sha });
+
+    const existing = { projects: new Map<string, Project>(), runs: new Map<string, Run>(), evaluations: new Map<string, Run>() };
+    await applyEnvBundle({ bundle, mode: 'merge', repoPaths: {}, existing, secrets: store, modelConfig: { save: async () => undefined }, persist: async () => {}, dataDir, resolveRepo: async input => input });
+    assert.deepEqual(existing.projects.get('p-commits')?.repositories[0].productionCommits, { default: sha, prod: sha });
+
+    const legacyBundle: EnvBundle = {
+      format: ENV_BUNDLE_FORMAT, version: ENV_BUNDLE_VERSION, exportedAt: '',
+      projects: [{ id: 'p-legacy-commits', name: '旧包', repositories: [{ id: 'r-legacy-commits', name: 'repo', path: repoDir, productionCommit: sha }], resources: [] }],
+    };
+    const legacyExisting = { projects: new Map<string, Project>(), runs: new Map<string, Run>(), evaluations: new Map<string, Run>() };
+    const legacyResult = await applyEnvBundle({ bundle: legacyBundle, mode: 'merge', repoPaths: {}, existing: legacyExisting, secrets: store, modelConfig: { save: async () => undefined }, persist: async () => {}, dataDir, resolveRepo: async input => input });
+    assert.deepEqual(legacyExisting.projects.get('p-legacy-commits')?.repositories[0].productionCommits, { default: sha });
+    assert.equal(legacyResult.warnings.length, 0);
+
+    const missingBundle: EnvBundle = {
+      format: ENV_BUNDLE_FORMAT, version: ENV_BUNDLE_VERSION, exportedAt: '',
+      projects: [{ id: 'p-missing', name: '缺失', repositories: [{ id: 'r-missing', name: 'repo', path: repoDir, productionCommits: { prod: 'abcdef1' } }], resources: [] }],
+    };
+    const missingExisting = { projects: new Map<string, Project>(), runs: new Map<string, Run>(), evaluations: new Map<string, Run>() };
+    const missingResult = await applyEnvBundle({ bundle: missingBundle, mode: 'merge', repoPaths: {}, existing: missingExisting, secrets: store, modelConfig: { save: async () => undefined }, persist: async () => {}, dataDir, resolveRepo: async input => input });
+    assert.equal(missingExisting.projects.get('p-missing')?.repositories[0].productionCommits, undefined);
+    assert.ok(missingResult.warnings.some(warning => warning.includes('资源组「prod」') && warning.includes('不存在于仓库历史中')));
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }

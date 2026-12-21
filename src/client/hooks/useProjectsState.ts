@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Project, Resource } from '../../shared/contracts.js';
+import { DEFAULT_ENVIRONMENT, type Project, type Resource } from '../../shared/contracts.js';
 import { request } from '../api.js';
 
 /** 项目列表、当前选中项目、代码仓表单与仓库/资源开关。 */
@@ -12,7 +12,7 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
   const [productionCommit, setProductionCommit] = useState('');
   const [projectName, setProjectName] = useState('');
   const [targetProject, setTargetProject] = useState('');
-  const [repoEditor, setRepoEditor] = useState<{ projectId: string; repoId: string; description: string; productionCommit: string }>();
+  const [repoEditor, setRepoEditor] = useState<{ projectId: string; repoId: string; description: string; productionCommits: Record<string, string> }>();
   const [knowledgeEditor, setKnowledgeEditor] = useState<{ projectId: string; knowledge: string }>();
   const [duplicatingResource, setDuplicatingResource] = useState<{ projectId: string; resource: Resource; environment: string }>();
 
@@ -22,7 +22,7 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
   async function addRepository(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError('');
     try {
-      const repository = { name, path, ...(description.trim() ? { description: description.trim() } : {}), ...(productionCommit.trim() ? { productionCommit: productionCommit.trim() } : {}) };
+      const repository = { name, path, ...(description.trim() ? { description: description.trim() } : {}), ...(productionCommit.trim() ? { productionCommits: { [DEFAULT_ENVIRONMENT]: productionCommit.trim() } } : {}) };
       let projectId = targetProject;
       if (projectId) {
         await request(`/api/v1/projects/${projectId}/repositories`, { method: 'POST', body: JSON.stringify(repository) });
@@ -63,7 +63,7 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
     if (!repoEditor) return;
     setBusy(true); setError('');
     try {
-      await request(`/api/v1/projects/${repoEditor.projectId}/repositories/${repoEditor.repoId}`, { method: 'PATCH', body: JSON.stringify({ description: repoEditor.description.trim(), productionCommit: repoEditor.productionCommit.trim() }) });
+      await request(`/api/v1/projects/${repoEditor.projectId}/repositories/${repoEditor.repoId}`, { method: 'PATCH', body: JSON.stringify({ description: repoEditor.description.trim(), productionCommits: repoEditor.productionCommits }) });
       await refresh(); setRepoEditor(undefined);
     } catch (reason) { setError(String(reason)); } finally { setBusy(false); }
   }

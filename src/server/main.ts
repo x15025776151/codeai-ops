@@ -21,6 +21,7 @@ import type { RouteDeps, StorageState } from './routes/deps.js';
 import { registerLabRoutes } from './routes/lab.js';
 import { registerCodebaseMemoryRoutes } from './routes/codebaseMemory.js';
 import { configureCbmDataDir } from './codebaseMemory.js';
+import { configureWorktreeDir } from './repoWorktree.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerSkillRoutes } from './routes/skills.js';
 import { registerRunRoutes } from './routes/runs.js';
@@ -56,6 +57,7 @@ const persist = store.persist;
 function bindDataDir(dir: string) {
   dataDir = dir;
   configureCbmDataDir(() => dataDir);
+  configureWorktreeDir(() => path.join(dataDir, 'worktrees'));
   if (!providedSecrets) secrets = createSecrets(dir);
   environment = new TestEnvironmentService(path.join(dir, 'test-environment'), secretsRef, projects);
   modelConfig = new ModelConfigService(dir, secretsRef);

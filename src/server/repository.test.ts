@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blameSource, diffSource, isSource, listSource, logSource, readSource, repoHead, searchSource, showSource } from './repository.js';
+import { blameSource, diffSource, isSource, listSource, logSource, readSource, repoHead, resolveCommit, resolveRepositoryCommits, searchSource, showSource } from './repository.js';
+import { configureWorktreeDir, removeWorktrees, worktreeForCommit } from './repoWorktree.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -207,5 +208,47 @@ test('repoHead returns the current HEAD commit SHA', async () => {
     const head = await repoHead(root);
     assert.match(head, /^[0-9a-f]{40}$/);
     assert.equal(head, await gitOut(root, 'rev-parse', 'HEAD'));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('resolveCommit accepts an existing commit, normalizes to full sha and rejects missing ones', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-resolve-commit-'));
+  try {
+    await mkdir(path.join(root, 'src'), { recursive: true });
+    await writeFile(path.join(root, 'src', 'app.js'), 'export const v = 1;\n');
+    await git(root, 'init'); await git(root, 'add', '.');
+    await git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
+    const head = await gitOut(root, 'rev-parse', 'HEAD');
+    assert.equal(await resolveCommit(root, head.slice(0, 7)), head);
+    await assert.rejects(resolveCommit(root, 'not-a-sha'), /7–40/);
+    await assert.rejects(resolveCommit(root, 'abcdef1'), /不存在于本地仓库历史中/);
+    assert.deepEqual(await resolveRepositoryCommits(root, { default: head.slice(0, 7) }), { default: head });
+    assert.equal(await resolveRepositoryCommits(root, undefined), undefined);
+    await assert.rejects(resolveRepositoryCommits(root, { prod: 'abcdef1' }), /资源组「prod」.*不存在/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('worktreeForCommit checks out the given commit read-only and reuses it', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-worktree-'));
+  try {
+    const repo = path.join(root, 'repo');
+    await mkdir(path.join(repo, 'src'), { recursive: true });
+    await writeFile(path.join(repo, 'src', 'app.js'), 'export const v = 1;\n');
+    await git(repo, 'init'); await git(repo, 'add', '.');
+    await git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'v1');
+    const v1 = await gitOut(repo, 'rev-parse', 'HEAD');
+    await writeFile(path.join(repo, 'src', 'app.js'), 'export const v = 2;\n');
+    await git(repo, 'add', '.');
+    await git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'v2');
+    configureWorktreeDir(() => path.join(root, 'worktrees'));
+    const signal = new AbortController().signal;
+    const dir = await worktreeForCommit(repo, v1.slice(0, 7), signal);
+    assert.equal(await worktreeForCommit(repo, v1, signal), dir);
+    assert.match(await readSource(dir, 'src/app.js', signal), /v = 1/);
+    assert.match(await searchSource(dir, 'v = 1', signal), /src\/app\.js/);
+    assert.match(await readSource(repo, 'src/app.js', signal), /v = 2/);
+    await removeWorktrees(repo);
+    await assert.rejects(readSource(dir, 'src/app.js', signal), /文件不存在|ENOENT/);
+    assert.doesNotMatch(await gitOut(repo, 'worktree', 'list'), new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
