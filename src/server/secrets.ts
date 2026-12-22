@@ -2,7 +2,6 @@ import path from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import type { SecretStore } from './collectors/connection.js';
-import { readLegacySystemSecret } from './systemCredentials.js';
 
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
@@ -45,10 +44,7 @@ function decryptValue(key: Buffer, id: string, entry: EncryptedEntry): string {
 }
 
 /** 数据目录内的加密凭据存储：secret.key 保存随机主密钥（0600），secrets.json 保存 AES-256-GCM 密文条目（AAD 绑定凭据 id）。 */
-export function encryptingSecretStore(
-  dataDir: string,
-  readLegacy: (dataDir: string, id: string) => Promise<string | undefined> = readLegacySystemSecret,
-): SecretStore {
+export function encryptingSecretStore(dataDir: string): SecretStore {
   const secretsPath = path.join(dataDir, SECRETS_FILE);
   const keyPath = path.join(dataDir, KEY_FILE);
   let queue: Promise<unknown> = Promise.resolve();
@@ -124,21 +120,16 @@ export function encryptingSecretStore(
   return {
     get: async id => {
       const state = await readState();
-      const missing = state.format === 'empty'
-        || (state.format === 'legacy' ? !(id in state.plain) : !(id in state.entries));
-      if (missing) {
-        const legacy = await readLegacy(dataDir, id);
-        if (legacy === undefined) throw new Error('Secret not found');
-        await serialize(async () => {
-          const fresh = await readState();
-          await rewrite(fresh, (entries, key) => { entries[id] = encryptValue(key, id, legacy); });
-        });
-        return legacy;
+      if (state.format === 'empty') throw new Error('Secret not found');
+      if (state.format === 'legacy') {
+        if (!(id in state.plain)) throw new Error('Secret not found');
+        return state.plain[id];
       }
-      if (state.format === 'legacy') return state.plain[id];
+      const entry = state.entries[id];
+      if (!entry) throw new Error('Secret not found');
       const key = await readKey();
       if (!key) throw new Error(KEY_MISSING_ERROR);
-      return decryptValue(key, id, state.entries[id]);
+      return decryptValue(key, id, entry);
     },
     set: (id, value) => serialize(async () => {
       const state = await readState();
