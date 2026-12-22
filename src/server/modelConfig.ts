@@ -24,6 +24,41 @@ function chatCompletionsUrl(baseUrl: string) {
   return `${b}/v1/chat/completions`;
 }
 
+type ModelChatResult = {
+  content?: Array<{ type: string; text?: string }>;
+  choices?: Array<{
+    message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown };
+    text?: unknown;
+    finish_reason?: string;
+  }>;
+  error?: unknown;
+};
+
+/** OpenAI Chat 响应取文本：content 字符串 / content 分段数组 / 思考字段 / 旧式 choices[0].text。 */
+function openaiChatText(result: ModelChatResult): string {
+  const choice = result.choices?.[0];
+  const content = choice?.message?.content;
+  const text = typeof content === 'string'
+    ? content
+    : Array.isArray(content)
+      ? content.map(part => (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : '')).join('')
+      : '';
+  if (text.trim()) return text.trim();
+  for (const value of [choice?.message?.reasoning_content, choice?.message?.reasoning, choice?.text]) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+/** 部分网关以 HTTP 200 返回 { error: { message } }，把真实原因透出。 */
+function gatewayError(result: ModelChatResult): string {
+  if (!result || typeof result !== 'object') return '';
+  const error = result.error;
+  if (typeof error === 'string') return error;
+  const message = error && typeof error === 'object' ? (error as { message?: unknown }).message : undefined;
+  return typeof message === 'string' ? message : '';
+}
+
 export class ModelConfigService {
   private configPath: string;
 
@@ -94,16 +129,25 @@ export class ModelConfigService {
     const headers: Record<string, string> = protocol === 'openai-chat'
       ? { 'content-type': 'application/json', authorization: `Bearer ${token}` }
       : { 'content-type': 'application/json', 'x-api-key': token, 'anthropic-version': '2023-06-01' };
+    const isOpenAi = protocol === 'openai-chat';
     const response = await fetch(url, {
       method: 'POST', headers,
-      body: JSON.stringify({ model, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with OK.' }] }), signal: AbortSignal.timeout(15_000),
+      // 思考型模型会先把额度花在 reasoning 上，16 不够用，openai-chat 放宽到 256。
+      body: JSON.stringify({ model, max_tokens: isOpenAi ? 256 : 16, messages: [{ role: 'user', content: 'Reply with OK.' }] }), signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) throw new Error(`模型连接失败（HTTP ${response.status}）。请检查协议、Base URL、API Key 和模型名`);
-    const result = await response.json() as { content?: Array<{ type: string; text?: string }>; choices?: Array<{ message?: { content?: string } }> };
-    const hasText = protocol === 'openai-chat'
-      ? !!result.choices?.[0]?.message?.content?.trim()
+    const result = await response.json() as ModelChatResult;
+    const failure = gatewayError(result);
+    if (failure) throw new Error(`模型连接失败：${failure}`);
+    const hasText = isOpenAi
+      ? !!openaiChatText(result)
+        // 网关隐藏 reasoning_content 时，合法 chat.completion 形状（choices[0].message 存在）已说明端点/Key/模型可用。
+        || (Array.isArray(result.choices) && result.choices.length > 0 && !!result.choices[0]?.message)
       : !!result.content?.some(block => block.type === 'text' && block.text?.trim());
-    if (!hasText) throw new Error('服务已响应，但没有返回文本内容');
+    if (!hasText) {
+      const finish = isOpenAi ? result.choices?.[0]?.finish_reason : undefined;
+      throw new Error(`服务已响应，但没有返回文本内容${finish ? `（finish_reason: ${finish}）` : ''}`);
+    }
     return { connected: true, detail: `${input?.provider || current.config.provider || '模型服务'} · ${model} 连接成功` };
   }
 

@@ -47,6 +47,7 @@ test('test() sends an OpenAI Chat request for openai-chat protocol', async () =>
     assert.equal(captured.url, 'https://api.openai.com/v1/chat/completions');
     assert.equal(captured.headers.authorization, 'Bearer secret');
     assert.equal(captured.headers['x-api-key'], undefined);
+    assert.equal(captured.body.max_tokens, 256);
   });
 });
 
@@ -77,5 +78,70 @@ test('save() persists protocol and resolveModel() returns it', async () => {
     const resolved = await service.resolveModel();
     assert.deepEqual(resolved, { protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x', apiKey: 'secret' });
     assert.equal(JSON.parse(await readFile(path.join(dataDir, 'model-config.json'), 'utf8')).protocol, 'openai-chat');
+  });
+});
+
+test('test() accepts an OpenAI reasoning-only response', async () => {
+  await withService(async service => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      choices: [{ message: { content: '', reasoning_content: 'thinking...' }, finish_reason: 'length' }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    try {
+      const result = await service.test({ provider: 'OpenAI', protocol: 'openai-chat', baseUrl: 'https://gw.example', model: 'reasoner', apiKey: 'secret' });
+      assert.equal(result.connected, true);
+    } finally { globalThis.fetch = original; }
+  });
+});
+
+test('test() accepts OpenAI content returned as text parts', async () => {
+  await withService(async service => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      choices: [{ message: { content: [{ type: 'text', text: 'OK' }] } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    try {
+      const result = await service.test({ provider: 'OpenAI', protocol: 'openai-chat', baseUrl: 'https://gw.example', model: 'm', apiKey: 'secret' });
+      assert.equal(result.connected, true);
+    } finally { globalThis.fetch = original; }
+  });
+});
+
+test('test() accepts a valid choices message even when content is empty', async () => {
+  await withService(async service => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      choices: [{ message: { content: '' }, finish_reason: 'length' }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    try {
+      const result = await service.test({ provider: 'OpenAI', protocol: 'openai-chat', baseUrl: 'https://gw.example', model: 'm', apiKey: 'secret' });
+      assert.equal(result.connected, true);
+    } finally { globalThis.fetch = original; }
+  });
+});
+
+test('test() surfaces gateway error carried in a 200 response', async () => {
+  await withService(async service => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({ error: { message: 'model not found' } }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    try {
+      await assert.rejects(
+        service.test({ provider: 'OpenAI', protocol: 'openai-chat', baseUrl: 'https://gw.example', model: 'm', apiKey: 'secret' }),
+        /模型连接失败：model not found/,
+      );
+    } finally { globalThis.fetch = original; }
+  });
+});
+
+test('test() still rejects a 200 response without choices or text', async () => {
+  await withService(async service => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    try {
+      await assert.rejects(
+        service.test({ provider: 'OpenAI', protocol: 'openai-chat', baseUrl: 'https://gw.example', model: 'm', apiKey: 'secret' }),
+        /服务已响应，但没有返回文本内容/,
+      );
+    } finally { globalThis.fetch = original; }
   });
 });
