@@ -5,12 +5,14 @@ import { DEFAULT_ENVIRONMENT, PROJECT_KNOWLEDGE_MAX, projectEnvironmentNames, ty
 import { request } from '../api.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnDanger, btnPrimary, btnSecondary, card, eyebrow, input, label } from '../styles.js';
+import { DirectoryPickerModal } from './DirectoryPickerModal.js';
 
 export function RepositoriesPage({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
   const [cbm, setCbm] = useState<Record<string, CbmStatus>>({});
   const [cbmEnv, setCbmEnv] = useState<Record<string, string>>({});
   const [cbmError, setCbmError] = useState('');
+  const [showPicker, setShowPicker] = useState(false);
   const repoEntries = useMemo(() => ops.projects.flatMap(project => project.repositories.map(repository => ({ projectId: project.id, repository }))), [ops.projects]);
   const repositoryEnvironments = (repository: Repository) => Array.from(new Set([DEFAULT_ENVIRONMENT, ...Object.keys(repository.productionCommits ?? {})]));
   const environmentOf = (repository: Repository) => cbmEnv[repository.id] ?? DEFAULT_ENVIRONMENT;
@@ -71,9 +73,17 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
           <span className={label}>{t('ops.repositories.path')}</span>
           <div className="flex gap-2">
             <input className={input} placeholder={t('ops.repositories.pathPlaceholder')} value={ops.path} onChange={event => ops.setPath(event.target.value)} required />
-            <button type="button" className={`${btnSecondary} shrink-0`} onClick={() => void ops.pickRepositoryDirectory()}>{t('ops.common.browse')}</button>
+            <button type="button" className={`${btnSecondary} shrink-0`} onClick={() => setShowPicker(true)}>{t('ops.common.browse')}</button>
           </div>
         </label>
+        {showPicker && (
+          <DirectoryPickerModal
+            title={t('ops.common.browse')}
+            initialPath={ops.path.trim() || undefined}
+            onSelect={dir => { ops.applyRepositoryDirectorySelected(dir); setShowPicker(false); }}
+            onClose={() => setShowPicker(false)}
+          />
+        )}
         <label className="space-y-1.5">
           <span className={label}>{t('ops.repositories.productionCommit')}</span>
           <input

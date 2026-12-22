@@ -9,6 +9,7 @@ import type { DiagnosticAgentPort } from './agent.js';
 import type { SecretStore } from './connectors.js';
 import type { Project, Run, RunSummary } from '../shared/contracts.js';
 import { MODEL_SECRET_ID, type EnvBundle, type EnvImportResult, type EnvImportSummary } from '../shared/envTransfer.js';
+import type { PublicModelSettings } from '../shared/modelConfig.js';
 
 let startServer: typeof import('./main.js').startServer;
 let appServer: Server;
@@ -77,8 +78,8 @@ test('env export, validate and replace-import round trip with encrypted secrets'
   const oldProject = await request<Project>('POST', '/api/v1/projects', { name: 'old', repositories: [{ name: 'old', path: repo }] });
   assert.equal(oldProject.status, 201);
 
-  const model = await request('PUT', '/api/v1/model-config', { provider: 'p', baseUrl: 'https://example.test', model: 'm', apiKey: 'model-key-123' });
-  assert.equal(model.status, 200);
+  const model = await request('POST', '/api/v1/model-config/profiles', { name: 'p', provider: 'p', baseUrl: 'https://example.test', model: 'm', apiKey: 'model-key-123' });
+  assert.equal(model.status, 201);
 
   const exported = await request<EnvBundle>('POST', '/api/v1/env/export', { includeModelConfig: true, includeSecrets: true, passphrase: 'pass-123456' });
   assert.equal(exported.status, 200);
@@ -155,4 +156,47 @@ test('env export can be scoped to selected projects', async () => {
 
   const empty = await request('POST', '/api/v1/env/export', { projectIds: [] });
   assert.equal(empty.status, 400);
+});
+
+test('model config profiles API lifecycle', async () => {
+  const initial = await request<PublicModelSettings>('GET', '/api/v1/model-config');
+  assert.equal(initial.status, 200);
+  const existingId = initial.data?.profiles[0]?.id;
+  assert.ok(existingId);
+
+  const missingKey = await request('POST', '/api/v1/model-config/profiles', { name: 'no-key', provider: 'p', baseUrl: 'https://example.test', model: 'm' });
+  assert.equal(missingKey.status, 400);
+
+  const createdA = await request<PublicModelSettings>('POST', '/api/v1/model-config/profiles', { name: 'A', provider: 'Anthropic', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: 'claude-x', apiKey: 'key-a' });
+  assert.equal(createdA.status, 201);
+  const idA = createdA.data.profiles.find(profile => profile.name === 'A')?.id;
+  assert.ok(idA);
+
+  const createdB = await request<PublicModelSettings>('POST', '/api/v1/model-config/profiles', { name: 'B', provider: 'OpenAI', protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x', apiKey: 'key-b' });
+  assert.equal(createdB.status, 201);
+  const idB = createdB.data.profiles.find(profile => profile.name === 'B')?.id;
+  assert.ok(idB);
+
+  const listedRaw = await fetch(`${url}/api/v1/model-config`).then(response => response.json()) as { data: PublicModelSettings };
+  assert.equal(listedRaw.data.profiles.length, 3);
+  assert.equal(listedRaw.data.activeId, existingId);
+  assert.equal(JSON.stringify(listedRaw).includes('key-a'), false);
+  assert.equal(JSON.stringify(listedRaw).includes('key-b'), false);
+
+  const updated = await request<PublicModelSettings>('PUT', `/api/v1/model-config/profiles/${idA}`, { name: 'A', provider: 'Anthropic', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: 'claude-y' });
+  assert.equal(updated.status, 200);
+  const profileA = updated.data.profiles.find(profile => profile.id === idA);
+  assert.equal(profileA?.model, 'claude-y');
+  assert.equal(profileA?.keyConfigured, true);
+
+  const activated = await request<PublicModelSettings>('POST', `/api/v1/model-config/profiles/${idB}/activate`);
+  assert.equal(activated.status, 200);
+  assert.equal(activated.data.activeId, idB);
+  assert.equal(activated.data.active.provider, 'OpenAI');
+
+  const removed = await request<PublicModelSettings>('DELETE', `/api/v1/model-config/profiles/${idB}`);
+  assert.equal(removed.status, 200);
+  assert.equal(removed.data.profiles.length, 2);
+  assert.equal(removed.data.profiles.some(profile => profile.id === idB), false);
+  assert.equal(removed.data.activeId, existingId);
 });

@@ -1,28 +1,13 @@
 import path from 'node:path';
-import type { RequestHandler } from 'express';
 import { AGENT_ENGINES } from '../../shared/contracts.js';
-import { modelConfigInput } from '../../shared/modelConfig.js';
+import { modelProfileInput, modelTestInput } from '../../shared/modelConfig.js';
 import { envExportInput, envImportInput, envImportValidateInput } from '../../shared/envTransfer.js';
 import { storageMigrateInput } from '../../shared/storage.js';
-import { pickDirectory } from '../directoryPicker.js';
+import { directoryQueryInput } from '../../shared/directoryBrowser.js';
+import { listDirectory } from '../directoryBrowser.js';
 import { applyEnvBundle, analyzeEnvBundle, buildEnvBundle } from '../envTransfer.js';
 import { bootstrapDir, copyAndVerify, validateTarget, writeLocationPointer } from '../storage.js';
 import type { RouteDeps } from './deps.js';
-
-/** 「选择目录」原生对话框路由：同一套取消 / 错误映射。 */
-function directoryPickerRoute(title: string, missingHint: string): RequestHandler {
-  return async (_req, res) => {
-    try {
-      const selectedPath = await pickDirectory(title);
-      if (!selectedPath) { res.status(204).end(); return; }
-      res.json({ data: { path: selectedPath } });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') { res.status(500).json({ error: '目录选择器返回内容过长' }); return; }
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') { res.status(501).json({ error: missingHint }); return; }
-      res.status(204).end();
-    }
-  };
-}
 
 /** 系统级路由：健康检查、存储目录、模型设置、环境导入导出。 */
 export function registerSystemRoutes(deps: RouteDeps) {
@@ -30,9 +15,14 @@ export function registerSystemRoutes(deps: RouteDeps) {
 
   app.get('/api/v1/health', (_req, res) => res.json({ status: 'ok', version: '1.0.0' }));
   app.get('/api/v1/auth/verify', (_req, res) => res.json({ data: { ok: true } }));
-  app.post('/api/v1/projects/pick-directory', directoryPickerRoute('选择 Git 仓库目录', '当前系统未安装可用的目录选择器，请手动填写仓库绝对路径'));
+  app.get('/api/v1/fs/directories', async (req, res) => {
+    let input: ReturnType<typeof directoryQueryInput.parse>;
+    try { input = directoryQueryInput.parse({ path: typeof req.query.path === 'string' ? req.query.path : undefined }); }
+    catch { res.status(400).json({ error: '目录路径无效' }); return; }
+    try { res.json({ data: await listDirectory(input.path) }); }
+    catch (error) { res.status(400).json({ error: `无法读取目录：${error instanceof Error ? error.message : String(error)}` }); }
+  });
   app.get('/api/v1/storage', (_req, res) => res.json({ data: { dataDir: deps.dataDir(), defaultDir: bootstrapDir(), source: deps.storage.source, envLocked: deps.storage.envLocked } }));
-  app.post('/api/v1/storage/pick-directory', directoryPickerRoute('选择数据存储目录', '当前系统未安装可用的目录选择器，请手动填写目录绝对路径'));
   app.post('/api/v1/storage/migrate', async (req, res) => {
     if (deps.storage.envLocked) { res.status(409).json({ error: '当前数据目录由环境变量 CODEAI_OPS_HOME 指定，无法在页面更改' }); return; }
     if (deps.controllers.size > 0 || deps.projectLock.hasAnyEdit() || (await deps.environment().status()).running) {
@@ -63,19 +53,33 @@ export function registerSystemRoutes(deps: RouteDeps) {
     res.json({ data: { dataDir: target, previousDir, keptOldCopy: true, migratedFiles } });
   });
 
-  app.get('/api/v1/model-config', async (_req, res) => res.json({ data: (await deps.modelConfig().read()).config }));
+  app.get('/api/v1/model-config', async (_req, res) => res.json({ data: await deps.modelConfig().settings() }));
   app.get('/api/v1/agent-engine', (_req, res) => res.json({ data: { default: deps.defaultEngine, engines: AGENT_ENGINES } }));
-  app.put('/api/v1/model-config', async (req, res) => {
+  app.post('/api/v1/model-config/profiles', async (req, res) => {
     try {
-      const input = modelConfigInput.parse(req.body);
-      if (!input.apiKey && !(await deps.modelConfig().read()).config.keyConfigured) { res.status(400).json({ error: 'API Key is required for the first save' }); return; }
-      const { apiKey, ...stored } = input;
-      res.json({ data: await deps.modelConfig().save(stored, apiKey) });
+      const input = modelProfileInput.parse(req.body);
+      res.status(201).json({ data: await deps.modelConfig().create(input) });
     } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid model configuration' }); }
   });
+  app.put('/api/v1/model-config/profiles/:id', async (req, res) => {
+    try {
+      const input = modelProfileInput.parse(req.body);
+      res.json({ data: await deps.modelConfig().update(req.params.id, input) });
+    } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid model configuration' }); }
+  });
+  app.post('/api/v1/model-config/profiles/:id/activate', async (req, res) => {
+    try { res.json({ data: await deps.modelConfig().activate(req.params.id) }); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid model configuration' }); }
+  });
+  app.delete('/api/v1/model-config/profiles/:id', async (req, res) => {
+    try { res.json({ data: await deps.modelConfig().remove(req.params.id) }); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid model configuration' }); }
+  });
   app.post('/api/v1/model-config/test', async (req, res) => {
-    try { res.json({ data: await deps.modelConfig().test(req.body) }); }
-    catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : 'Model connection test failed' }); }
+    try {
+      const input = modelTestInput.parse(req.body ?? {});
+      res.json({ data: await deps.modelConfig().test(input) });
+    } catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : 'Model connection test failed' }); }
   });
 
   app.post('/api/v1/env/export', async (req, res) => {

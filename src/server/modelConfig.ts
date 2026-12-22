@@ -1,14 +1,17 @@
 import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import type { ModelProtocol, PublicModelConfig } from '../shared/modelConfig.js';
+import type { ModelProfileInput, ModelProtocol, ModelTestInput, PublicModelConfig, PublicModelProfile, PublicModelSettings } from '../shared/modelConfig.js';
 import type { SecretStore } from './connectors.js';
 import { MODEL_SECRET_ID } from '../shared/envTransfer.js';
 
-const secretId = MODEL_SECRET_ID;
+const LEGACY_PROFILE_ID = 'default';
+const secretIdOf = (profileId: string) => profileId === LEGACY_PROFILE_ID ? MODEL_SECRET_ID : `${MODEL_SECRET_ID}:${profileId}`;
 const allowedHosts = new Set(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_REASONING_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'API_TIMEOUT_MS', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY']);
 
-export type StoredModelConfig = { provider: string; protocol: ModelProtocol; baseUrl: string; model: string };
+export type StoredModelProfile = { id: string; name: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string };
+type StoredModelConfigFile = { version: 2; activeId: string; profiles: StoredModelProfile[] };
 
 /** 与 agent-core 适配器的 endpoint() 规则一致：baseUrl 以 /v\d+ 结尾时不再重复拼 /v1。 */
 function messagesUrl(baseUrl: string) {
@@ -59,6 +62,20 @@ function gatewayError(result: ModelChatResult): string {
   return typeof message === 'string' ? message : '';
 }
 
+function parseProfile(raw: unknown): StoredModelProfile | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const value = raw as Record<string, unknown>;
+  if (typeof value.id !== 'string' || typeof value.provider !== 'string' || typeof value.baseUrl !== 'string' || typeof value.model !== 'string') return undefined;
+  return {
+    id: value.id,
+    name: typeof value.name === 'string' && value.name.trim() ? value.name : value.provider || value.model,
+    provider: value.provider,
+    protocol: value.protocol === 'openai-chat' ? 'openai-chat' : 'anthropic-messages',
+    baseUrl: value.baseUrl,
+    model: value.model,
+  };
+}
+
 export class ModelConfigService {
   private configPath: string;
 
@@ -66,13 +83,59 @@ export class ModelConfigService {
     this.configPath = path.join(dataDir, 'model-config.json');
   }
 
-  async read(): Promise<{ config: PublicModelConfig; stored?: StoredModelConfig; apiKey?: string }> {
+  private async load(): Promise<StoredModelConfigFile> {
     try {
-      const raw = JSON.parse(await readFile(this.configPath, 'utf8')) as StoredModelConfig;
-      const stored: StoredModelConfig = { ...raw, protocol: raw.protocol ?? 'anthropic-messages' };
-      const apiKey = await this.secrets.get(secretId).catch(() => '');
-      return { config: { ...stored, keyConfigured: !!apiKey, source: 'prototype' }, stored, apiKey };
-    } catch { /* use existing Claude settings when no independent config exists */ }
+      const raw = JSON.parse(await readFile(this.configPath, 'utf8')) as Record<string, unknown>;
+      if (Array.isArray(raw.profiles)) {
+        const profiles = raw.profiles.map(parseProfile).filter((profile): profile is StoredModelProfile => !!profile);
+        const activeId = typeof raw.activeId === 'string' && profiles.some(profile => profile.id === raw.activeId)
+          ? raw.activeId
+          : (profiles[0]?.id ?? '');
+        return { version: 2, activeId, profiles };
+      }
+      // 旧版单配置：{ provider, protocol?, baseUrl, model } 迁移为 default 配置，沿用旧密钥 id。
+      if (typeof raw.provider === 'string' && typeof raw.baseUrl === 'string' && typeof raw.model === 'string') {
+        return {
+          version: 2,
+          activeId: LEGACY_PROFILE_ID,
+          profiles: [{
+            id: LEGACY_PROFILE_ID,
+            name: raw.provider || raw.model,
+            provider: raw.provider,
+            protocol: raw.protocol === 'openai-chat' ? 'openai-chat' : 'anthropic-messages',
+            baseUrl: raw.baseUrl,
+            model: raw.model,
+          }],
+        };
+      }
+      return { version: 2, activeId: '', profiles: [] };
+    } catch {
+      return { version: 2, activeId: '', profiles: [] };
+    }
+  }
+
+  private async persist(file: StoredModelConfigFile) {
+    await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
+    await writeFile(this.configPath, JSON.stringify({ version: 2, activeId: file.activeId, profiles: file.profiles }, null, 2), { mode: 0o600 });
+  }
+
+  private activeProfile(file: StoredModelConfigFile): StoredModelProfile | undefined {
+    return file.profiles.find(profile => profile.id === file.activeId) ?? file.profiles[0];
+  }
+
+  async read(profileId?: string): Promise<{ config: PublicModelConfig; stored?: StoredModelProfile; apiKey?: string }> {
+    let profile: StoredModelProfile | undefined;
+    if (profileId) {
+      const file = await this.load();
+      profile = file.profiles.find(item => item.id === profileId);
+      if (!profile) throw new Error('模型配置不存在');
+    } else {
+      profile = this.activeProfile(await this.load());
+    }
+    if (profile) {
+      const apiKey = await this.secrets.get(secretIdOf(profile.id)).catch(() => '');
+      return { config: { ...profile, keyConfigured: !!apiKey, source: 'prototype' }, stored: profile, apiKey };
+    }
     const env = await this.claudeSettingsEnv();
     const model = env.ANTHROPIC_MODEL || env.ANTHROPIC_DEFAULT_SONNET_MODEL || env.ANTHROPIC_DEFAULT_OPUS_MODEL || '';
     const apiKey = env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || '';
@@ -84,16 +147,93 @@ export class ModelConfigService {
     return { config, apiKey };
   }
 
-  async save(stored: Omit<StoredModelConfig, 'protocol'> & { protocol?: ModelProtocol }, apiKey?: string) {
-    const protocol = stored.protocol ?? (await this.read()).stored?.protocol ?? 'anthropic-messages';
-    await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
-    await writeFile(this.configPath, JSON.stringify({ ...stored, protocol }, null, 2), { mode: 0o600 });
-    if (apiKey) await this.secrets.set(secretId, apiKey);
+  async settings(): Promise<PublicModelSettings> {
+    const file = await this.load();
+    const profiles: PublicModelProfile[] = [];
+    for (const profile of file.profiles) {
+      const apiKey = await this.secrets.get(secretIdOf(profile.id)).catch(() => '');
+      profiles.push({ id: profile.id, name: profile.name, provider: profile.provider, protocol: profile.protocol, baseUrl: profile.baseUrl, model: profile.model, keyConfigured: !!apiKey });
+    }
+    return { profiles, activeId: this.activeProfile(file)?.id ?? '', active: (await this.read()).config };
+  }
+
+  async create(input: ModelProfileInput): Promise<PublicModelSettings> {
+    if (!input.apiKey) throw new Error('新增模型配置必须填写 API Key');
+    const file = await this.load();
+    const id = randomUUID();
+    const profile: StoredModelProfile = {
+      id, name: input.name, provider: input.provider,
+      protocol: input.protocol ?? 'anthropic-messages', baseUrl: input.baseUrl, model: input.model,
+    };
+    file.profiles.push(profile);
+    if (!file.activeId || !file.profiles.some(item => item.id === file.activeId)) file.activeId = id;
+    await this.secrets.set(secretIdOf(id), input.apiKey);
+    await this.persist(file);
+    return this.settings();
+  }
+
+  async update(id: string, input: ModelProfileInput): Promise<PublicModelSettings> {
+    const file = await this.load();
+    const index = file.profiles.findIndex(profile => profile.id === id);
+    if (index < 0) throw new Error('模型配置不存在');
+    const existing = file.profiles[index];
+    file.profiles[index] = {
+      id, name: input.name, provider: input.provider,
+      protocol: input.protocol ?? existing.protocol, baseUrl: input.baseUrl, model: input.model,
+    };
+    if (input.apiKey) await this.secrets.set(secretIdOf(id), input.apiKey);
+    await this.persist(file);
+    return this.settings();
+  }
+
+  async remove(id: string): Promise<PublicModelSettings> {
+    const file = await this.load();
+    if (!file.profiles.some(profile => profile.id === id)) throw new Error('模型配置不存在');
+    file.profiles = file.profiles.filter(profile => profile.id !== id);
+    if (file.activeId === id) file.activeId = file.profiles[0]?.id ?? '';
+    await this.secrets.delete(secretIdOf(id)).catch(() => undefined);
+    await this.persist(file);
+    return this.settings();
+  }
+
+  async activate(id: string): Promise<PublicModelSettings> {
+    const file = await this.load();
+    if (!file.profiles.some(profile => profile.id === id)) throw new Error('模型配置不存在');
+    file.activeId = id;
+    await this.persist(file);
+    return this.settings();
+  }
+
+  /** 环境导入兼容入口：更新当前激活配置；没有任何配置时新建一份并设为当前。 */
+  async save(stored: { provider: string; name?: string; protocol?: ModelProtocol; baseUrl: string; model: string }, apiKey?: string) {
+    const file = await this.load();
+    const active = this.activeProfile(file);
+    if (active) {
+      const index = file.profiles.findIndex(profile => profile.id === active.id);
+      file.profiles[index] = {
+        ...active,
+        name: stored.name ?? active.name,
+        provider: stored.provider,
+        protocol: stored.protocol ?? active.protocol,
+        baseUrl: stored.baseUrl,
+        model: stored.model,
+      };
+      if (apiKey) await this.secrets.set(secretIdOf(active.id), apiKey);
+    } else {
+      const id = randomUUID();
+      file.profiles.push({
+        id, name: stored.name ?? (stored.provider || stored.model), provider: stored.provider,
+        protocol: stored.protocol ?? 'anthropic-messages', baseUrl: stored.baseUrl, model: stored.model,
+      });
+      file.activeId = id;
+      if (apiKey) await this.secrets.set(secretIdOf(id), apiKey);
+    }
+    await this.persist(file);
     return (await this.read()).config;
   }
 
-  async runtimeEnv(): Promise<Record<string, string>> {
-    const current = await this.read();
+  async runtimeEnv(profileId?: string): Promise<Record<string, string>> {
+    const current = await this.read(profileId);
     const env = await this.claudeSettingsEnv();
     for (const key of Object.keys(env)) if (!allowedHosts.has(key)) delete env[key];
     if (current.config.source === 'prototype' && current.stored) {
@@ -111,15 +251,15 @@ export class ModelConfigService {
   }
 
   /** CodeAI 引擎用：把「模型设置」页（没有时回退 Claude settings）解析成一次请求所需的连接信息。 */
-  async resolveModel(): Promise<{ protocol: ModelProtocol; baseUrl: string; model: string; apiKey: string }> {
-    const { config, apiKey } = await this.read();
+  async resolveModel(profileId?: string): Promise<{ protocol: ModelProtocol; baseUrl: string; model: string; apiKey: string }> {
+    const { config, apiKey } = await this.read(profileId);
     if (!apiKey) throw new Error('模型 API Key 尚未配置');
     if (!config.model) throw new Error('模型名称尚未配置');
     return { protocol: config.protocol, baseUrl: config.baseUrl.replace(/\/+$/, ''), model: config.model, apiKey };
   }
 
-  async test(input?: { provider?: string; protocol?: ModelProtocol; baseUrl?: string; model?: string; apiKey?: string }) {
-    const current = await this.read();
+  async test(input?: ModelTestInput) {
+    const current = await this.read(input?.id);
     const protocol = input?.protocol ?? current.config.protocol;
     const baseUrl = input?.baseUrl || current.stored?.baseUrl || current.config.baseUrl;
     const model = input?.model || current.stored?.model || current.config.model;

@@ -644,3 +644,17 @@ test('skill-only environment groups can be bound and used for a run', async () =
     await new Promise(resolve => setTimeout(resolve, 30));
   }
 });
+
+test('fs directory browser lists subdirectories and rejects invalid paths', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const listing = await fetch(`${url}/api/v1/fs/directories?path=${encodeURIComponent(root)}`, { headers });
+  assert.equal(listing.status, 200);
+  const data = (await listing.json() as { data: { path: string; parent: string | null; directories: Array<{ name: string; path: string }>; roots: string[] } }).data;
+  assert.equal(path.basename(data.path), path.basename(root));
+  assert.ok(data.directories.some(entry => entry.name === 'repo'));
+  assert.ok(data.directories.every(entry => path.isAbsolute(entry.path)));
+  assert.ok(data.roots.length > 0);
+  const missing = await fetch(`${url}/api/v1/fs/directories?path=${encodeURIComponent(path.join(root, 'missing-dir'))}`, { headers });
+  assert.equal(missing.status, 400);
+  assert.match((await missing.json() as { error: string }).error, /无法读取目录/);
+});

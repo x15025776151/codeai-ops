@@ -34,11 +34,9 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
     }
     catch (reason) { setError(String(reason)); } finally { setBusy(false); }
   }
-  async function pickRepositoryDirectory() {
-    try {
-      const selectedPath = await request<{ path: string } | undefined>('/api/v1/projects/pick-directory', { method: 'POST' });
-      if (selectedPath?.path) { setPath(selectedPath.path); if (!name) setName(selectedPath.path.split('/').filter(Boolean).at(-1) || '项目'); }
-    } catch (reason) { setError(String(reason)); }
+  function applyRepositoryDirectorySelected(selectedPath: string) {
+    setPath(selectedPath);
+    if (!name) setName(selectedPath.split(/[\\/]/).filter(Boolean).at(-1) || '项目');
   }
   async function removeResource(projectId: string, resourceId: string) {
     try { await request(`/api/v1/projects/${projectId}/resources/${resourceId}`, { method: 'DELETE' }); await refresh(); }
@@ -93,7 +91,7 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
     projects, setProjects, selected, setSelected,
     path, setPath, name, setName, description, setDescription, productionCommit, setProductionCommit,
     projectName, setProjectName, targetProject, setTargetProject, repoEditor, setRepoEditor, knowledgeEditor, setKnowledgeEditor,
-    refresh, addRepository, pickRepositoryDirectory, removeResource, removeRepository, updateRepository, updateProjectKnowledge, toggleRepository, toggleResource,
+    refresh, addRepository, applyRepositoryDirectorySelected, removeResource, removeRepository, updateRepository, updateProjectKnowledge, toggleRepository, toggleResource,
     duplicatingResource, setDuplicatingResource, duplicateResource,
   };
 }

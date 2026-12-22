@@ -98,12 +98,17 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
           },
         },
       ] }],
-      prompt: [{ sections: async () => [] }],
+      prompt: [{
+        sections: async ctx => {
+          const systemPrompt = typeof ctx.extra.systemPrompt === 'string' ? ctx.extra.systemPrompt.trim() : '';
+          return systemPrompt ? [{ name: 'ops-system-prompt', text: systemPrompt }] : [];
+        },
+      }],
       skills: { getSkill: async () => null },
       settings: { readAll: async () => ({ global: {}, project: {}, local: {} }) },
       policy: { reasoning: 'medium' },
       sessionRoot: `${home}/sessions`,
-      builtinGuards: false, replTool: false, monitorTool: false, codeMode: 'off', toolGuidance: true,
+      builtinGuards: false, replTool: false, monitorTool: false, codeMode: 'off', toolGuidance: false,
     });
   }
 

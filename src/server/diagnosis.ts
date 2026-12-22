@@ -67,6 +67,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   const evidenceIds = new Set(run.events.filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence').map(event => event.evidence.id));
   const environment = run.environment ?? DEFAULT_ENVIRONMENT;
   const skillCatalog = skillLibrary ? skillCatalogFor(project, environment, skillLibrary) : [];
+  if (skillCatalog.length) log('info', 'diagnose.skills.bound', { runId: run.id, environment, skills: skillCatalog.map(({ skill }) => skill.name) });
   const enabledRepositories = project.repositories.filter(isRepositoryEnabled);
   const scopedProject: Project = {
     ...project,
@@ -184,7 +185,10 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       ...(skillCatalog.length ? {
         skill: async (call: SkillCall) => {
           signal.throwIfAborted();
-          if (call.type === 'load') return loadSkillInstructions(skillCatalog, call.skill);
+          if (call.type === 'load') {
+            log('info', 'diagnose.skill.load', { runId: run.id, skill: call.skill });
+            return loadSkillInstructions(skillCatalog, call.skill);
+          }
           const callId = randomUUID();
           const params = call.params && Object.keys(call.params).length ? excerpt(JSON.stringify(call.params), 300) : undefined;
           emit({ type: 'skill_start', callId, skill: call.skill, capability: call.capability, ...(params ? { params } : {}) });

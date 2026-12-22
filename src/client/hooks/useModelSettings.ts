@@ -1,11 +1,19 @@
 import { useEffect, useState } from 'react';
 import type { AgentEngineId, RunMode } from '../../shared/contracts.js';
-import type { PublicModelConfig } from '../../shared/modelConfig.js';
+import type { ModelProtocol, PublicModelConfig, PublicModelSettings } from '../../shared/modelConfig.js';
 import { request } from '../api.js';
 
-/** 模型设置与诊断默认引擎/模式（新建会话时使用）。 */
+export type ModelProfileDraft = { name: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string };
+
+const EMPTY_CONFIG: PublicModelConfig = { provider: '', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: '', keyConfigured: false, source: 'missing' };
+const EMPTY_SETTINGS: PublicModelSettings = { profiles: [], activeId: '', active: EMPTY_CONFIG };
+const EMPTY_DRAFT: ModelProfileDraft = { name: '', provider: '', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: '' };
+
+/** 模型配置（多配置列表 + 当前激活）与诊断默认引擎/模式（新建会话时使用）。 */
 export function useModelSettings(setError: (error: string) => void) {
-  const [modelConfig, setModelConfig] = useState<PublicModelConfig>({ provider: '', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: '', keyConfigured: false, source: 'missing' });
+  const [modelSettings, setModelSettings] = useState<PublicModelSettings>(EMPTY_SETTINGS);
+  const [modelDraft, setModelDraft] = useState<ModelProfileDraft>(EMPTY_DRAFT);
+  const [editingProfileId, setEditingProfileId] = useState<string>();
   const [engineDefault, setEngineDefault] = useState<AgentEngineId>('codeai');
   const [engine, setEngine] = useState<AgentEngineId>('codeai');
   const [mode, setMode] = useState<RunMode>('general');
@@ -13,29 +21,74 @@ export function useModelSettings(setError: (error: string) => void) {
   const [modelBusy, setModelBusy] = useState(false);
   const [modelMessage, setModelMessage] = useState('');
 
-  useEffect(() => { void request<PublicModelConfig>('/api/v1/model-config').then(setModelConfig).catch(reason => setError(reason.message)); }, []);
+  useEffect(() => { void request<PublicModelSettings>('/api/v1/model-config').then(setModelSettings).catch(reason => setError(reason.message)); }, []);
   useEffect(() => { void request<{ default: AgentEngineId }>('/api/v1/agent-engine').then(result => { setEngineDefault(result.default); setEngine(result.default); }).catch(reason => setError(reason.message)); }, []);
 
-  async function saveModelConfig(event: React.FormEvent) {
+  function resetDraft() {
+    setModelDraft(EMPTY_DRAFT);
+    setEditingProfileId(undefined);
+    setModelApiKey('');
+  }
+  function startNewModelProfile() {
+    resetDraft();
+    setModelMessage('');
+  }
+  function editModelProfile(id: string) {
+    const profile = modelSettings.profiles.find(item => item.id === id);
+    if (!profile) return;
+    setModelDraft({ name: profile.name, provider: profile.provider, protocol: profile.protocol, baseUrl: profile.baseUrl, model: profile.model });
+    setEditingProfileId(id);
+    setModelApiKey('');
+    setModelMessage('');
+  }
+  function cancelModelEdit() {
+    resetDraft();
+    setModelMessage('');
+  }
+
+  async function saveModelProfile(event: React.FormEvent) {
     event.preventDefault(); setModelBusy(true); setModelMessage('saving');
     try {
-      const saved = await request<PublicModelConfig>('/api/v1/model-config', { method: 'PUT', body: JSON.stringify({ provider: modelConfig.provider, protocol: modelConfig.protocol, baseUrl: modelConfig.baseUrl, model: modelConfig.model, ...(modelApiKey ? { apiKey: modelApiKey } : {}) }) });
-      setModelConfig(saved); setModelApiKey(''); setModelMessage('saved');
+      const body = JSON.stringify({ ...modelDraft, ...(modelApiKey ? { apiKey: modelApiKey } : {}) });
+      const saved = editingProfileId
+        ? await request<PublicModelSettings>(`/api/v1/model-config/profiles/${editingProfileId}`, { method: 'PUT', body })
+        : await request<PublicModelSettings>('/api/v1/model-config/profiles', { method: 'POST', body });
+      setModelSettings(saved); resetDraft(); setModelMessage('saved');
     } catch (reason) { setModelMessage(String(reason)); }
     finally { setModelBusy(false); }
   }
-  async function testModelConfig() {
+  async function testModelConfig(profileId?: string) {
     setModelBusy(true); setModelMessage('testing');
     try {
-      const result = await request<{ connected: boolean; detail: string }>('/api/v1/model-config/test', { method: 'POST', body: JSON.stringify({ provider: modelConfig.provider, protocol: modelConfig.protocol, baseUrl: modelConfig.baseUrl, model: modelConfig.model, ...(modelApiKey ? { apiKey: modelApiKey } : {}) }) });
+      const body = profileId
+        ? { id: profileId }
+        : { ...(editingProfileId ? { id: editingProfileId } : {}), ...modelDraft, ...(modelApiKey ? { apiKey: modelApiKey } : {}) };
+      const result = await request<{ connected: boolean; detail: string }>('/api/v1/model-config/test', { method: 'POST', body: JSON.stringify(body) });
       setModelMessage(result.detail);
+    } catch (reason) { setModelMessage(String(reason)); }
+    finally { setModelBusy(false); }
+  }
+  async function activateModelProfile(id: string) {
+    setModelBusy(true);
+    try { setModelSettings(await request<PublicModelSettings>(`/api/v1/model-config/profiles/${id}/activate`, { method: 'POST' })); }
+    catch (reason) { setModelMessage(String(reason)); }
+    finally { setModelBusy(false); }
+  }
+  async function deleteModelProfile(id: string) {
+    setModelBusy(true);
+    try {
+      setModelSettings(await request<PublicModelSettings>(`/api/v1/model-config/profiles/${id}`, { method: 'DELETE' }));
+      if (editingProfileId === id) { resetDraft(); }
+      setModelMessage('removed');
     } catch (reason) { setModelMessage(String(reason)); }
     finally { setModelBusy(false); }
   }
 
   return {
-    modelConfig, setModelConfig, engineDefault, engine, setEngine, mode, setMode,
+    modelConfig: modelSettings.active, modelProfiles: modelSettings.profiles, activeModelProfileId: modelSettings.activeId,
+    modelDraft, setModelDraft, editingProfileId,
+    engineDefault, engine, setEngine, mode, setMode,
     modelApiKey, setModelApiKey, modelBusy, modelMessage, setModelMessage,
-    saveModelConfig, testModelConfig,
+    startNewModelProfile, editModelProfile, cancelModelEdit, saveModelProfile, testModelConfig, activateModelProfile, deleteModelProfile,
   };
 }

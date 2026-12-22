@@ -120,3 +120,12 @@ test('bound skill JSON (inputs, params, http) is injected into the prompt as ref
   assert.match(prompt, /https:\/\/metrics\.example\/api/);
   assert.match(prompt, /free-form JSON/);
 });
+
+test('system prompt instructs loading named environment skills before following them', () => {
+  for (const mode of ['incident', 'general', 'data'] as const) {
+    const system = agentSystemPrompt(mode);
+    assert.match(system, /skill load tool/i);
+    assert.match(system, /exact skill name/i);
+    assert.match(system, /Never claim to have loaded a skill/i);
+  }
+});

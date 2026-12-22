@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { SecretStore } from './connectors.js';
 import { ModelConfigService } from './modelConfig.js';
+import { MODEL_SECRET_ID } from '../shared/envTransfer.js';
 
 function memorySecrets(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -16,19 +17,142 @@ function memorySecrets(initial: Record<string, string> = {}) {
   return { store, values };
 }
 
-async function withService(body: (service: ModelConfigService, dataDir: string) => Promise<void>, initial?: Record<string, string>) {
+async function withService(body: (service: ModelConfigService, dataDir: string, values: Map<string, string>) => Promise<void>, initial?: Record<string, string>) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-model-config-'));
-  try { await body(new ModelConfigService(dataDir, memorySecrets(initial).store), dataDir); }
+  const secrets = memorySecrets(initial);
+  try { await body(new ModelConfigService(dataDir, secrets.store), dataDir, secrets.values); }
   finally { await rm(dataDir, { recursive: true, force: true }); }
 }
 
+const profileInput = (overrides: Partial<Parameters<ModelConfigService['create']>[0]> = {}) => ({
+  name: 'DeepSeek 生产', provider: 'DeepSeek', protocol: 'openai-chat' as const,
+  baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', apiKey: 'key-a', ...overrides,
+});
+
 test('legacy model-config.json without protocol defaults to anthropic-messages', async () => {
-  await withService(async (service, dataDir) => {
-    await writeFile(path.join(dataDir, 'model-config.json'), JSON.stringify({ provider: 'p', baseUrl: 'https://example.test', model: 'm' }));
-    const { config, stored } = await service.read();
+  await withService(async (service, _dataDir, values) => {
+    await writeFile(path.join(_dataDir, 'model-config.json'), JSON.stringify({ provider: 'p', baseUrl: 'https://example.test', model: 'm' }));
+    const { config, stored, apiKey } = await service.read();
     assert.equal(config.protocol, 'anthropic-messages');
+    assert.equal(config.source, 'prototype');
+    assert.equal(stored?.id, 'default');
     assert.equal(stored?.protocol, 'anthropic-messages');
-  }, { 'ops-prototype:model-api-key': 'key' });
+    assert.equal(config.keyConfigured, true);
+    assert.equal(apiKey, 'key');
+    // 旧配置沿用旧密钥 id，读取不消耗也不改写
+    assert.equal(values.get(MODEL_SECRET_ID), 'key');
+    const settings = await service.settings();
+    assert.equal(settings.profiles.length, 1);
+    assert.equal(settings.activeId, 'default');
+    assert.equal(settings.profiles[0].keyConfigured, true);
+  }, { [MODEL_SECRET_ID]: 'key' });
+});
+
+test('create() stores multiple profiles with separate keys and activate() switches resolveModel()', async () => {
+  await withService(async (service, _dataDir, values) => {
+    const first = await service.create(profileInput({ name: 'A', provider: 'Anthropic', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: 'claude-x', apiKey: 'key-a' }));
+    const idA = first.profiles[0].id;
+    assert.equal(first.activeId, idA);
+    assert.ok(values.has(`${MODEL_SECRET_ID}:${idA}`));
+
+    const second = await service.create(profileInput({ name: 'B', provider: 'OpenAI', protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x', apiKey: 'key-b' }));
+    const idB = second.profiles.find(profile => profile.name === 'B')!.id;
+    assert.equal(second.profiles.length, 2);
+    assert.equal(second.activeId, idA, 'adding a profile keeps the current active one');
+    assert.ok(values.has(`${MODEL_SECRET_ID}:${idB}`));
+    assert.equal(values.get(`${MODEL_SECRET_ID}:${idA}`), 'key-a');
+    assert.equal(values.get(`${MODEL_SECRET_ID}:${idB}`), 'key-b');
+
+    assert.deepEqual(await service.resolveModel(), { protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: 'claude-x', apiKey: 'key-a' });
+
+    const activated = await service.activate(idB);
+    assert.equal(activated.activeId, idB);
+    assert.equal(activated.active.provider, 'OpenAI');
+    assert.equal(activated.active.model, 'gpt-x');
+    assert.deepEqual(await service.resolveModel(), { protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x', apiKey: 'key-b' });
+  });
+});
+
+test('update() keeps the stored key when apiKey is omitted and replaces it when provided', async () => {
+  await withService(async (service, _dataDir, values) => {
+    const created = await service.create(profileInput({ name: 'B', apiKey: 'old-key' }));
+    const id = created.profiles[0].id;
+
+    const kept = await service.update(id, { name: 'B2', provider: 'OpenAI', protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-new' });
+    assert.equal(kept.profiles[0].name, 'B2');
+    assert.equal(kept.profiles[0].model, 'gpt-new');
+    assert.equal(kept.profiles[0].keyConfigured, true);
+    assert.equal((await service.read(id)).apiKey, 'old-key');
+    assert.equal(values.get(`${MODEL_SECRET_ID}:${id}`), 'old-key');
+
+    await service.update(id, { name: 'B2', provider: 'OpenAI', protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-new', apiKey: 'new-key' });
+    assert.equal((await service.read(id)).apiKey, 'new-key');
+    assert.equal(values.get(`${MODEL_SECRET_ID}:${id}`), 'new-key');
+  });
+});
+
+test('remove() promotes another profile and deletes its secret', async () => {
+  await withService(async (service, _dataDir, values) => {
+    const first = await service.create(profileInput({ name: 'A' }));
+    const idA = first.profiles[0].id;
+    const second = await service.create(profileInput({ name: 'B', apiKey: 'key-b' }));
+    const idB = second.profiles.find(profile => profile.name === 'B')!.id;
+    await service.activate(idB);
+
+    const afterRemove = await service.remove(idB);
+    assert.equal(afterRemove.profiles.length, 1);
+    assert.equal(afterRemove.activeId, idA);
+    assert.equal(values.has(`${MODEL_SECRET_ID}:${idB}`), false);
+  });
+});
+
+test('removing the last profile falls back to Claude settings or missing', async () => {
+  await withService(async service => {
+    const created = await service.create(profileInput({ name: 'only' }));
+    const afterRemove = await service.remove(created.profiles[0].id);
+    assert.equal(afterRemove.profiles.length, 0);
+    assert.equal(afterRemove.activeId, '');
+    assert.notEqual(afterRemove.active.source, 'prototype');
+  });
+});
+
+test('a v2 file with an unknown activeId falls back to the first profile', async () => {
+  await withService(async (service, dataDir) => {
+    await writeFile(path.join(dataDir, 'model-config.json'), JSON.stringify({
+      version: 2, activeId: 'ghost',
+      profiles: [{ id: 'p1', name: 'P1', provider: 'p', protocol: 'openai-chat', baseUrl: 'https://example.test', model: 'm' }],
+    }));
+    const settings = await service.settings();
+    assert.equal(settings.activeId, 'p1');
+    assert.equal(settings.active.model, 'm');
+  });
+});
+
+test('save() updates the active profile for env import compatibility', async () => {
+  await withService(async (service, dataDir) => {
+    const created = await service.create(profileInput({ name: 'A', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: 'claude-x', apiKey: 'key-a' }));
+    const saved = await service.save({ provider: 'Gateway', protocol: 'openai-chat', baseUrl: 'https://gw.example', model: 'm2' }, 'key-new');
+    assert.equal(saved.id, created.profiles[0].id);
+    assert.equal(saved.protocol, 'openai-chat');
+    assert.equal(saved.model, 'm2');
+    assert.equal(saved.name, 'A');
+    const parsed = JSON.parse(await readFile(path.join(dataDir, 'model-config.json'), 'utf8')) as { version: number; activeId: string; profiles: unknown[] };
+    assert.equal(parsed.version, 2);
+    assert.equal(parsed.activeId, created.profiles[0].id);
+    assert.equal(parsed.profiles.length, 1);
+    assert.equal((await service.read()).apiKey, 'key-new');
+  });
+});
+
+test('save() creates and activates a profile when none exists', async () => {
+  await withService(async service => {
+    const saved = await service.save({ provider: 'p', baseUrl: 'https://example.test', model: 'm' }, 'secret');
+    assert.equal(saved.source, 'prototype');
+    assert.equal(saved.provider, 'p');
+    const settings = await service.settings();
+    assert.equal(settings.profiles.length, 1);
+    assert.equal(settings.activeId, settings.profiles[0].id);
+  });
 });
 
 test('test() sends an OpenAI Chat request for openai-chat protocol', async () => {
@@ -65,19 +189,47 @@ test('test() avoids duplicating /v1 when baseUrl already ends with it', async ()
   });
 });
 
-test('runtimeEnv() rejects openai-chat for the Claude engine', async () => {
+test('test() can use a saved profile id and its stored key', async () => {
   await withService(async service => {
-    await service.save({ provider: 'OpenAI', protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x' }, 'secret');
-    await assert.rejects(service.runtimeEnv(), /Claude 引擎仅支持 Anthropic Messages 协议/);
+    const created = await service.create(profileInput({ name: 'B', protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x', apiKey: 'stored-key' }));
+    const id = created.profiles[0].id;
+    const original = globalThis.fetch;
+    let captured: { url: string; headers: Record<string, string> } | undefined;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      captured = { url: String(input), headers: init?.headers as Record<string, string> };
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      const result = await service.test({ id });
+      assert.equal(result.connected, true);
+      assert.match(result.detail, /DeepSeek/);
+      assert.match(result.detail, /gpt-x/);
+    } finally { globalThis.fetch = original; }
+    assert.ok(captured);
+    assert.equal(captured.url, 'https://api.openai.com/v1/chat/completions');
+    assert.equal(captured.headers.authorization, 'Bearer stored-key');
   });
 });
 
-test('save() persists protocol and resolveModel() returns it', async () => {
-  await withService(async (service, dataDir) => {
-    await service.save({ provider: 'OpenAI', protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x' }, 'secret');
-    const resolved = await service.resolveModel();
-    assert.deepEqual(resolved, { protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x', apiKey: 'secret' });
-    assert.equal(JSON.parse(await readFile(path.join(dataDir, 'model-config.json'), 'utf8')).protocol, 'openai-chat');
+test('test() falls back to the active profile when fields are omitted', async () => {
+  await withService(async service => {
+    await service.create(profileInput({ protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: 'claude-x', apiKey: 'key-a' }));
+    const original = globalThis.fetch;
+    let url = '';
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+      url = String(input);
+      return new Response(JSON.stringify({ content: [{ type: 'text', text: 'OK' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try { assert.equal((await service.test()).connected, true); }
+    finally { globalThis.fetch = original; }
+    assert.equal(url, 'https://api.anthropic.com/v1/messages');
+  });
+});
+
+test('runtimeEnv() rejects openai-chat for the Claude engine', async () => {
+  await withService(async service => {
+    await service.create(profileInput({ protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x', apiKey: 'secret' }));
+    await assert.rejects(service.runtimeEnv(), /Claude 引擎仅支持 Anthropic Messages 协议/);
   });
 });
 

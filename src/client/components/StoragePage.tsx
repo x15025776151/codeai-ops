@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { StorageInfo, StorageMigrationResult } from '../../shared/storage.js';
 import { request } from '../api.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label, sectionTitle } from '../styles.js';
+import { DirectoryPickerModal } from './DirectoryPickerModal.js';
 
 export function StoragePage() {
   const { t } = useTranslation();
@@ -19,17 +20,6 @@ export function StoragePage() {
   useEffect(() => {
     void request<StorageInfo>('/api/v1/storage').then(setInfo).catch(reason => setLoadError(reason instanceof Error ? reason.message : String(reason)));
   }, []);
-
-  async function handlePick() {
-    setPicking(true);
-    setError('');
-    try {
-      const selected = await request<{ path: string } | undefined>('/api/v1/storage/pick-directory', { method: 'POST' });
-      if (selected?.path) setTargetDir(selected.path);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally { setPicking(false); }
-  }
 
   async function handleMigrate() {
     setBusy(true);
@@ -98,12 +88,20 @@ export function StoragePage() {
                 placeholder={t('ops.storage.targetPlaceholder')}
                 onChange={event => { setTargetDir(event.target.value); setConfirming(false); }}
               />
-              <button type="button" className={`${btnSecondary} shrink-0`} disabled={locked || picking || busy} onClick={() => void handlePick()}>
+              <button type="button" className={`${btnSecondary} shrink-0`} disabled={locked || picking || busy} onClick={() => setPicking(true)}>
                 <FolderOpen size={12} />
                 {t('ops.storage.pick')}
               </button>
             </div>
           </div>
+          {picking && (
+            <DirectoryPickerModal
+              title={t('ops.storage.pick')}
+              initialPath={targetDir.trim() || info?.dataDir}
+              onSelect={dir => { setTargetDir(dir); setPicking(false); }}
+              onClose={() => setPicking(false)}
+            />
+          )}
 
           {!confirming ? (
             <button type="button" className={btnPrimary} disabled={disabled} onClick={() => setConfirming(true)}>
