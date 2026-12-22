@@ -91,6 +91,29 @@ const runtimeSchema = <P extends RuntimeProviderId>(provider: P, defaultBasePath
   scheme: z.enum(['http', 'https']).default('http'), basePath: runtimeBasePath.default(defaultBasePath),
   auth: z.enum(['none', 'basic', 'bearer']).default('none'),
 }).strict();
+export const HTTP_METHODS = ['GET', 'POST'] as const;
+export type HttpMethod = typeof HTTP_METHODS[number];
+const httpPathPattern = z.string().trim().min(1).max(500)
+  .refine(value => value.startsWith('/'), '接口路径必须以 / 开头')
+  .refine(value => !/[?#\s\\]/.test(value), '接口路径不能包含 ?、#、空白或反斜杠')
+  .refine(value => !value.split('/').includes('..') && !/%2e/i.test(value), '接口路径不能包含 ..')
+  .refine(value => value === '/*' || !value.includes('*') || (value.endsWith('/*') && value.indexOf('*') === value.length - 1), '通配符只能写成末尾的 /*');
+const httpResourceInput = z.object({
+  kind: z.literal('http'),
+  name,
+  environment: environmentName.default(DEFAULT_ENVIRONMENT),
+  baseUrl: z.string().trim().url().max(2000)
+    .refine(value => /^https?:\/\//i.test(value), '接口地址必须是 http 或 https')
+    .refine(value => { try { const url = new URL(value); return !url.username && !url.password; } catch { return false; } }, '接口地址不能包含凭据'),
+  auth: z.enum(['none', 'bearer', 'cookie', 'basic']).default('none'),
+  headers: z.record(z.string().regex(/^[A-Za-z0-9-]{1,64}$/), z.string().max(1000)).optional(),
+  insecureTls: z.boolean().optional(),
+  caCert: z.string().trim().max(16384).optional(),
+  allowedMethods: z.array(z.enum(HTTP_METHODS)).min(1).max(2).default(['GET', 'POST'])
+    .refine(list => new Set(list).size === list.length, { message: '允许的方法不能重复' }),
+  allowedPaths: z.array(httpPathPattern).max(50).default([]),
+  docs: z.string().max(60_000).default(''),
+}).strict();
 export const resourceInput = z.union([
   z.object({ kind: z.literal('ssh'), ...target, fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/), logs: z.array(logEntry).max(20).default([]), units: z.array(z.string().regex(/^[a-zA-Z0-9_.@:-]+\.service$/)).max(20).default([]) }).strict(),
   z.object({ kind: z.literal('mysql'), ...sqlTarget }),
@@ -102,6 +125,7 @@ export const resourceInput = z.union([
   z.object({ kind: z.literal('kubernetes'), ...k8sTarget }).strict(),
   dockerSocketInput,
   dockerTcpInput,
+  httpResourceInput,
 ]);
 export const resourceRequest = z.object({ config: resourceInput, secret: z.string().min(1).max(8192).optional() }).strict();
 export const resourceValidationRequest = z.object({ config: resourceInput, secret: z.string().max(8192).optional() }).strict();
@@ -118,10 +142,10 @@ export const runFollowupInput = z.object({
   retryTurnId: z.string().trim().min(1).max(120).optional(),
 }).strict().refine(value => value.message !== undefined || value.retryTurnId !== undefined, { message: 'Enter a follow-up message' });
 export const REDIS_READ_COMMANDS = ['SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'GET', 'MGET', 'GETRANGE', 'TYPE', 'TTL', 'PTTL', 'STRLEN', 'EXISTS', 'HGET', 'HMGET', 'HLEN', 'LLEN', 'LRANGE', 'SCARD', 'SISMEMBER', 'ZCARD', 'ZSCORE', 'ZRANGE', 'XLEN', 'XRANGE', 'SLOWLOG', 'DBSIZE', 'MEMORY'] as const;
-export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'repo_symbols', 'repo_trace', 'repo_architecture', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'docker_status', 'docker_read'] as const;
+export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'repo_symbols', 'repo_trace', 'repo_architecture', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'docker_status', 'docker_read', 'http_doc', 'http_call'] as const;
 export const HOST_READ_RECIPES = ['processes', 'sockets', 'disk', 'memory', 'load', 'sysinfo', 'systemd_status', 'journal', 'docker_ps', 'docker_stats', 'docker_logs', 'http_probe', 'list_logs', 'tail_log', 'grep_log', 'journal_grep', 'docker_grep_logs', 'npu_smi'] as const;
 export const DATABASE_READ_SECTIONS = ['slow_queries', 'locks', 'activity', 'tables', 'indexes', 'transactions'] as const;
-export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(), repoId: z.string().trim().min(1).max(120).describe('Repository id or unique repository name from inventory; omit when only one repository is configured').optional(), argument: z.string().max(2048).optional(), pathGlob: z.string().trim().max(300).describe('Optional path glob filter for repo_search (e.g. relay/**/*.go)').optional(), regex: z.boolean().describe('For repo_search: treat argument as an extended regular expression').optional(), contextLines: z.number().int().min(0).max(3).describe('For repo_search: context lines around each match (0-3, default 0)').optional(), direction: z.enum(['inbound', 'outbound', 'both']).describe('For repo_trace: call graph direction (default both)').optional(), depth: z.number().int().min(1).max(5).describe('For repo_trace: call chain depth 1-5 (default 2)').optional() }).strict();
+export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(), repoId: z.string().trim().min(1).max(120).describe('Repository id or unique repository name from inventory; omit when only one repository is configured').optional(), argument: z.string().max(2048).optional(), pathGlob: z.string().trim().max(300).describe('Optional path glob filter for repo_search (e.g. relay/**/*.go)').optional(), regex: z.boolean().describe('For repo_search: treat argument as an extended regular expression').optional(), contextLines: z.number().int().min(0).max(3).describe('For repo_search: context lines around each match (0-3, default 0)').optional(), direction: z.enum(['inbound', 'outbound', 'both']).describe('For repo_trace: call graph direction (default both)').optional(), depth: z.number().int().min(1).max(5).describe('For repo_trace: call chain depth 1-5 (default 2)').optional(), method: z.enum(HTTP_METHODS).describe('For http_call: HTTP method; must be listed in the http resource allowedMethods').optional(), path: z.string().trim().max(1024).describe('For http_call: request path starting with / without query string; must match allowedPaths when configured').optional(), query: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number(), z.boolean()]))])).describe('For http_call: query parameters; array values repeat the key').optional(), body: z.record(z.string(), z.unknown()).describe('For http_call: JSON body (POST only)').optional() }).strict();
 /** 结构化输出的字段定义（zod 单一源），reportSchema 与其严格版输出契约共用。 */
 const findingFields = { title: z.string().max(200), cause: z.string().max(1800), confidence: z.enum(['low', 'medium', 'high']), evidenceIds: z.array(z.uuid()).max(24) };
 const findingOutputSchema = z.object(findingFields);

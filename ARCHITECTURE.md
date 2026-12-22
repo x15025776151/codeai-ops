@@ -36,8 +36,8 @@ CLIENT --> SH
 | 来源层 | 允许依赖 | 禁止依赖 |
 |--------|---------|---------|
 | `src/shared/**` | 相对路径 shared 内部；第三方仅 `zod` | `src/server/**`、`src/client/**`、其他第三方 |
-| `src/server/collectors/**` | `src/shared/**`、同目录、server 工具模块（`dbDiagnostics` / `sqlGuard` / `redisGuard` / `runtimeProviders` / `dockerClient` / `dockerConnection` / `kubernetesClient` / `repository`） | `routes/**`、`store.ts`、`runEvents.ts`、`projectLock.ts`、`main.ts`、`diagnosis.ts`、`src/client/**` |
-| `src/server/resourceKinds/**` | `src/shared/**`、`collectors/connection.ts`、`runtimeProviders.ts`、`dockerClient.ts`、`dockerConnection.ts`、`kubernetesClient.ts`、同目录 | `routes/**`、`store.ts`、`runEvents.ts`、`projectLock.ts`、`main.ts`、`diagnosis.ts`、`src/client/**` |
+| `src/server/collectors/**` | `src/shared/**`、同目录、server 工具模块（`dbDiagnostics` / `sqlGuard` / `redisGuard` / `runtimeProviders` / `dockerClient` / `dockerConnection` / `kubernetesClient` / `httpClient` / `repository`） | `routes/**`、`store.ts`、`runEvents.ts`、`projectLock.ts`、`main.ts`、`diagnosis.ts`、`src/client/**` |
+| `src/server/resourceKinds/**` | `src/shared/**`、`collectors/connection.ts`、`runtimeProviders.ts`、`dockerClient.ts`、`dockerConnection.ts`、`kubernetesClient.ts`、`httpClient.ts`、同目录 | `routes/**`、`store.ts`、`runEvents.ts`、`projectLock.ts`、`main.ts`、`diagnosis.ts`、`src/client/**` |
 | `src/server/routes/**` | `src/shared/**`、server 顶层服务模块、`routes/deps.ts`、`resourceKinds/index.ts`、`collectors/index.ts` | 其他 `routes/<other>.ts`、`collectors/<具体实现>.ts`、驱动库（`ssh2` / `pg` / `mysql2` / `mysql2/promise` / `ioredis`）、`src/client/**` |
 | `src/server` 顶层服务（除 `main.ts`） | `src/shared/**`、其他 server 顶层模块、`collectors/index.ts`、`resourceKinds/index.ts`、`scenarios.ts` | `routes/**`、`src/client/**` |
 | `src/server/main.ts`（装配根） | 任意 server 模块、`routes/**`、`src/shared/**` | `src/client/**` |

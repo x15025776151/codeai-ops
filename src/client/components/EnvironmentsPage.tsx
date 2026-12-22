@@ -8,6 +8,7 @@ import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label, textarea } from '../styles.js';
 import { DuplicateResourcePanel } from './DuplicateResourcePanel.js';
 import { DockerSshFields } from './DockerSshFields.js';
+import { HttpResourceFields } from './HttpResourceFields.js';
 import { RedisResourceFields } from './RedisResourceFields.js';
 
 const KIND_BADGE: Record<Resource['kind'], string> = {
@@ -18,6 +19,7 @@ const KIND_BADGE: Record<Resource['kind'], string> = {
   runtime: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400',
   kubernetes: 'bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400',
   docker: 'bg-cyan-50 text-cyan-600 dark:bg-cyan-500/10 dark:text-cyan-400',
+  http: 'bg-teal-50 text-teal-600 dark:bg-teal-500/10 dark:text-teal-400',
 };
 
 const VALIDATION_KEYS: Record<string, string> = {
@@ -88,7 +90,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                                 ? `${t('ops.environments.redisClusterTag')} · ${resource.seeds[0].host}:${resource.seeds[0].port}${resource.seeds.length > 1 ? ` +${resource.seeds.length - 1}` : ''}`
                                 : resource.kind === 'docker' && resource.transport === 'socket'
                                   ? `${resource.socketPath}${resource.ssh ? ` · ${resource.ssh.host}` : ''}`
-                                  : 'host' in resource ? `${resource.host}:${resource.port}` : ''} · {t('ops.common.connected')}
+                                  : resource.kind === 'http' ? resource.baseUrl : 'host' in resource ? `${resource.host}:${resource.port}` : ''} · {t('ops.common.connected')}
                             </small>
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
@@ -206,6 +208,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       <option value="runtime">{t('ops.environments.kindRuntime')}</option>
                       <option value="kubernetes">{t('ops.environments.kindKubernetes')}</option>
                       <option value="docker">{t('ops.environments.kindDocker')}</option>
+                      <option value="http">{t('ops.environments.kindHttp')}</option>
                     </select>
                     {ops.resourceKind === 'redis' && <RedisResourceFields ops={ops} cluster={redisCluster} />}
                     <div className="md:col-span-2">
@@ -224,8 +227,8 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                     </div>
 
                     <input aria-label={t('ops.environments.name')} className={`${input} ${dockerSocket ? 'md:col-span-2' : ''}`} placeholder={t('ops.environments.name')} value={ops.resourceName} onChange={event => ops.setResourceName(event.target.value)} required />
-                    {!dockerSocket && !redisCluster && <input aria-label={t('ops.environments.host')} className={input} placeholder={t('ops.environments.host')} value={ops.resourceHost} onChange={event => ops.setResourceHost(event.target.value)} required />}
-                    {!dockerSocket && (
+                    {!dockerSocket && !redisCluster && ops.resourceKind !== 'http' && <input aria-label={t('ops.environments.host')} className={input} placeholder={t('ops.environments.host')} value={ops.resourceHost} onChange={event => ops.setResourceHost(event.target.value)} required />}
+                    {!dockerSocket && ops.resourceKind !== 'http' && (
                       <div className={`grid gap-2.5 ${ops.resourceKind === 'docker' || redisCluster ? '' : 'grid-cols-[92px_minmax(0,1fr)]'}`}>
                         {!redisCluster && <input aria-label={t('ops.environments.port')} className={input} type="number" min="1" max="65535" value={ops.resourcePort} onChange={event => ops.setResourcePort(Number(event.target.value))} required />}
                         {ops.resourceKind !== 'kubernetes' && ops.resourceKind !== 'docker' && (
@@ -248,7 +251,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       </div>
                     )}
 
-                    {(ops.resourceKind !== 'runtime' || ops.resourceAuth !== 'none') && ops.resourceKind !== 'docker' && (
+                    {(ops.resourceKind !== 'runtime' || ops.resourceAuth !== 'none') && ops.resourceKind !== 'docker' && ops.resourceKind !== 'http' && (
                       <input
                         aria-label={t('ops.environments.secret')}
                         autoComplete="new-password"
@@ -406,6 +409,8 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
 
                         <p className={`${hint} md:col-span-2`}>{t('ops.environments.dockerHelp')}</p>
                       </>
+                    ) : ops.resourceKind === 'http' ? (
+                      <HttpResourceFields ops={ops} />
                     ) : (
                       <>
                         <label className={`${label} space-y-1.5 md:col-span-2`}>

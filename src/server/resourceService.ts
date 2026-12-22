@@ -19,7 +19,7 @@ export async function saveResource(
   }
   const oldSecret = current ? await secrets.get(current.id).catch(() => undefined) : undefined;
   const nextSecret = submittedSecret || oldSecret;
-  const requiresSecret = !(candidate.kind === 'runtime' && candidate.auth === 'none') && !(candidate.kind === 'docker' && !candidate.ssh);
+  const requiresSecret = !((candidate.kind === 'runtime' || candidate.kind === 'http') && candidate.auth === 'none') && !(candidate.kind === 'docker' && !candidate.ssh);
   if (requiresSecret && !nextSecret) throw new Error('请填写连接凭据');
   const originalResources = project.resources;
   const candidateProject: Project = {

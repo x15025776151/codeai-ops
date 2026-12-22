@@ -19,6 +19,7 @@ const fixtures: Resource[] = [
   { ...base, kind: 'runtime', host: '127.0.0.1', port: 6060, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none' },
   { ...base, kind: 'kubernetes', host: '127.0.0.1', port: 443, api: 'dashboard', scheme: 'https', basePath: '', namespace: 'default', workloads: [], logFiles: [] },
   { ...base, kind: 'docker', transport: 'socket', socketPath: '/var/run/docker.sock', containers: [], logFiles: [] },
+  { ...base, kind: 'http', baseUrl: 'https://metrics.example/api', auth: 'none', allowedMethods: ['GET', 'POST'], allowedPaths: [], docs: 'doc' },
 ];
 
 function resourceInputKinds(): string[] {
@@ -60,7 +61,7 @@ test('collectors have unique ids and descriptions', () => {
 test('remote collector routing covers each resource kind', () => {
   const expected: Array<[Resource['kind'], (typeof TOOL_OPERATIONS)[number]]> = [
     ['ssh', 'host_status'], ['mysql', 'database_status'], ['postgresql', 'database_status'],
-    ['redis', 'redis_status'], ['runtime', 'runtime_status'], ['kubernetes', 'k8s_status'], ['docker', 'docker_status'],
+    ['redis', 'redis_status'], ['runtime', 'runtime_status'], ['kubernetes', 'k8s_status'], ['docker', 'docker_status'], ['http', 'http_doc'],
   ];
   for (const [kind, operation] of expected) {
     const fixture = fixtures.find(resource => resource.kind === kind)!;

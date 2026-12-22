@@ -1,6 +1,7 @@
 import { DEFAULT_ENVIRONMENT, normalizeEnvironmentName, type Project, type Resource } from '../../shared/contracts.js';
 import type { SecretStore } from '../collectors/connection.js';
 import { dockerKind } from './docker.js';
+import { httpKind } from './http.js';
 import { kubernetesKind } from './kubernetes.js';
 import { postgresqlKind, mysqlKind } from './sql.js';
 import { redisKind } from './redis.js';
@@ -17,6 +18,7 @@ export const RESOURCE_KINDS: { [K in Resource['kind']]: ResourceKindModule<K> } 
   runtime: runtimeKind,
   kubernetes: kubernetesKind,
   docker: dockerKind,
+  http: httpKind,
 };
 
 export function resourceKind<K extends Resource['kind']>(kind: K): ResourceKindModule<K> {

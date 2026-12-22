@@ -58,12 +58,43 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [resourceDb, setResourceDb] = useState(0);
   const [resourceRedisMode, setResourceRedisMode] = useState<'standalone' | 'cluster'>('standalone');
   const [resourceRedisSeeds, setResourceRedisSeeds] = useState('');
+  const [httpBaseUrl, setHttpBaseUrl] = useState('');
+  const [httpAuth, setHttpAuth] = useState<'none' | 'bearer' | 'cookie' | 'basic'>('none');
+  const [httpHeaders, setHttpHeaders] = useState('');
+  const [httpAllowedMethods, setHttpAllowedMethods] = useState<Array<'GET' | 'POST'>>(['GET', 'POST']);
+  const [httpAllowedPaths, setHttpAllowedPaths] = useState('');
+  const [httpDocs, setHttpDocs] = useState('');
+  const [httpInsecureTls, setHttpInsecureTls] = useState(false);
+  const [httpCaCert, setHttpCaCert] = useState('');
   const [resourceValidation, setResourceValidation] = useState('');
   const [environmentFormProject, setEnvironmentFormProject] = useState('');
   const [editingResource, setEditingResource] = useState<Resource>();
   const [resourceGroup, setResourceGroup] = useState('');
 
   function buildConfig() {
+    if (resourceKind === 'http') {
+      let headers: Record<string, string> | undefined;
+      if (httpHeaders.trim()) {
+        let parsed: unknown;
+        try { parsed = JSON.parse(httpHeaders); }
+        catch { throw new Error('固定请求头必须是 JSON 字符串对象'); }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.values(parsed).some(value => typeof value !== 'string')) throw new Error('固定请求头必须是 JSON 字符串对象');
+        headers = parsed as Record<string, string>;
+      }
+      return {
+        kind: 'http' as const,
+        name: resourceName,
+        environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT,
+        baseUrl: httpBaseUrl.trim(),
+        auth: httpAuth,
+        ...(headers ? { headers } : {}),
+        ...(httpInsecureTls ? { insecureTls: true } : {}),
+        ...(httpCaCert.trim() ? { caCert: httpCaCert.trim() } : {}),
+        allowedMethods: httpAllowedMethods,
+        allowedPaths: httpAllowedPaths.split('\n').map(item => item.trim()).filter(Boolean),
+        docs: httpDocs,
+      };
+    }
     if (resourceKind === 'docker') {
       const common = {
         kind: 'docker' as const,
@@ -142,6 +173,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     setResourceApi(RESOURCE_FORM_DEFAULTS.api); setResourceLogFiles('');
     setResourceDockerTransport(RESOURCE_FORM_DEFAULTS.dockerTransport); setResourceSocketPath(DOCKER_DEFAULT_SOCKET_PATH); setResourceContainers('');
     setDockerSshEnabled(false); setDockerSshHost(''); setDockerSshPort(RESOURCE_DEFAULT_PORTS.ssh); setDockerSshUser(''); setDockerSshSecret(''); setDockerSshFingerprint('');
+    setHttpBaseUrl(''); setHttpAuth('none'); setHttpHeaders(''); setHttpAllowedMethods(['GET', 'POST']); setHttpAllowedPaths(''); setHttpDocs(''); setHttpInsecureTls(false); setHttpCaCert('');
     setResourceGroup('');
   }
   function editResource(resource: Resource) {
@@ -151,7 +183,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     if ('host' in resource) { setResourceHost(resource.host); setResourcePort(resource.port); }
     setResourceGroup(resource.environment ?? DEFAULT_ENVIRONMENT);
     setResourceUser('username' in resource ? resource.username ?? '' : '');
-    setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' || resource.kind === 'docker' ? '' : resource.via ?? '');
+    setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' || resource.kind === 'docker' || resource.kind === 'http' ? '' : resource.via ?? '');
     if (resource.kind === 'ssh') { setFingerprint(resource.fingerprint); setLogs(resource.logs.join('\n')); setUnits(resource.units.join(', ')); }
     if (resource.kind === 'mysql' || resource.kind === 'postgresql') setDatabase(resource.database);
     if (resource.kind === 'redis') {
@@ -184,6 +216,16 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       setResourceLogFiles((resource.logFiles ?? []).join('\n'));
       setDockerSshEnabled(Boolean(resource.ssh));
       if (resource.ssh) { setDockerSshHost(resource.ssh.host); setDockerSshPort(resource.ssh.port); setDockerSshUser(resource.ssh.username); setDockerSshFingerprint(resource.ssh.fingerprint); }
+    }
+    if (resource.kind === 'http') {
+      setHttpBaseUrl(resource.baseUrl);
+      setHttpAuth(resource.auth);
+      setHttpHeaders(resource.headers ? JSON.stringify(resource.headers, null, 2) : '');
+      setHttpAllowedMethods([...resource.allowedMethods]);
+      setHttpAllowedPaths(resource.allowedPaths.join('\n'));
+      setHttpDocs(resource.docs);
+      setHttpInsecureTls(resource.insecureTls === true);
+      setHttpCaCert(resource.caCert ?? '');
     }
     setResourceSecret(''); setDockerSshSecret(''); setResourceValidation('');
   }
@@ -245,6 +287,8 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     logs, setLogs, units, setUnits, via, setVia,
     database, setDatabase, resourceDb, setResourceDb,
     resourceRedisMode, setResourceRedisMode, resourceRedisSeeds, setResourceRedisSeeds,
+    httpBaseUrl, setHttpBaseUrl, httpAuth, setHttpAuth, httpHeaders, setHttpHeaders, httpAllowedMethods, setHttpAllowedMethods,
+    httpAllowedPaths, setHttpAllowedPaths, httpDocs, setHttpDocs, httpInsecureTls, setHttpInsecureTls, httpCaCert, setHttpCaCert,
     resourceValidation, setResourceValidation,
     environmentFormProject, setEnvironmentFormProject,
     editingResource,

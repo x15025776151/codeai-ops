@@ -19,6 +19,7 @@ const CATEGORY_STYLE: Record<TraceCategory, string> = {
   runtime: 'border-violet-200 text-violet-600 dark:border-violet-500/30 dark:text-violet-400',
   k8s: 'border-blue-200 text-blue-600 dark:border-blue-500/30 dark:text-blue-400',
   docker: 'border-cyan-200 text-cyan-600 dark:border-cyan-500/30 dark:text-cyan-400',
+  http: 'border-teal-200 text-teal-600 dark:border-teal-500/30 dark:text-teal-400',
   other: 'border-slate-200 text-slate-500 dark:border-slate-700/50 dark:text-slate-400',
 };
 
@@ -30,6 +31,7 @@ const CATEGORY_KEYS: Record<TraceCategory, string> = {
   runtime: 'categoryRuntime',
   k8s: 'categoryKubernetes',
   docker: 'categoryDocker',
+  http: 'categoryHttp',
   other: 'categoryOther',
 };
 
@@ -60,6 +62,8 @@ const OPERATION_KEYS: Record<string, string> = {
   k8s_read: 'opK8sRead',
   docker_status: 'opDockerStatus',
   docker_read: 'opDockerRead',
+  http_doc: 'opHttpDoc',
+  http_call: 'opHttpCall',
 };
 
 const ROW = 'flex min-h-[34px] items-center gap-2.5 border-b border-slate-100 px-2.5 py-1.5 text-[11px] last:border-b-0 dark:border-slate-700/40';

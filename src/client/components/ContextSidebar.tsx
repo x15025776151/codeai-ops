@@ -1,4 +1,4 @@
-import { Activity, CircleDot, Database, FolderGit2, Plus, Server, TerminalSquare, X } from 'lucide-react';
+import { Activity, CircleDot, Database, FolderGit2, Globe, Plus, Server, TerminalSquare, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { AgentEngineId, Resource, Run } from '../../shared/contracts.js';
 import type { OpsState } from '../useOpsApp.js';
@@ -11,6 +11,7 @@ function resourceIcon(kind: Resource['kind']) {
   if (kind === 'ssh') return <TerminalSquare size={13} />;
   if (kind === 'redis') return <CircleDot size={13} />;
   if (kind === 'runtime') return <Activity size={13} />;
+  if (kind === 'http') return <Globe size={13} />;
   return <Database size={13} />;
 }
 
@@ -200,7 +201,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
                 <small className="block truncate font-mono text-[9px] text-slate-400 dark:text-slate-500">
                   {resource.kind.toUpperCase()} · {resource.environment ?? 'default'} · {resource.kind === 'redis' && resource.mode === 'cluster'
                     ? `${t('ops.environments.redisClusterTag')} · ${resource.seeds[0].host}:${resource.seeds[0].port}${resource.seeds.length > 1 ? ` +${resource.seeds.length - 1}` : ''}`
-                    : (resource.kind === 'docker' && resource.transport === 'socket') ? resource.socketPath : 'host' in resource ? `${resource.host}:${resource.port}` : ''} · {t('ops.common.verified')}
+                    : (resource.kind === 'docker' && resource.transport === 'socket') ? resource.socketPath : resource.kind === 'http' ? resource.baseUrl : 'host' in resource ? `${resource.host}:${resource.port}` : ''} · {t('ops.common.verified')}
                 </small>
               </div>
             </div>
