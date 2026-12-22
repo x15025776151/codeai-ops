@@ -29,7 +29,6 @@ export function useOpsApp() {
   const activeEnvironment = diagnosis.run?.environment ?? diagnosis.environment;
   const environmentResources = (project?.resources ?? []).filter(resource => (resource.environment ?? DEFAULT_ENVIRONMENT) === activeEnvironment && resource.enabled !== false);
   const activeMode: RunMode = diagnosis.run ? (diagnosis.run.mode ?? 'incident') : model.mode;
-  const general = activeMode === 'general';
   const projectSessions = diagnosis.sessions.filter(item => item.projectId === proj.selected);
   const sessionPageCount = Math.max(1, Math.ceil(projectSessions.length / SESSION_PAGE_SIZE));
   const currentSessionPage = Math.min(diagnosis.sessionPage, sessionPageCount);
@@ -62,7 +61,7 @@ export function useOpsApp() {
     environment: diagnosis.environment, setEnvironment: diagnosis.setEnvironment, projectEnvironments: diagnosis.projectEnvironments, activeEnvironment, environmentResources,
     modelApiKey: model.modelApiKey, setModelApiKey: model.setModelApiKey, modelBusy: model.modelBusy, modelMessage: model.modelMessage,
     setModelMessage: model.setModelMessage, sessionPage: diagnosis.sessionPage, setSessionPage: diagnosis.setSessionPage,
-    project, activeMode, general,
+    project, activeMode,
     projectSessions, sessionPageCount, currentSessionPage, sessionItems,
     addRepository: proj.addRepository, pickRepositoryDirectory: proj.pickRepositoryDirectory, startDiagnosis: diagnosis.startDiagnosis,
     openRepositoryManagement: nav.openRepositoryManagement, removeResource: proj.removeResource, removeProject,

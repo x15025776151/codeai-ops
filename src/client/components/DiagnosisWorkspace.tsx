@@ -2,6 +2,7 @@ import { ArrowUpRight, ChevronDown, Download, FolderGit2, Loader2, MessageSquare
 import { useTranslation } from 'react-i18next';
 import { RUN_MODES, type ConversationTurn, type DiagnosticEvent, type Report } from '../../shared/contracts.js';
 import { CollectionTrace } from '../CollectionTrace.js';
+import { modeName, modeVariant } from '../modeCopy.js';
 import { CONTEXT_WINDOW_TOKENS, contextUsage, formatTokens } from '../trace.js';
 import { ContextSidebar } from './ContextSidebar.js';
 import type { OpsState } from '../useOpsApp.js';
@@ -18,7 +19,8 @@ const envSelect =
 
 export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
-  const general = ops.general;
+  const variant = modeVariant(ops.activeMode);
+  const modeLabel = modeName(ops.activeMode);
   const running = ops.run?.status === 'running';
   const usage = contextUsage(ops.events);
   const usagePct = Math.min(100, Math.round((usage.contextTokens / CONTEXT_WINDOW_TOKENS) * 100));
@@ -43,12 +45,12 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
             <Sparkles size={20} />
           </div>
           <div className="min-w-0">
-            <span className={eyebrow}>{general ? t('ops.diagnosis.introGeneralEyebrow') : t('ops.diagnosis.introEyebrow')}</span>
+            <span className={eyebrow}>{t(`ops.diagnosis.intro${variant}Eyebrow`)}</span>
             <h2 className="mt-1 text-lg font-semibold leading-snug text-slate-800 dark:text-slate-200">
-              {general ? t('ops.diagnosis.introGeneralTitle') : t('ops.diagnosis.introTitle')}
+              {t(`ops.diagnosis.intro${variant}Title`)}
             </h2>
             <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              {general ? t('ops.diagnosis.introGeneralBody') : t('ops.diagnosis.introBody')}
+              {t(`ops.diagnosis.intro${variant}Body`)}
             </p>
           </div>
         </section>
@@ -69,7 +71,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                         : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
                     }`}
                   >
-                    {item === 'incident' ? t('ops.diagnosis.modeIncident') : t('ops.diagnosis.modeGeneral')}
+                    {item === 'incident' ? t('ops.diagnosis.modeIncident') : item === 'data' ? t('ops.diagnosis.modeData') : t('ops.diagnosis.modeGeneral')}
                   </button>
                 ))}
               </div>
@@ -94,7 +96,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
               <p className={`${hint} mt-1.5`}>{t('ops.diagnosis.environmentHelp')}</p>
             )}
             <label htmlFor="symptom" className="mt-4 block text-xs font-medium text-slate-600 dark:text-slate-300">
-              {general ? t('ops.diagnosis.symptomLabelGeneral') : t('ops.diagnosis.symptomLabel')}
+              {t(`ops.diagnosis.symptomLabel${variant}`)}
             </label>
             <textarea
               id="symptom"
@@ -102,7 +104,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
               required
               minLength={5}
               maxLength={4000}
-              placeholder={general ? t('ops.diagnosis.symptomPlaceholderGeneral') : t('ops.diagnosis.symptomPlaceholder')}
+              placeholder={t(`ops.diagnosis.symptomPlaceholder${variant}`)}
               value={ops.symptom}
               onChange={event => ops.setSymptom(event.target.value)}
             />
@@ -111,14 +113,14 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                 <input type="checkbox" className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-blue-600" checked={ops.modelConsent} onChange={event => ops.setModelConsent(event.target.checked)} />
                 <span>
                   {t('ops.diagnosis.consent', {
-                    noun: general ? t('ops.diagnosis.consentNounGeneral') : t('ops.diagnosis.consentNounIncident'),
-                    engine: general ? t('ops.diagnosis.consentEngineGeneral') : t('ops.diagnosis.consentEngineIncident'),
+                    noun: t(`ops.diagnosis.consentNoun${modeLabel}`),
+                    engine: t(`ops.diagnosis.consentEngine${modeLabel}`),
                   })}
                 </span>
               </label>
               <button className={`${btnPrimary} h-9 shrink-0`} disabled={!ops.project || !ops.modelConsent || ops.busy}>
                 <Play size={13} />
-                {general ? t('ops.diagnosis.startGeneral') : t('ops.diagnosis.start')}
+                {t(`ops.diagnosis.start${variant}`)}
               </button>
             </div>
           </form>
@@ -153,7 +155,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
           <section className={`${card} p-4`}>
             <div className="flex items-center justify-between gap-3">
               <div>
-                <span className={eyebrow}>{general ? t('ops.diagnosis.conversationGeneralEyebrow') : t('ops.diagnosis.conversationEyebrow')}</span>
+                <span className={eyebrow}>{t(`ops.diagnosis.conversation${variant}Eyebrow`)}</span>
                 <h2 className={`${sectionTitle} mt-0.5`}>{t('ops.diagnosis.conversationTitle')}</h2>
               </div>
               <div className="flex items-center">
@@ -201,7 +203,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                   <div className="flex items-center gap-1.5">
                     <span className={`flex items-center gap-1.5 text-[10px] font-medium ${failed ? 'text-red-600 dark:text-red-400' : 'text-blue-600 dark:text-blue-400'}`}>
                       <MessageSquare size={11} />
-                      {turn.role === 'user' ? t('ops.diagnosis.you') : general ? t('ops.diagnosis.agentGeneral') : t('ops.diagnosis.agent')}
+                      {turn.role === 'user' ? t('ops.diagnosis.you') : t(`ops.diagnosis.agent${variant}`)}
                     </span>
                     <time className="ml-auto font-mono text-[10px] text-slate-400 dark:text-slate-500" dateTime={turn.at} title={new Date(turn.at).toLocaleString()}>
                       {new Date(turn.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -264,7 +266,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                       </div>
                       {turn.report.gaps.length > 0 && (
                         <div className={`${cardMuted} mt-2 p-3`}>
-                          <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{general ? t('ops.diagnosis.gapsGeneral') : t('ops.diagnosis.gaps')}</h3>
+                          <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t(`ops.diagnosis.gaps${variant}`)}</h3>
                           {turn.report.gaps.map((text, index) => <p key={index} className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">{text}</p>)}
                         </div>
                       )}
@@ -279,7 +281,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                       </div>
                       {turn.report.changeDrafts.length > 0 && (
                         <div className={`${cardMuted} mt-2 p-3`}>
-                          <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{general ? t('ops.diagnosis.draftsGeneral') : t('ops.diagnosis.drafts')}</h3>
+                          <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t(`ops.diagnosis.drafts${variant}`)}</h3>
                           {turn.report.changeDrafts.map((item, index) => typeof item === 'string' ? (
                             <pre key={index} className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-white p-2 font-mono text-[10px] leading-relaxed text-slate-600 dark:border-slate-700/40 dark:bg-obsidian-800 dark:text-slate-300">{item}</pre>
                           ) : (
@@ -312,7 +314,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                   className={`${textarea} min-h-20`}
                   value={ops.followup}
                   onChange={event => ops.setFollowup(event.target.value)}
-                  placeholder={general ? t('ops.diagnosis.followupPlaceholderGeneral') : t('ops.diagnosis.followupPlaceholder')}
+                  placeholder={t(`ops.diagnosis.followupPlaceholder${variant}`)}
                   maxLength={4000}
                   required
                 />
@@ -322,7 +324,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
           </section>
         ) : null}
 
-        <CollectionTrace events={ops.events} resources={ops.environmentResources} running={running} general={general} />
+        <CollectionTrace events={ops.events} resources={ops.environmentResources} running={running} mode={ops.activeMode} />
       </div>
 
       <ContextSidebar ops={ops} />

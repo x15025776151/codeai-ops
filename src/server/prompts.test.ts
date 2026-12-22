@@ -62,6 +62,17 @@ test('general mode offers Docker read-only tools', () => {
   assert.match(agentSystemPrompt('general'), /docker_status\/docker_read/);
 });
 
+test('data mode is a read-only SQL query analyst that aggregates and never guesses from truncated rows', () => {
+  const system = agentSystemPrompt('data');
+  assert.match(system, /read-only data analyst/i);
+  assert.doesNotMatch(system, /incident diagnostic assistant/i);
+  assert.match(system, /aggregate in SQL|Aggregate inside SQL/i);
+  assert.match(system, /truncated/i);
+  assert.match(system, /leave changeDrafts as an empty array/);
+  assert.match(system, /sql_query/);
+  assert.match(toolPolicyGuide(), /never infer totals from rows marked truncated/i);
+});
+
 test('general mode guides the agent to browse, search with filters and use git history operations', () => {
   const system = agentSystemPrompt('general');
   for (const marker of ['repo_list', 'pathGlob', 'regex=true', 'repo_log', 'repo_show', 'repo_blame', 'repo_symbols', 'repo_trace', 'repo_architecture']) assert.match(system, new RegExp(marker), marker);

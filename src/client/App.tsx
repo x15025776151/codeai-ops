@@ -55,7 +55,7 @@ function Workspace() {
 
   const eyebrow = ops.showModelSettings || ops.section !== 'diagnosis'
     ? t('ops.header.opsEyebrow')
-    : ops.general ? t('ops.header.generalEyebrow') : t('ops.header.incidentEyebrow');
+    : ops.activeMode === 'incident' ? t('ops.header.incidentEyebrow') : ops.activeMode === 'data' ? t('ops.header.dataEyebrow') : t('ops.header.generalEyebrow');
   const title = ops.showModelSettings
     ? t('ops.header.modelSettingsTitle')
     : ops.section === 'repositories'
@@ -66,7 +66,7 @@ function Workspace() {
           ? t('ops.header.transferTitle')
           : ops.section === 'storage'
             ? t('ops.header.storageTitle')
-            : ops.general ? t('ops.header.generalTitle') : t('ops.header.incidentTitle');
+            : ops.activeMode === 'incident' ? t('ops.header.incidentTitle') : ops.activeMode === 'data' ? t('ops.header.dataTitle') : t('ops.header.generalTitle');
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-800 selection:bg-blue-100 selection:text-blue-900 dark:bg-obsidian-950 dark:text-slate-200 dark:selection:bg-blue-500/30 dark:selection:text-slate-100">

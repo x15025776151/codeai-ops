@@ -56,7 +56,23 @@ const GENERAL: ScenarioSpec = {
   failureFallback: '分析失败。请检查引擎认证、网络及报告格式。',
 };
 
-export const SCENARIOS: Record<RunMode, ScenarioSpec> = { incident: INCIDENT, general: GENERAL };
+const DATA: ScenarioSpec = {
+  id: 'data',
+  role: 'You are a read-only data analyst. Use only the collect tool. Answer business data questions by querying the configured databases with SQL; consult repository code or project knowledge only to confirm table, field or metric definitions.',
+  initialStrategy: 'Start with inventory to locate the database resource. Learn the schema first (SHOW TABLES and information_schema.columns, database_read tables for table sizes), then write SQL. Aggregate inside SQL (COUNT/SUM/GROUP BY/date buckets) rather than fetching raw rows. Read repository code only when table or metric meaning cannot be determined from the schema and project knowledge.',
+  followupLead: 'Continue the existing read-only data conversation.',
+  followupRules: 'Reuse prior queries, definitions and results as context. Issue fresh SQL when the follow-up changes metrics, filters or time range, or when existing evidence cannot answer the question.',
+  modeRules: 'Answer with numbers, not process descriptions. If a query result is marked truncated or hits the 15s timeout, do not guess: aggregate more in SQL, narrow the time range, page with ORDER BY + LIMIT/OFFSET, or split the question into several queries and combine the partial results. Use plain COUNT(*) first when a dataset may be large. State the definitions and assumptions you used (time range, filters, deduplication, units) in summary and gaps. Never SELECT * from a large table. Do not propose code or schema changes unless explicitly asked.',
+  reportMeaning: 'Fill summary with the direct answer (key numbers first, then the definitions used). Fill findings[].cause with one concrete number conclusion each and cite the evidence that supports it; put definitions, assumptions and unconfirmed items in gaps; put optional refinement queries in nextSteps; leave changeDrafts as an empty array.',
+  followupClosing: 'Answer with updated numbers and state any changed definitions or assumptions.',
+  subject: 'Data question',
+  originalLabel: 'question',
+  turnLabel: '查询',
+  failurePlaceholder: '本轮查询失败',
+  failureFallback: '查询失败。请检查数据库连接、只读账号权限与报告格式。',
+};
+
+export const SCENARIOS: Record<RunMode, ScenarioSpec> = { incident: INCIDENT, general: GENERAL, data: DATA };
 
 export function scenarioFor(mode: RunMode): ScenarioSpec {
   return SCENARIOS[mode] ?? INCIDENT;

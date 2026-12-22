@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronRight, Loader2, Minus, X } from 'lucide-react';
-import type { DiagnosticEvent, Resource } from '../shared/contracts.js';
+import type { DiagnosticEvent, Resource, RunMode } from '../shared/contracts.js';
+import { modeVariant } from './modeCopy.js';
 import {
   buildTrace, formatDuration, groupTrace, oneLine, operationMeta,
   type TraceAction, type TraceCategory, type TraceGroup,
@@ -65,11 +66,11 @@ const ROW = 'flex min-h-[34px] items-center gap-2.5 border-b border-slate-100 px
 
 const BADGE = 'flex h-5 w-[64px] shrink-0 items-center justify-center rounded-md border font-mono text-[8px] tracking-wide';
 
-export function CollectionTrace({ events, resources, running, general }: {
+export function CollectionTrace({ events, resources, running, mode }: {
   events: DiagnosticEvent[];
   resources: Resource[];
   running: boolean;
-  general: boolean;
+  mode: RunMode;
 }) {
   const { t } = useTranslation();
   const rows = groupTrace(buildTrace(events, running));
@@ -133,7 +134,7 @@ export function CollectionTrace({ events, resources, running, general }: {
     )}
     {!rows.length
       ? <div className={`${card} border-dashed px-4 py-6 text-center text-[11px] text-slate-400 dark:text-slate-500`}>
-          {general ? t('ops.trace.emptyGeneral') : t('ops.trace.empty')}
+          {t(`ops.trace.empty${modeVariant(mode)}`)}
         </div>
       : <>
         <div ref={scroller} onScroll={handleScroll} className={`${card} max-h-[min(60vh,560px)] overflow-y-auto`}>

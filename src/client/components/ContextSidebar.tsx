@@ -2,6 +2,7 @@ import { Activity, CircleDot, Database, FolderGit2, Plus, Server, TerminalSquare
 import { useTranslation } from 'react-i18next';
 import type { AgentEngineId, Resource, Run } from '../../shared/contracts.js';
 import type { OpsState } from '../useOpsApp.js';
+import { modeName, modeVariant } from '../modeCopy.js';
 import { formatTokens } from '../trace.js';
 import { Pager } from './Pager.js';
 import { btnSecondary, card, eyebrow, hint, input, sectionTitle } from '../styles.js';
@@ -15,7 +16,7 @@ function resourceIcon(kind: Resource['kind']) {
 
 export function ContextSidebar({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
-  const general = ops.general;
+  const variant = modeVariant(ops.activeMode);
   const running = ops.run?.status === 'running';
   const statusLabel = (status: Run['status']) =>
     status === 'running' ? t('ops.context.statusRunning')
@@ -29,7 +30,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
         <div className="flex items-center justify-between gap-2">
           <div>
             <span className={eyebrow}>{t('ops.context.activeProject')}</span>
-            <h2 className={`${sectionTitle} mt-0.5`}>{general ? t('ops.context.repoTitleGeneral') : t('ops.context.repoTitle')}</h2>
+            <h2 className={`${sectionTitle} mt-0.5`}>{t(`ops.context.repoTitle${variant}`)}</h2>
           </div>
           <span className="flex items-center gap-1.5 font-mono text-[9px] text-slate-400 dark:text-slate-500">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
@@ -74,7 +75,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
           </div>
         ) : (
           <p className="mt-2 rounded-lg border border-dashed border-slate-200 px-3 py-2.5 text-[10px] leading-relaxed text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
-            {general ? t('ops.context.repositoryGeneralEmpty') : t('ops.context.repositoryEmpty')}
+            {t(`ops.context.repository${variant}Empty`)}
           </p>
         )}
 
@@ -84,7 +85,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
         </button>
 
         <label className="mt-4 block text-[10px] text-slate-500 dark:text-slate-400" htmlFor="engine">
-          {general ? t('ops.context.engineGeneral') : t('ops.context.engine')}
+          {t(`ops.context.engine${variant}`)}
         </label>
         <select
           id="engine"
@@ -98,7 +99,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
         </select>
         <p className={`${hint} mt-1.5`}>
           {ops.run
-            ? t('ops.context.engineBound', { noun: general ? t('ops.context.engineBoundNounGeneral') : t('ops.context.engineBoundNoun') })
+            ? t('ops.context.engineBound', { noun: t(`ops.context.engineBoundNoun${variant}`) })
             : ops.engine === 'codeai'
               ? t('ops.context.engineCodeaiHint')
               : t('ops.context.engineDefault', { engine: ops.engineDefault === 'codeai' ? t('ops.context.engineCodeai') : t('ops.context.engineClaude') })}
@@ -107,10 +108,10 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
 
       <section className={`${card} p-4`}>
         <div className="flex items-center justify-between gap-2">
-          <h2 className={sectionTitle}>{general ? t('ops.context.sessionsGeneral') : t('ops.context.sessions')}</h2>
+          <h2 className={sectionTitle}>{t(`ops.context.sessions${variant}`)}</h2>
           <button type="button" className={`${btnSecondary} px-2 py-1`} disabled={running} onClick={ops.newConversation}>
             <Plus size={11} />
-            {general ? t('ops.context.newSessionGeneral') : t('ops.context.newSession')}
+            {t(`ops.context.newSession${variant}`)}
           </button>
         </div>
 
@@ -132,7 +133,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
               >
                 <b className="block truncate text-xs font-medium text-slate-700 dark:text-slate-200">{item.symptom}</b>
                 <small className="mt-1 block text-[10px] text-slate-400 dark:text-slate-500">
-                  {new Date(item.createdAt).toLocaleString()} · {item.mode === 'general' ? t('ops.context.sessionModeGeneral') : t('ops.context.sessionModeIncident')} · {item.environment ?? 'default'} · {statusLabel(item.status)}
+                  {new Date(item.createdAt).toLocaleString()} · {t(`ops.context.sessionMode${modeName(item.mode ?? 'incident')}`)} · {item.environment ?? 'default'} · {statusLabel(item.status)}
                 </small>
                 {(item.usage.inputTokens + item.usage.outputTokens + item.usage.cacheReadTokens + item.usage.cacheWriteTokens) > 0 && (
                   <small className="mt-0.5 block font-mono text-[9px] text-slate-400 dark:text-slate-500">
@@ -160,7 +161,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
         <Pager page={ops.currentSessionPage} pageCount={ops.sessionPageCount} total={ops.projectSessions.length} onChange={ops.setSessionPage} />
         {!ops.projectSessions.length && (
           <p className="mt-2 rounded-lg border border-dashed border-slate-200 px-3 py-2.5 text-[10px] text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
-            {t('ops.context.noSessions', { noun: general ? t('ops.context.noSessionsNounGeneral') : t('ops.context.noSessionsNoun') })}
+            {t('ops.context.noSessions', { noun: t(`ops.context.noSessionsNoun${variant}`) })}
           </p>
         )}
       </section>
