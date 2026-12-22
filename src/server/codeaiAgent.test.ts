@@ -9,7 +9,6 @@ import type { ModelProviderResolver } from '@codeai/agent-runtime';
 import { CodeAIDiagnosticAgent, opsModelResolver, type OpsModelSettings } from './codeaiAgent.js';
 import { parseReportJson } from './reportJson.js';
 import type { ToolInput } from '../shared/contracts.js';
-import type { SkillCall } from './skillRuntime.js';
 
 const report = { summary: '连接池耗尽', findings: [{ title: '连接池耗尽', cause: '连接池耗尽', confidence: 'high', evidenceIds: [] }], gaps: [], nextSteps: [], changeDrafts: [] };
 /** 注入模型解析器的测试不读「模型设置」，读了就说明装配顺序错了。 */
@@ -215,7 +214,7 @@ test('model resolver surfaces a missing API key', async () => {
   await assert.rejects(opsModelResolver({ resolveModel: async () => { throw new Error('模型 API Key 尚未配置'); } }).resolve({}), /API Key/);
 });
 
-test('codeai engine injects the caller system prompt and exposes skill tools to the model', async () => {
+test('codeai engine injects the caller system prompt and exposes only the ops_collect tool to the model', async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'ops-codeai-'));
   let system = '';
   let toolNames: string[] = [];
@@ -236,29 +235,14 @@ test('codeai engine injects the caller system prompt and exposes skill tools to 
       async resolve() { return { ref: { provider, model: 'test-model', contextWindow: 200_000, maxOutputTokens: 32_000 }, tier: null, compactThreshold: 0.95 }; },
     });
     await agent.run({
-      prompt: '使用 demo-metrics 技能', collect: async () => '', signal: new AbortController().signal, cwd: home,
-      skill: async () => '<skill name="demo-metrics">ok</skill>',
+      prompt: '订单接口超时', collect: async () => '', signal: new AbortController().signal, cwd: home,
       context: { mode: 'incident', systemPrompt: 'OPS_SYSTEM_PROMPT_SENTINEL' },
     });
     assert.match(system, /OPS_SYSTEM_PROMPT_SENTINEL/);
     assert.doesNotMatch(system, /Read \/ Write \/ Edit/);
-    assert.ok(toolNames.includes('ops_skill_load'));
-    assert.ok(toolNames.includes('ops_skill_http'));
+    assert.ok(toolNames.includes('ops_collect'));
+    assert.ok(toolNames.every(name => !name.startsWith('ops_skill_')));
   } finally { await rm(home, { recursive: true, force: true }); }
-});
-
-test('codeai engine routes ops_skill_load to the skill callback', async () => {
-  const calls: SkillCall[] = [];
-  await withAgent([
-    { toolCalls: [{ name: 'ops_skill_load', input: { skill: 'demo-metrics' } }] },
-    { toolCalls: [{ name: 'StructuredOutput', input: report }] },
-  ], async (agent, home) => {
-    await agent.run({
-      prompt: '使用 demo-metrics 技能', collect: async () => '', signal: new AbortController().signal, cwd: home,
-      skill: async call => { calls.push(call); return '<skill name="demo-metrics">ok</skill>'; },
-    });
-    assert.deepEqual(calls, [{ type: 'load', skill: 'demo-metrics' }]);
-  });
 });
 
 test('report JSON is read from fenced or annotated replies', () => {

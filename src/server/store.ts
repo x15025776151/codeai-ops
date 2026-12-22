@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
-import { DEFAULT_ENVIRONMENT, normalizeEnvironmentName, type Project, type Repository, type Resource, type Run, type RunSummary, type Skill } from '../shared/contracts.js';
+import { DEFAULT_ENVIRONMENT, normalizeEnvironmentName, type Project, type Repository, type Resource, type Run, type RunSummary } from '../shared/contracts.js';
 import { sumUsage } from '../shared/usage.js';
 import { appendEvent, restoreConversation } from './diagnosis.js';
 import { log } from './log.js';
@@ -38,8 +38,9 @@ function migrateProject(raw: LegacyProject): Project | undefined {
     ? rawRepositories.map(migrateRepository)
     : legacyPath ? [makeRepository({ name: raw.name, ...(legacyCommit ? { productionCommits: { [DEFAULT_ENVIRONMENT]: legacyCommit } } : {}) }, legacyPath)] : [];
   const resources = (rawResources ?? []).map(resource => normalizeResource(resource as Resource));
-  const skillBindings = rest.skillBindings?.map(binding => ({ ...binding, environment: normalizeEnvironmentName(binding.environment) }));
-  return { ...rest, resources, repositories, ...(skillBindings ? { skillBindings } : {}) };
+  const project = { ...rest, resources, repositories } as Project & { skillBindings?: unknown };
+  delete project.skillBindings;
+  return project;
 }
 
 export function runSummary(run: Run): RunSummary {
@@ -57,14 +58,13 @@ export function createStore({ getDataDir, isTestProject }: OpsStoreDeps) {
   const projects = new Map<string, Project>();
   const runs = new Map<string, Run>();
   const evaluations = new Map<string, Run>();
-  const skills = new Map<string, Skill>();
   let persistQueue = Promise.resolve();
 
   async function persist() {
     const persisted = [...runs.values()].filter(run => !isTestProject(run.projectId));
     const kept = persisted.slice(-MAX_PERSISTED_RUNS);
     if (persisted.length > kept.length) log('warn', 'persist.trim', { dropped: persisted.length - kept.length, kept: kept.length });
-    const payload = JSON.stringify({ version: STATE_VERSION, projects: [...projects.values()].filter(project => !isTestProject(project.id)), runs: kept, evaluations: [...evaluations.values()].slice(0, 100), skills: [...skills.values()] });
+    const payload = JSON.stringify({ version: STATE_VERSION, projects: [...projects.values()].filter(project => !isTestProject(project.id)), runs: kept, evaluations: [...evaluations.values()].slice(0, 100) });
     const dir = getDataDir();
     const write = async () => {
       await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -85,7 +85,7 @@ export function createStore({ getDataDir, isTestProject }: OpsStoreDeps) {
     const dir = getDataDir();
     await mkdir(dir, { recursive: true, mode: 0o700 });
     try {
-      const state = JSON.parse(await readFile(path.join(dir, 'state.json'), 'utf8')) as { version?: number; projects: LegacyProject[]; runs: Run[]; evaluations?: Run[]; skills?: Skill[] };
+      const state = JSON.parse(await readFile(path.join(dir, 'state.json'), 'utf8')) as { version?: number; projects: LegacyProject[]; runs: Run[]; evaluations?: Run[] };
       for (const raw of state.projects) {
         const project = migrateProject(raw);
         if (!project) continue;
@@ -108,7 +108,6 @@ export function createStore({ getDataDir, isTestProject }: OpsStoreDeps) {
         runs.set(run.id, run);
       }
       for (const run of state.evaluations ?? []) evaluations.set(run.id, run);
-      for (const skill of state.skills ?? []) skills.set(skill.id, skill);
     } catch { /* first run */ }
   }
 
@@ -116,5 +115,5 @@ export function createStore({ getDataDir, isTestProject }: OpsStoreDeps) {
     await persistQueue;
   }
 
-  return { projects, runs, evaluations, skills, persist, restore, flush };
+  return { projects, runs, evaluations, persist, restore, flush };
 }

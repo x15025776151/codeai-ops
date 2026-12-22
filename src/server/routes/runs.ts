@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_ENVIRONMENT, MAX_RUN_TURNS, isRepositoryEnabled, isSkillBindingEnabled, runFollowupInput, runInput, type Project, type Run, type RunStatus } from '../../shared/contracts.js';
+import { DEFAULT_ENVIRONMENT, MAX_RUN_TURNS, isRepositoryEnabled, runFollowupInput, runInput, type Project, type Run, type RunStatus } from '../../shared/contracts.js';
 import { claudeAgent } from '../agent.js';
 import { CodeAIDiagnosticAgent } from '../codeaiAgent.js';
 import { appendEvent, diagnose, eventTime, restoreConversation } from '../diagnosis.js';
@@ -14,7 +14,7 @@ import type { RouteDeps } from './deps.js';
 /** 诊断会话路由：创建、追问/重试、取消、SSE 事件流、导出与删除。 */
 export function registerRunRoutes(deps: RouteDeps) {
   const { app, store, persist, secrets, controllers, projectLock, runEvents } = deps;
-  const { projects, runs, evaluations, skills } = store;
+  const { projects, runs, evaluations } = store;
   const projectIsBusy = (projectId: string) => projectLock.isBusy(projectId);
 
   function modelProblem(engine: string) {
@@ -38,7 +38,7 @@ export function registerRunRoutes(deps: RouteDeps) {
     void diagnose(run, project, agent, secrets, controller.signal, event => {
       runEvents.publish(run, event);
       if (event.type === 'turn') void persist().catch(() => undefined);
-    }, userMessage, followup, skills).then(async status => {
+    }, userMessage, followup).then(async status => {
       run.status = status;
       if (status === 'completed' && run.scenarioId) run.evaluation = await deps.environment().evaluate(run);
       finish(run, status);
@@ -90,8 +90,7 @@ export function registerRunRoutes(deps: RouteDeps) {
       const engine = input.engine ?? deps.defaultEngine;
       const mode = input.mode ?? 'incident';
       const selectedEnvironment = input.environment;
-      const hasSkills = (project.skillBindings ?? []).some(binding => binding.environment === selectedEnvironment && isSkillBindingEnabled(binding) && skills.has(binding.skillId));
-      if (selectedEnvironment !== DEFAULT_ENVIRONMENT && !hasSkills && !project.resources.some(resource => resource.environment === selectedEnvironment)) {
+      if (selectedEnvironment !== DEFAULT_ENVIRONMENT && !project.resources.some(resource => resource.environment === selectedEnvironment)) {
         res.status(400).json({ error: '所选资源组不存在' }); return;
       }
       if (input.scenarioId && mode !== 'incident') { res.status(400).json({ error: 'Scenarios require incident mode' }); return; }

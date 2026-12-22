@@ -5,16 +5,15 @@ import type { ModelProtocol } from '../shared/modelConfig.js';
 import { log } from './log.js';
 import { agentSystemPrompt } from './prompts.js';
 import { parseReportJson } from './reportJson.js';
-import { REPORT_OUTPUT_JSON_SCHEMA, SKILL_HTTP_JSON_SCHEMA, SKILL_HTTP_TOOL_NAME, SKILL_LOAD_JSON_SCHEMA, SKILL_LOAD_TOOL_NAME, TOOL_INPUT_JSON_SCHEMA, skillHttpInput, skillLoadInput, toolInput, type ToolInput } from '../shared/contracts.js';
+import { REPORT_OUTPUT_JSON_SCHEMA, TOOL_INPUT_JSON_SCHEMA, toolInput, type ToolInput } from '../shared/contracts.js';
 import { toolDescription } from './collectors/index.js';
-import type { SkillCall } from './skillRuntime.js';
 
 /** 运行时 0.7.0 `host/structuredOutput.ts` 的终止工具名（包入口没有导出这个常量）。 */
 const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
 /** 模型只吐文本没收尾时，同会话续跑要求补交结构化报告。 */
 const REPORT_REPAIR_PROMPT = '你刚才没有调用 StructuredOutput 工具，只输出了文本。请立即调用 StructuredOutput 工具一次，按它的 input schema 提交完整的最终报告对象（summary / findings（每条含 title） / gaps / nextSteps / changeDrafts），不要输出其他文本。';
 /** 这些工具的失败已走各自上报路径（collect 回调 / headlessRun 错误），不作为权限拒绝上报。 */
-const ALLOWED_TOOL_NAMES = new Set(['ops_collect', SKILL_LOAD_TOOL_NAME, SKILL_HTTP_TOOL_NAME, STRUCTURED_OUTPUT_TOOL]);
+const ALLOWED_TOOL_NAMES = new Set(['ops_collect', STRUCTURED_OUTPUT_TOOL]);
 /** 与运行时默认解析器（`defaults/modelResolver.ts`）相同的保守值：这里没有 providers.json 可读。 */
 const CONTEXT_WINDOW = 200_000;
 const MAX_OUTPUT_TOKENS = 32_000;
@@ -55,7 +54,6 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
   private readonly host: AgentHost;
   /** 按会话 id 路由采集器：同一实例并发运行时各轮互不覆盖。 */
   private readonly collectors = new Map<string, (input: ToolInput) => Promise<string>>();
-  private readonly skillCallers = new Map<string, (input: SkillCall) => Promise<string>>();
 
   constructor(home: string, settings: OpsModelSettings, model: ModelProviderResolver = opsModelResolver(settings)) {
     const defaults = createDefaultHostDeps({ home });
@@ -75,28 +73,6 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
             } catch (error) { return { content: `Collection failed: ${error instanceof Error ? error.message : 'unknown error'}`, isError: true }; }
           },
         },
-        {
-          name: SKILL_LOAD_TOOL_NAME, description: 'Load an environment skill (SKILL.md) and its environment binding JSON. Only skills bound to the selected environment are available.', inputSchema: SKILL_LOAD_JSON_SCHEMA, readOnly: true,
-          execute: async (input: Record<string, unknown>, ctx: { sessionId: string }) => {
-            const parsed = skillLoadInput.safeParse(input);
-            if (!parsed.success) return { content: 'Invalid skill name', isError: true };
-            const caller = this.skillCallers.get(ctx.sessionId);
-            if (!caller) return { content: 'No skills are bound to this environment', isError: true };
-            try { return { content: await caller({ type: 'load', skill: parsed.data.skill }) }; }
-            catch (error) { return { content: error instanceof Error ? error.message : 'Skill load failed', isError: true }; }
-          },
-        },
-        {
-          name: SKILL_HTTP_TOOL_NAME, description: 'Call the configured read-only HTTP capability of an environment skill. Supply capability id, query params and JSON body only; the host injects URL, headers and credentials.', inputSchema: SKILL_HTTP_JSON_SCHEMA, readOnly: true,
-          execute: async (input: Record<string, unknown>, ctx: { sessionId: string }) => {
-            const parsed = skillHttpInput.safeParse(input);
-            if (!parsed.success) return { content: 'Invalid skill HTTP input', isError: true };
-            const caller = this.skillCallers.get(ctx.sessionId);
-            if (!caller) return { content: 'No skills are bound to this environment', isError: true };
-            try { return { content: await caller({ type: 'http', skill: parsed.data.skill, capability: parsed.data.capability, ...(parsed.data.params ? { params: parsed.data.params } : {}), body: parsed.data.body }) }; }
-            catch (error) { return { content: error instanceof Error ? error.message : 'Skill call failed', isError: true }; }
-          },
-        },
       ] }],
       prompt: [{
         sections: async ctx => {
@@ -113,7 +89,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
   }
 
   async run(options: AgentRunOptions): Promise<string> {
-    const { prompt, collect, signal, cwd, context, callbacks, skill } = options;
+    const { prompt, collect, signal, cwd, context, callbacks } = options;
     const { onText, onUsage, onDenied } = callbacks ?? {};
     const sessions = new Set<string>();
     const abort = () => { for (const sessionId of sessions) this.host.abort(sessionId); };
@@ -169,17 +145,14 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
     this.host.on('tool_use_result', onToolResult);
     this.host.on('close', onSessionClose);
     let activeSession: string | undefined;
-    const registerSession = (id: string) => {
-      activeSession = id; sessions.add(id); this.collectors.set(id, collect);
-      if (skill) this.skillCallers.set(id, skill); else this.skillCallers.delete(id);
-    };
+    const registerSession = (id: string) => { activeSession = id; sessions.add(id); this.collectors.set(id, collect); };
     const startSession = (nextPrompt: string) => this.host.headlessRun({
       prompt: nextPrompt, projectPath: cwd || process.cwd(), abortSignal: signal, onSessionId: registerSession, onText,
       ...(activeSession ? { sessionId: activeSession } : {}),
-      allowedTools: ['ops_collect', SKILL_LOAD_TOOL_NAME, SKILL_HTTP_TOOL_NAME], readOnly: true,
+      allowedTools: ['ops_collect'], readOnly: true,
       // StructuredOutput 是运行时按 outputSchema 装配的交付通道，也走同一个工具闸：
       // 不放行的话模型永远交不回结构化报告，只会一直撞「工具不可用」。
-      toolGate: name => name === 'ops_collect' || name === SKILL_LOAD_TOOL_NAME || name === SKILL_HTTP_TOOL_NAME || name === STRUCTURED_OUTPUT_TOOL ? { behavior: 'allow' } : { behavior: 'deny', message: 'Only the read-only diagnostic tools are available' },
+      toolGate: name => name === 'ops_collect' || name === STRUCTURED_OUTPUT_TOOL ? { behavior: 'allow' } : { behavior: 'deny', message: 'Only the read-only diagnostic tools are available' },
       policy: { reasoning: 'medium', readOnly: true },
       outputSchema: REPORT_OUTPUT_JSON_SCHEMA,
       systemPrompt: context?.systemPrompt ?? agentSystemPrompt(context?.mode ?? 'incident'),
@@ -209,7 +182,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       this.host.off('tool_use_result', onToolResult);
       this.host.off('close', onSessionClose);
       const created = [...sessions];
-      for (const id of created) { this.collectors.delete(id); this.skillCallers.delete(id); }
+      for (const id of created) this.collectors.delete(id);
       await Promise.all(created.map(id => this.host.dispose(id).catch(() => undefined)));
     }
   }

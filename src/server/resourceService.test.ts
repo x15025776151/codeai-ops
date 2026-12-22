@@ -170,7 +170,7 @@ test('resource group names are trimmed, lowercased and case-insensitive', async 
   assert.equal(parsed.environment, 'dev');
   assert.equal(resourceDuplicateInput.parse({ environment: 'DEV' }).environment, 'dev');
   assert.equal(runInput.parse({ projectId: '11111111-1111-4111-8111-111111111111', symptom: 'x', modelConsent: true, environment: 'DEV' }).environment, 'dev');
-  assert.deepEqual(projectEnvironmentNames({ resources: [{ environment: 'DEV' }, { environment: 'dev' }, {}] as Resource[], skillBindings: [{ environment: ' TEST ' }] as never }), ['default', 'dev', 'test']);
+  assert.deepEqual(projectEnvironmentNames({ resources: [{ environment: 'DEV' }, { environment: 'dev' }, {}] as Resource[] }), ['default', 'dev']);
 
   const { database, project, secrets } = duplicateFixture();
   const copy = await duplicateResource(project, database, ' STAGING ', secrets, async () => undefined, available);

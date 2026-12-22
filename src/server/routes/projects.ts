@@ -5,7 +5,6 @@ import { publicResource, readSshHostFingerprint, validateResource } from '../con
 import { repoRoot, resolveRepositoryCommits } from '../repository.js';
 import { removeWorktrees } from '../repoWorktree.js';
 import { duplicateResource, saveResource } from '../resourceService.js';
-import { skillSecretId } from '../skillRuntime.js';
 import { makeRepository } from '../store.js';
 import type { RouteDeps } from './deps.js';
 
@@ -58,7 +57,6 @@ export function registerProjectRoutes(deps: RouteDeps) {
       try { await persist(); } catch (error) { projects.set(project.id, project); throw error; }
       for (const repository of project.repositories) await removeWorktrees(repository.path);
       for (const resource of project.resources) await secrets.delete(resource.id).catch(() => undefined);
-      for (const binding of project.skillBindings ?? []) await secrets.delete(skillSecretId(binding.id)).catch(() => undefined);
       res.status(204).end();
     });
   });

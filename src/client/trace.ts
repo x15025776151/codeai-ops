@@ -31,8 +31,7 @@ export const OPERATION_META: Record<Operation, { label: string; category: TraceC
   k8s_read: { label: '读取 Kubernetes 资源', category: 'k8s', short: 'K8S' },
   docker_status: { label: '读取 Docker 概览', category: 'docker', short: 'DOCKER' },
   docker_read: { label: '读取 Docker 资源', category: 'docker', short: 'DOCKER' },
-  skill: { label: '调用环境技能', category: 'other', short: 'SKILL' },
-} as Record<Operation | 'skill', { label: string; category: TraceCategory; short: string }>;
+} as Record<Operation, { label: string; category: TraceCategory; short: string }>;
 
 export const CATEGORY_LABELS: Record<TraceCategory, string> = {
   repo: '仓库', host: '主机', database: '数据库', redis: 'Redis', runtime: '运行时', k8s: 'Kubernetes', docker: 'Docker', other: '采集',
@@ -69,17 +68,6 @@ export function buildTrace(events: DiagnosticEvent[], live = true): TraceItem[] 
   const items: TraceItem[] = [];
   const byCall = new Map<string, TraceAction>();
   for (const event of events) {
-    if (event.type === 'skill_start') {
-      const meta = operationMeta('skill');
-      const action: TraceAction = {
-        kind: 'action', id: event.callId, operation: 'skill', category: meta.category,
-        argument: `${event.skill} · ${event.capability}${event.params ? ` · ${event.params}` : ''}`,
-        status: 'running', startedAt: event.at, at: event.at, detail: '',
-      };
-      byCall.set(event.callId, action);
-      items.push(action);
-      continue;
-    }
     if (event.type === 'tool_start') {
       const meta = operationMeta(event.operation);
       const action: TraceAction = {

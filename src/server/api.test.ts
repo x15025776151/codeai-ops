@@ -26,22 +26,6 @@ const agent: DiagnosticAgentPort = {
     return JSON.stringify({ findings: [{ cause: prompt.includes('Continue the existing') ? '结合上一轮继续排查' : '首轮诊断', confidence: 'low', evidenceIds: [] }], gaps: [], nextSteps: [], changeDrafts: [] });
   },
 };
-function buildSkillZip(files: Array<{ path: string; content: string }>) {
-  const locals: Buffer[] = []; const centrals: Buffer[] = []; let offset = 0;
-  for (const file of files) {
-    const name = Buffer.from(file.path); const data = Buffer.from(file.content);
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(name.length, 26);
-    locals.push(local, name, data);
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24); central.writeUInt16LE(name.length, 28); central.writeUInt32LE(offset, 42);
-    centrals.push(central, name);
-    offset += 30 + name.length + data.length;
-  }
-  const cd = Buffer.concat(centrals); const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(files.length, 8); eocd.writeUInt16LE(files.length, 10); eocd.writeUInt32LE(cd.length, 12); eocd.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, cd, eocd]);
-}
 
 const gitHead = (cwd: string) => execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
@@ -595,54 +579,40 @@ test('legacy resources and runs without an environment default to default', asyn
   assert.equal(restoredRun.environment, 'default');
 });
 
-test('skill-only environment groups can be bound and used for a run', async () => {
+test('legacy skill bindings, skills and skill events are dropped on restore', async () => {
   const headers = { 'Content-Type': 'application/json' };
-  const manifest = {
-    inputs: { type: 'object', properties: {
-      appid: { type: 'string', scope: 'environment', required: true },
-      cluster: { type: 'string', scope: 'environment', enum: ['aegis'] },
-      range: { type: 'string', scope: 'query', default: '1h' },
-    } },
-    capabilities: [{ id: 'query', type: 'http-json', auth: 'cookie' }],
+  const projectId = 'b7b0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a77';
+  const projectPath = await realpath(repo);
+  const runId = 'c8c0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a88';
+  const at = new Date().toISOString();
+  const legacyProject = {
+    id: projectId, name: 'legacy-skills',
+    repositories: [{ id: 'd9d0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a99', name: 'repo', path: projectPath }],
+    resources: [],
+    skillBindings: [{ id: 'ea0aa55-8a3d-4d0f-9a2d-4b0f0f4f5aa0', environment: 'prod', skillId: 'fb0aa55-8a3d-4d0f-9a2d-4b0f0f4f5bb1', params: { appid: 'app-1' } }],
   };
-  const archive = buildSkillZip([
-    { path: 'SKILL.md', content: '---\nname: api-metrics\ndescription: test skill\n---\n# Steps' },
-    { path: 'skill.json', content: JSON.stringify(manifest) },
-  ]);
-  const uploaded = await fetch(`${url}/api/v1/skills`, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: archive });
-  assert.equal(uploaded.status, 201);
-  const skill = (await uploaded.json() as { data: { id: string; name: string; instructions?: string } }).data;
-  assert.equal(skill.name, 'api-metrics');
-  assert.equal(skill.instructions, undefined);
-
-  const created = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'skill-project', repositories: [{ name: 'repo', path: repo }] }) });
-  const project = (await created.json() as { data: Project }).data;
-  const bound = await fetch(`${url}/api/v1/projects/${project.id}/skill-bindings`, {
-    method: 'POST', headers,
-    body: JSON.stringify({ environment: 'prod', skillId: skill.id, params: { appid: 'app-1', cluster: 'aegis', nested: { region: 'cn', list: [1, 2] } }, http: { capabilityId: 'query', url: 'http://127.0.0.1:1/ds/query' }, secret: 'SESSION=abc' }),
-  });
-  assert.equal(bound.status, 201);
-  const binding = (await bound.json() as { data: Record<string, unknown> }).data;
-  assert.equal(binding.secretConfigured, true);
-  assert.equal('secret' in binding, false);
-  assert.deepEqual(binding.params, { appid: 'app-1', cluster: 'aegis', nested: { region: 'cn', list: [1, 2] } });
-
-  const listed = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === project.id)!;
-  assert.equal(listed.skillBindings?.[0].environment, 'prod');
-  const blockedDelete = await fetch(`${url}/api/v1/skills/${skill.id}`, { method: 'DELETE' });
-  assert.equal(blockedDelete.status, 409);
-
-  const started = await fetch(`${url}/api/v1/runs`, {
-    method: 'POST', headers,
-    body: JSON.stringify({ projectId: project.id, symptom: '查询集群 CPU 指标', modelConsent: true, environment: 'prod' }),
-  });
-  assert.equal(started.status, 202);
-  const run = (await started.json() as { data: Run }).data;
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const status = (await (await fetch(`${url}/api/v1/runs/${run.id}`, { headers })).json() as { data: Run }).data.status;
-    if (status !== 'running') break;
-    await new Promise(resolve => setTimeout(resolve, 30));
-  }
+  const legacyRun = {
+    id: runId, projectId, symptom: '旧版技能诊断', engine: 'claude', createdAt: at, status: 'completed',
+    events: [
+      { seq: 1, at, type: 'skill_start', callId: 'call-1', skill: 'api-metrics', capability: 'query' },
+      { seq: 2, at, type: 'evidence', callId: 'call-1', evidence: { id: '2a2a2a2a-1111-4222-8333-444455556666', at, operation: 'skill', excerpt: 'ok', skill: 'api-metrics', capability: 'query' } },
+    ],
+  };
+  // 等待上一轮诊断收尾时排队的 persist 落盘，避免它在本例写入 state.json 之后把文件覆盖回去
+  await new Promise(resolve => setTimeout(resolve, 100));
+  await writeFile(path.join(root, 'data/state.json'), JSON.stringify({
+    version: 5, projects: [legacyProject], runs: [legacyRun],
+    skills: [{ id: 'fb0aa55-8a3d-4d0f-9a2d-4b0f0f4f5bb1', name: 'api-metrics', description: 'legacy', instructions: 'x', createdAt: at }],
+  }));
+  await startServer({ restoreState: true, agent });
+  const restored = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === projectId)!;
+  assert.ok(restored);
+  assert.equal('skillBindings' in restored, false);
+  const runResponse = await fetch(`${url}/api/v1/runs/${runId}`, { headers });
+  assert.equal(runResponse.status, 200);
+  const exported = await fetch(`${url}/api/v1/runs/${runId}/export.md`, { headers });
+  assert.equal(exported.status, 200);
+  assert.match(await exported.text(), /旧版技能诊断/);
 });
 
 test('fs directory browser lists subdirectories and rejects invalid paths', async () => {
