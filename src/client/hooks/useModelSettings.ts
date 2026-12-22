@@ -14,6 +14,7 @@ export function useModelSettings(setError: (error: string) => void) {
   const [modelSettings, setModelSettings] = useState<PublicModelSettings>(EMPTY_SETTINGS);
   const [modelDraft, setModelDraft] = useState<ModelProfileDraft>(EMPTY_DRAFT);
   const [editingProfileId, setEditingProfileId] = useState<string>();
+  const [modelFormOpen, setModelFormOpen] = useState(false);
   const [engineDefault, setEngineDefault] = useState<AgentEngineId>('codeai');
   const [engine, setEngine] = useState<AgentEngineId>('codeai');
   const [mode, setMode] = useState<RunMode>('general');
@@ -30,8 +31,10 @@ export function useModelSettings(setError: (error: string) => void) {
     setModelApiKey('');
   }
   function startNewModelProfile() {
+    if (modelFormOpen && !editingProfileId) { resetDraft(); setModelMessage(''); setModelFormOpen(false); return; }
     resetDraft();
     setModelMessage('');
+    setModelFormOpen(true);
   }
   function editModelProfile(id: string) {
     const profile = modelSettings.profiles.find(item => item.id === id);
@@ -40,10 +43,12 @@ export function useModelSettings(setError: (error: string) => void) {
     setEditingProfileId(id);
     setModelApiKey('');
     setModelMessage('');
+    setModelFormOpen(true);
   }
   function cancelModelEdit() {
     resetDraft();
     setModelMessage('');
+    setModelFormOpen(false);
   }
 
   async function saveModelProfile(event: React.FormEvent) {
@@ -53,7 +58,7 @@ export function useModelSettings(setError: (error: string) => void) {
       const saved = editingProfileId
         ? await request<PublicModelSettings>(`/api/v1/model-config/profiles/${editingProfileId}`, { method: 'PUT', body })
         : await request<PublicModelSettings>('/api/v1/model-config/profiles', { method: 'POST', body });
-      setModelSettings(saved); resetDraft(); setModelMessage('saved');
+      setModelSettings(saved); resetDraft(); setModelFormOpen(false); setModelMessage('saved');
     } catch (reason) { setModelMessage(String(reason)); }
     finally { setModelBusy(false); }
   }
@@ -86,7 +91,7 @@ export function useModelSettings(setError: (error: string) => void) {
     setModelBusy(true);
     try {
       setModelSettings(await request<PublicModelSettings>(`/api/v1/model-config/profiles/${id}`, { method: 'DELETE' }));
-      if (editingProfileId === id) { resetDraft(); }
+      if (editingProfileId === id) { resetDraft(); setModelFormOpen(false); }
       setModelMessage('removed');
     } catch (reason) { setModelMessage(String(reason)); }
     finally { setModelBusy(false); }
@@ -94,7 +99,7 @@ export function useModelSettings(setError: (error: string) => void) {
 
   return {
     modelConfig: modelSettings.active, modelProfiles: modelSettings.profiles, activeModelProfileId: modelSettings.activeId,
-    modelDraft, setModelDraft, editingProfileId,
+    modelDraft, setModelDraft, editingProfileId, modelFormOpen,
     engineDefault, engine, setEngine, mode, setMode,
     modelApiKey, setModelApiKey, modelBusy, modelMessage, setModelMessage,
     startNewModelProfile, editModelProfile, cancelModelEdit, saveModelProfile, testModelConfig, activateModelProfile, deleteModelProfile,

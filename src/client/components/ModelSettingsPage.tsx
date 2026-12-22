@@ -40,9 +40,9 @@ export function ModelSettingsPage({ ops }: { ops: OpsState }) {
       <section className="mt-5">
         <div className="flex items-center justify-between gap-2">
           <span className={label}>{t('ops.model.profileList')}</span>
-          <button type="button" className={`${btnSecondary} h-8 px-2.5`} disabled={ops.modelBusy} onClick={ops.startNewModelProfile}>
+          <button type="button" className={`${btnSecondary} h-8 px-2.5`} disabled={ops.modelBusy} aria-expanded={ops.modelFormOpen} onClick={ops.startNewModelProfile}>
             <Plus size={12} />
-            {t('ops.model.add')}
+            {ops.modelFormOpen && !ops.editingProfileId ? t('ops.model.collapseForm') : t('ops.model.add')}
           </button>
         </div>
         {ops.modelProfiles.length ? (
@@ -106,6 +106,13 @@ export function ModelSettingsPage({ ops }: { ops: OpsState }) {
         )}
       </section>
 
+      {ops.modelMessage && (
+        <div className="mt-4 rounded-lg border-l-2 border-blue-400 bg-blue-50 px-3 py-2 text-xs leading-relaxed text-slate-600 dark:border-blue-500 dark:bg-blue-500/10 dark:text-slate-300">
+          {message}
+        </div>
+      )}
+
+      {ops.modelFormOpen && (
       <form className="mt-5 grid gap-4 border-t border-slate-100 pt-5 dark:border-slate-700/40" onSubmit={ops.saveModelProfile}>
         <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
           {ops.editingProfileId ? t('ops.model.editTitle') : t('ops.model.createTitle')}
@@ -158,12 +165,8 @@ export function ModelSettingsPage({ ops }: { ops: OpsState }) {
             <button type="button" className={`${btnSecondary} h-9`} disabled={ops.modelBusy} onClick={ops.cancelModelEdit}>{t('ops.model.cancelEdit')}</button>
           )}
         </div>
-        {ops.modelMessage && (
-          <div className="rounded-lg border-l-2 border-blue-400 bg-blue-50 px-3 py-2 text-xs leading-relaxed text-slate-600 dark:border-blue-500 dark:bg-blue-500/10 dark:text-slate-300">
-            {message}
-          </div>
-        )}
       </form>
+      )}
 
       <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700/40 dark:bg-obsidian-900">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">

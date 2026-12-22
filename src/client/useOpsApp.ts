@@ -58,7 +58,7 @@ export function useOpsApp() {
     sessions: diagnosis.sessions, showModelSettings: nav.showModelSettings, setShowModelSettings: nav.setShowModelSettings,
     section: nav.section, setSection: nav.setSection, modelConfig: model.modelConfig,
     modelProfiles: model.modelProfiles, activeModelProfileId: model.activeModelProfileId,
-    modelDraft: model.modelDraft, setModelDraft: model.setModelDraft, editingProfileId: model.editingProfileId,
+    modelDraft: model.modelDraft, setModelDraft: model.setModelDraft, editingProfileId: model.editingProfileId, modelFormOpen: model.modelFormOpen,
     startNewModelProfile: model.startNewModelProfile, editModelProfile: model.editModelProfile, cancelModelEdit: model.cancelModelEdit,
     activateModelProfile: model.activateModelProfile, deleteModelProfile: model.deleteModelProfile,
     engineDefault: model.engineDefault, engine: model.engine, setEngine: model.setEngine, mode: model.mode, setMode: model.setMode,
