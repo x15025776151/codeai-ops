@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { resourceInput, type Project, type Resource, type ToolInput } from '../shared/contracts.js';
 import { httpCollector } from './collectors/http.js';
+import { evidenceLimitFor } from './collectors/index.js';
 import { httpKind } from './resourceKinds/http.js';
 import { saveResource } from './resourceService.js';
 import { createSecrets } from './secrets.js';
@@ -29,6 +30,7 @@ before(async () => {
       if (pathname === '/redirect') { res.writeHead(302, { location: '/ok' }); res.end('moved'); return; }
       if (pathname === '/denied') { res.writeHead(401, { 'content-type': 'application/json' }); res.end('{"error":"unauthorized"}'); return; }
       if (pathname === '/large') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('x'.repeat(600 * 1024)); return; }
+      if (pathname === '/medium') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('y'.repeat(200 * 1024)); return; }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: true, method: req.method, url: req.url, body }));
     });
@@ -157,8 +159,17 @@ test('http_call refuses redirects, surfaces auth failures and truncates large re
 
   const large = JSON.parse(await callHttp({ operation: 'http_call', resourceId: 'http-1', method: 'GET', path: '/large' })) as { truncated: boolean; body: string };
   assert.equal(large.truncated, true);
-  assert.ok(Buffer.byteLength(large.body) <= 64 * 1024, 'response excerpt must stay bounded');
+  assert.ok(Buffer.byteLength(large.body) <= 128 * 1024, 'response excerpt must stay bounded');
   assert.match(large.body, /OUTPUT TRUNCATED/);
+
+  const medium = JSON.parse(await callHttp({ operation: 'http_call', resourceId: 'http-1', method: 'GET', path: '/medium' })) as { truncated: boolean; body: string };
+  assert.equal(medium.truncated, true, 'excerpt truncation must be reflected in the truncated flag');
+  assert.ok(Buffer.byteLength(medium.body) > 8192, 'responses beyond the default evidence cap should stay visible');
+});
+
+test('http_call declares an evidence budget while other collectors keep the default', () => {
+  assert.equal(evidenceLimitFor('http_call'), 128 * 1024 + 4096);
+  assert.equal(evidenceLimitFor('sql_query'), undefined);
 });
 
 test('http inventory omits documentation text and header values', () => {

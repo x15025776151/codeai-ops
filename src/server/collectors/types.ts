@@ -10,5 +10,7 @@ export interface Collector {
   describe(): string;
   /** 工具说明片段：操作清单与参数约束。 */
   describeTool(): string;
+  /** 证据字节预算：声明后诊断层按此裁剪返回给模型的 evidence.excerpt，缺省为 8192。 */
+  readonly evidenceMaxBytes?: number;
   collect(project: Project, input: ToolInput, secrets: SecretStore, signal: AbortSignal, environment?: string): Promise<string>;
 }

@@ -11,9 +11,9 @@ export type ConversationBudget = {
 export const CONVERSATION_BUDGET: ConversationBudget = {
   maxTurns: 12,
   maxEvidence: 30,
-  maxEvidenceChars: 2000,
+  maxEvidenceChars: 16000,
   maxHistoryChars: 24000,
-  maxEvidenceTotalChars: 40000,
+  maxEvidenceTotalChars: 64000,
 };
 export type BudgetedEvidence = Evidence & { excerpt: string };
 export type ConversationContext = {

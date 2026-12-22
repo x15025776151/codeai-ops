@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { type ConversationTurn, type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, isRepositoryEnabled, isResourceEnabled, reportSchema, repositoryCommit, toolInput } from '../shared/contracts.js';
 import type { DiagnosticAgentPort } from './agent.js';
-import { resolveResourceId } from './collectors/index.js';
+import { evidenceLimitFor, resolveResourceId } from './collectors/index.js';
 import { repoCollector } from './collectors/repo.js';
 import { collectRemote, type SecretStore } from './connectors.js';
 import { buildConversationContext } from './conversationContext.js';
@@ -171,7 +171,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
         return `Collection failed for ${input.operation}: ${message}`;
       }
       signal.throwIfAborted();
-      const evidence: Evidence = { id: randomUUID(), at: eventTime(), operation: input.operation, resourceId: input.resourceId, excerpt: excerpt(value) };
+      const evidence: Evidence = { id: randomUUID(), at: eventTime(), operation: input.operation, resourceId: input.resourceId, excerpt: excerpt(value, evidenceLimitFor(input.operation) ?? 8192) };
       evidenceIds.add(evidence.id);
       emit({ type: 'evidence', callId, evidence });
       return JSON.stringify(evidence);

@@ -18,6 +18,11 @@ export function findRemoteCollector(resource: Resource, operation: ToolInput['op
   return REMOTE_COLLECTORS.find(collector => collector.supports(resource) && collector.operations.includes(operation));
 }
 
+/** 采集器声明的证据字节预算；未声明返回 undefined，由调用方按默认值裁剪。 */
+export function evidenceLimitFor(operation: ToolInput['operation']): number | undefined {
+  return COLLECTORS.find(collector => collector.operations.includes(operation))?.evidenceMaxBytes;
+}
+
 export type ResourceResolution =
   | { ok: true; id: string }
   | { ok: false; message: string };

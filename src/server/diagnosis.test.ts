@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
@@ -704,5 +705,28 @@ test('disabled repository is hidden from the agent', async () => {
   } finally {
     await rm(repoA, { recursive: true, force: true });
     await rm(repoB, { recursive: true, force: true });
+  }
+});
+
+test('http_call evidence keeps responses larger than the default 8KB excerpt cap', async () => {
+  const server = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('z'.repeat(20 * 1024)); });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing test address');
+    const httpResource: Resource = {
+      id: 'http-1', kind: 'http', name: 'metrics', environment: 'default', baseUrl: `http://127.0.0.1:${address.port}`,
+      auth: 'none', allowedMethods: ['GET'], allowedPaths: [], docs: '',
+    };
+    const run = createRun();
+    let evidenceText = '';
+    const agent: DiagnosticAgentPort = { engine: 'test', async run({ collect }) { evidenceText = await collect({ operation: 'http_call', resourceId: 'http-1', method: 'GET', path: '/big' }); return JSON.stringify(report); } };
+    const status = await diagnose(run, { ...project, resources: [httpResource] }, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+    assert.equal(status, 'completed');
+    const evidence = JSON.parse(evidenceText) as { excerpt: string };
+    assert.ok(evidence.excerpt.length > 20 * 1024, 'http evidence should not be cut at 8192 bytes');
+    assert.doesNotMatch(evidence.excerpt, /OUTPUT TRUNCATED/);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
