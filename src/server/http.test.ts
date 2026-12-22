@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { resourceInput, type Project, type Resource, type ToolInput } from '../shared/contracts.js';
 import { httpCollector } from './collectors/http.js';
 import { httpKind } from './resourceKinds/http.js';
 import { saveResource } from './resourceService.js';
+import { createSecrets } from './secrets.js';
+import { readableError } from './validationError.js';
 
 type HttpResource = Extract<Resource, { kind: 'http' }>;
 type Captured = { method?: string; url?: string; headers: IncomingMessage['headers']; body: string };
@@ -193,4 +198,39 @@ test('http resources without auth save without a secret and with auth require on
     /请填写连接凭据/,
   );
   assert.equal(project.resources.length, 1);
+});
+
+test('http headers accept common token names including underscore and dot', () => {
+  const parsed = resourceInput.parse({
+    kind: 'http', name: 'metrics', baseUrl: base,
+    headers: { X_API_KEY: 'v', 'x-trace.id': '1', 'X-Num': '3', 'X-Flag': 'true' },
+  });
+  assert.equal(parsed.kind, 'http');
+  if (parsed.kind !== 'http') return;
+  assert.deepEqual(parsed.headers, { X_API_KEY: 'v', 'x-trace.id': '1', 'X-Num': '3', 'X-Flag': 'true' });
+});
+
+test('http headers reject invalid header names with a readable message', () => {
+  const result = resourceInput.safeParse({ kind: 'http', name: 'metrics', baseUrl: base, headers: { 'bad key': 'v' } });
+  assert.equal(result.success, false);
+  if (result.success) return;
+  assert.match(readableError(result.error, 'invalid'), /headers.*请求头名称/);
+});
+
+test('http resource save and repeated credential updates use encrypted storage', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'ops-http-secrets-'));
+  const secrets = createSecrets(dir);
+  const project: Project = { id: 'p', name: 'p', repositories: [], resources: [] };
+  const config = resourceInput.parse({
+    kind: 'http', name: 'metrics', baseUrl: base, auth: 'bearer', headers: { 'X-Api-Key': 'k', 'X-Retry': '3' },
+  });
+  if (config.kind !== 'http') return;
+  const id = 'save-http-1';
+  await saveResource(project, { ...config, id }, 'token-1', secrets, async () => undefined);
+  assert.equal(await secrets.get(id), 'token-1');
+  await saveResource(project, { ...config, id }, 'token-2', secrets, async () => undefined);
+  await saveResource(project, { ...config, id }, 'token-3', secrets, async () => undefined);
+  assert.equal(await secrets.get(id), 'token-3');
+  const raw = await readFile(path.join(dir, 'secrets.json'), 'utf8');
+  assert.doesNotMatch(raw, /token-3/);
 });

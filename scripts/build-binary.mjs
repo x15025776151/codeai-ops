@@ -53,8 +53,6 @@ const walk = (dir, keyPrefix) => {
   }
 };
 walk(path.join(root, 'public-build'), 'web');
-addFile('native/keychain.swift', path.join(root, 'native/keychain.swift'));
-addFile('native/cred.ps1', path.join(root, 'native/cred.ps1'));
 
 const sdkPkg = JSON.parse(readFileSync(path.join(root, 'node_modules/@anthropic-ai/claude-agent-sdk/package.json'), 'utf8'));
 const platformPkg = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`;

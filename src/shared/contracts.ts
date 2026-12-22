@@ -93,6 +93,17 @@ const runtimeSchema = <P extends RuntimeProviderId>(provider: P, defaultBasePath
 }).strict();
 export const HTTP_METHODS = ['GET', 'POST'] as const;
 export type HttpMethod = typeof HTTP_METHODS[number];
+/** RFC 7230 头字段名（token）允许的字符，前后端共用同一规则。 */
+export const HTTP_HEADER_NAME_REGEX = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
+const httpHeadersSchema = z.record(z.string(), z.string().max(1000))
+  .superRefine((headers, ctx) => {
+    for (const key of Object.keys(headers)) {
+      if (!HTTP_HEADER_NAME_REGEX.test(key)) {
+        ctx.addIssue({ code: 'custom', path: [key], message: `请求头名称 ${key} 不合法（只能包含字母、数字及常见头字段符号）` });
+        return;
+      }
+    }
+  });
 const httpPathPattern = z.string().trim().min(1).max(500)
   .refine(value => value.startsWith('/'), '接口路径必须以 / 开头')
   .refine(value => !/[?#\s\\]/.test(value), '接口路径不能包含 ?、#、空白或反斜杠')
@@ -106,7 +117,7 @@ const httpResourceInput = z.object({
     .refine(value => /^https?:\/\//i.test(value), '接口地址必须是 http 或 https')
     .refine(value => { try { const url = new URL(value); return !url.username && !url.password; } catch { return false; } }, '接口地址不能包含凭据'),
   auth: z.enum(['none', 'bearer', 'cookie', 'basic']).default('none'),
-  headers: z.record(z.string().regex(/^[A-Za-z0-9-]{1,64}$/), z.string().max(1000)).optional(),
+  headers: httpHeadersSchema.optional(),
   insecureTls: z.boolean().optional(),
   caCert: z.string().trim().max(16384).optional(),
   allowedMethods: z.array(z.enum(HTTP_METHODS)).min(1).max(2).default(['GET', 'POST'])

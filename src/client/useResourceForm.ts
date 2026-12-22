@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Project, Resource } from '../shared/contracts.js';
-import { DEFAULT_ENVIRONMENT, normalizeEnvironmentName } from '../shared/contracts.js';
+import { DEFAULT_ENVIRONMENT, HTTP_HEADER_NAME_REGEX, normalizeEnvironmentName } from '../shared/contracts.js';
 import { runtimeDefaultBasePath, type RuntimeProviderId } from '../shared/runtime.js';
 import type { K8sApiType } from '../shared/kubernetes.js';
 import { DOCKER_DEFAULT_SOCKET_PATH, RESOURCE_DEFAULT_PORTS, RESOURCE_FORM_DEFAULTS } from '../shared/resourceKinds.js';
@@ -77,9 +77,15 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       if (httpHeaders.trim()) {
         let parsed: unknown;
         try { parsed = JSON.parse(httpHeaders); }
-        catch { throw new Error('固定请求头必须是 JSON 字符串对象'); }
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.values(parsed).some(value => typeof value !== 'string')) throw new Error('固定请求头必须是 JSON 字符串对象');
-        headers = parsed as Record<string, string>;
+        catch (error) { throw new Error(`固定请求头不是合法的 JSON：${error instanceof Error ? error.message : '解析失败'}`); }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('固定请求头必须是 JSON 对象，例如 {"X-Api-Key": "value"}');
+        const entries: Record<string, string> = {};
+        for (const [key, value] of Object.entries(parsed)) {
+          if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') throw new Error(`请求头 ${key} 的值必须是字符串、数字或布尔值`);
+          if (!HTTP_HEADER_NAME_REGEX.test(key)) throw new Error(`请求头名称 ${key} 不合法（只能包含字母、数字及常见头字段符号）`);
+          entries[key] = String(value);
+        }
+        headers = entries;
       }
       return {
         kind: 'http' as const,

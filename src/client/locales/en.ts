@@ -461,7 +461,7 @@ const en = {
       sourcePrototype: 'Standalone config',
       sourceClaude: 'Claude config',
       sourceMissing: 'Not configured',
-      intro: 'Manage multiple diagnostic model profiles and switch the active one. Supports both the Anthropic Messages and OpenAI Chat Completions protocols. Each profile stores its API key separately in the local system keychain, and connection tests send a single minimal request.',
+      intro: 'Manage multiple diagnostic model profiles and switch the active one. Supports both the Anthropic Messages and OpenAI Chat Completions protocols. Each profile stores its API key separately, encrypted in the data directory, and connection tests send a single minimal request.',
       profileList: 'Configured models',
       active: 'Active',
       add: 'Add model profile',

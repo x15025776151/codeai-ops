@@ -461,7 +461,7 @@ const zh = {
       sourcePrototype: '独立配置',
       sourceClaude: 'Claude 配置',
       sourceMissing: '未配置',
-      intro: '管理多个诊断模型配置并切换当前使用的配置。支持 Anthropic Messages 与 OpenAI Chat Completions 两种协议。每个配置的 API Key 独立保存在本机系统密钥库，测试连接只发送一条最小请求。',
+      intro: '管理多个诊断模型配置并切换当前使用的配置。支持 Anthropic Messages 与 OpenAI Chat Completions 两种协议。每个配置的 API Key 独立加密保存在数据目录，测试连接只发送一条最小请求。',
       profileList: '已配置的模型',
       active: '当前',
       add: '新增模型配置',
