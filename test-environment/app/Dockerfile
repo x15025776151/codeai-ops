@@ -1,4 +1,4 @@
-FROM node:20.19.0-alpine3.21
+FROM node:22-alpine
 WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev --ignore-scripts && mkdir -p /var/log/opsdemo && chown -R node:node /var/log/opsdemo

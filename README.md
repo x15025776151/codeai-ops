@@ -1,6 +1,6 @@
 # CodeAI Ops Prototype
 
-独立运行的 AI 运维诊断原型，后续可通过诊断 Agent 端口接入 CodeAI。需要 Node.js 20+ 和 pnpm。
+独立运行的 AI 运维诊断原型，后续可通过诊断 Agent 端口接入 CodeAI。需要 Node.js 22 和 pnpm。
 
 ```sh
 pnpm install
@@ -158,7 +158,7 @@ pnpm build:binary    # 产物：release/ops-desk-<platform>-<arch>[.exe]
 pnpm verify:binary   # 冒烟测试产出二进制
 ```
 
-- 构建环境需要 Node 22+（使用 `node:sea`；当前解释器不满足时用 `CODEAI_OPS_NODE_BIN=/path/to/node22` 指定），且每个平台需在对应平台上各自构建一次。
+- 构建环境需要 Node 22.x（打包脚本会校验主版本号；当前解释器不满足时用 `CODEAI_OPS_NODE_BIN=/path/to/node22` 指定），且每个平台需在对应平台上各自构建一次。
 - 运行：直接执行产物即可，自动打开浏览器；数据仍保存在 `~/.codeai-ops`（可用 `CODEAI_OPS_HOME` 修改），启动参数（`CODEAI_OPS_PORT`、`CODEAI_OPS_HOST`、`CODEAI_OPS_NO_OPEN`、`CODEAI_OPS_AGENT_ENGINE`）与源码运行一致。
 - 二进制内嵌了前端资源（`web/**`）、密钥脚本（`native/**`）以及 Claude Agent SDK 的平台原生 CLI（`sdk/claude`，首次使用 Claude 引擎时释放到数据目录的 `runtime/` 下）。
 

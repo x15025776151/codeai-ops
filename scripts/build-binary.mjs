@@ -9,6 +9,14 @@ import { build } from 'esbuild';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const nodeBin = process.env.CODEAI_OPS_NODE_BIN || process.execPath;
+const nodeVersion = (process.env.CODEAI_OPS_NODE_BIN
+  ? execFileSync(nodeBin, ['-p', 'process.versions.node']).toString().trim()
+  : process.versions.node);
+const nodeMajor = Number(nodeVersion.split('.')[0]);
+if (nodeMajor !== 22) {
+  throw new Error(`打包要求 Node 22.x（当前 ${nodeVersion}：${nodeBin}）。请切换到 Node 22，或用 CODEAI_OPS_NODE_BIN 指定 Node 22 可执行文件。`);
+}
+console.log(`[build] using Node v${nodeVersion} (${nodeBin})`);
 try {
   execFileSync(nodeBin, ['-e', "require('node:sea')"], { stdio: 'ignore' });
 } catch {
@@ -33,7 +41,7 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'cjs',
-  target: 'node20',
+  target: 'node22',
   outfile: bundlePath,
   external: ['cpu-features'],
   banner: { js: 'globalThis.__opsImportMetaUrl = require("node:url").pathToFileURL(process.execPath).href;' },
