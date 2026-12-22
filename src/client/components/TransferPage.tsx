@@ -4,8 +4,19 @@ import type { EnvBundle, EnvImportResult, EnvImportSummary } from '../../shared/
 import { request } from '../api.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label, sectionTitle } from '../styles.js';
+import { DirectoryPickerModal } from './DirectoryPickerModal.js';
 
 const checkbox = 'h-4 w-4 rounded border-slate-300 accent-blue-600 dark:border-slate-600';
+
+type MissingRepository = { project: string; id: string; name: string; path: string };
+type PickerState = { repositoryId: string; label: string; index: number; total: number };
+
+function missingFrom(summaryData: EnvImportSummary | undefined): MissingRepository[] {
+  return (summaryData?.projects ?? []).flatMap(project =>
+    project.repositories
+      .filter(repository => !repository.exists)
+      .map(repository => ({ project: project.name, id: repository.id, name: repository.name, path: repository.path })));
+}
 
 export function TransferPage({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
@@ -27,6 +38,7 @@ export function TransferPage({ ops }: { ops: OpsState }) {
   const [validating, setValidating] = useState(false);
   const [summary, setSummary] = useState<EnvImportSummary>();
   const [repoPaths, setRepoPaths] = useState<Record<string, string>>({});
+  const [picker, setPicker] = useState<PickerState>();
   const [mode, setMode] = useState<'merge' | 'replace'>('merge');
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -35,8 +47,32 @@ export function TransferPage({ ops }: { ops: OpsState }) {
 
   const exportDisabled = exportBusy || selectedProjectIds.length === 0 || (includeSecrets && exportPassphrase.length < 6);
   const importDisabled = importing || !summary || (mode === 'replace' && !confirmReplace);
-  const missingRepositories = (summary?.projects ?? []).flatMap(project =>
-    project.repositories.filter(repository => !repository.exists).map(repository => ({ project: project.name, ...repository })));
+  const missingRepositories = missingFrom(summary);
+  const mappedCount = missingRepositories.filter(repository => repoPaths[repository.id]?.trim()).length;
+  const skippedProjects = (summary?.projects ?? []).filter(project =>
+    project.repositories.length > 0
+    && project.repositories.every(repository => !repository.exists)
+    && !project.repositories.some(repository => repoPaths[repository.id]?.trim()));
+
+  function openPicker(repository: MissingRepository, list: MissingRepository[]) {
+    const index = list.findIndex(item => item.id === repository.id) + 1;
+    setPicker({
+      repositoryId: repository.id,
+      label: `${repository.project} / ${repository.name}`,
+      index: index > 0 ? index : 1,
+      total: list.length,
+    });
+  }
+
+  function handlePickDirectory(dir: string) {
+    if (!picker || !summary) return;
+    const updated = { ...repoPaths, [picker.repositoryId]: dir };
+    setRepoPaths(updated);
+    const missing = missingFrom(summary);
+    const next = missing.find(repository => repository.id !== picker.repositoryId && !updated[repository.id]?.trim());
+    if (next) openPicker(next, missing);
+    else setPicker(undefined);
+  }
 
   async function handleExport() {
     setExportBusy(true);
@@ -84,6 +120,7 @@ export function TransferPage({ ops }: { ops: OpsState }) {
     setImportError('');
     setSummary(undefined);
     setResult(undefined);
+    setPicker(undefined);
     try {
       const validated = await request<EnvImportSummary>('/api/v1/env/import/validate', {
         method: 'POST',
@@ -92,6 +129,16 @@ export function TransferPage({ ops }: { ops: OpsState }) {
       setSummary(validated);
       setRepoPaths({});
       setConfirmReplace(false);
+      const missing = missingFrom(validated);
+      const first = missing[0];
+      if (first) {
+        setPicker({
+          repositoryId: first.id,
+          label: `${first.project} / ${first.name}`,
+          index: 1,
+          total: missing.length,
+        });
+      }
     } catch (reason) {
       setImportError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -268,19 +315,47 @@ export function TransferPage({ ops }: { ops: OpsState }) {
                   ))}
                 </ul>
               )}
+              {skippedProjects.length > 0 && (
+                <div className="space-y-1">
+                  {skippedProjects.map(project => (
+                    <p key={project.id} className="text-xs leading-relaxed text-amber-600 dark:text-amber-400">
+                      {t('ops.transfer.projectWillSkip', { name: project.name })}
+                    </p>
+                  ))}
+                </div>
+              )}
               {missingRepositories.length > 0 && (
                 <div className="space-y-2">
-                  <span className={eyebrow}>{t('ops.transfer.repositoryRemap')}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={eyebrow}>{t('ops.transfer.repositoryRemap')}</span>
+                    <span className={hint}>{t('ops.transfer.repositoryMappedCount', { done: mappedCount, total: missingRepositories.length })}</span>
+                  </div>
+                  <p className={hint}>{t('ops.transfer.repositoryMultiHint')}</p>
                   {missingRepositories.map(repository => (
                     <div key={repository.id} className="space-y-1">
-                      <label className={hint} htmlFor={`repo-path-${repository.id}`}>{repository.project} / {repository.name}</label>
-                      <input
-                        id={`repo-path-${repository.id}`}
-                        className={input}
-                        value={repoPaths[repository.id] ?? ''}
-                        placeholder={t('ops.transfer.repositoryPathPlaceholder')}
-                        onChange={event => setRepoPaths(previous => ({ ...previous, [repository.id]: event.target.value }))}
-                      />
+                      <label className={hint} htmlFor={`repo-path-${repository.id}`}>
+                        {repository.project} / {repository.name}
+                        <span className="ml-1 break-all font-mono text-[10px]">{repository.path}</span>
+                        {repoPaths[repository.id]?.trim()
+                          ? <span className="ml-1 text-emerald-600 dark:text-emerald-400">· {t('ops.transfer.repositoryMapped')}</span>
+                          : <span className="ml-1 text-rose-600 dark:text-rose-400">· {t('ops.transfer.repositoryMissing')}</span>}
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          id={`repo-path-${repository.id}`}
+                          className={input}
+                          value={repoPaths[repository.id] ?? ''}
+                          placeholder={t('ops.transfer.repositoryPathPlaceholder')}
+                          onChange={event => setRepoPaths(previous => ({ ...previous, [repository.id]: event.target.value }))}
+                        />
+                        <button
+                          type="button"
+                          className={`${btnSecondary} shrink-0`}
+                          onClick={() => openPicker(repository, missingRepositories)}
+                        >
+                          {t('ops.common.browse')}
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -328,6 +403,13 @@ export function TransferPage({ ops }: { ops: OpsState }) {
           )}
         </div>
       </section>
+      {picker && (
+        <DirectoryPickerModal
+          title={t('ops.transfer.repositoryPickerTitle', { name: picker.label, index: picker.index, total: picker.total })}
+          onSelect={handlePickDirectory}
+          onClose={() => setPicker(undefined)}
+        />
+      )}
     </div>
   );
 }
