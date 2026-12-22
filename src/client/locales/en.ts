@@ -494,6 +494,7 @@ const en = {
       apiKeyPlaceholder: 'Paste API key',
       keyConfigured: 'Key configured',
       keyUnconfigured: 'No key configured',
+      keyErrorHint: 'The saved API key could not be read. Edit this profile and re-enter the API key',
       test: 'Test connection',
       save: 'Save model configuration',
       saving: 'Saving…',

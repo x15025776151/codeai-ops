@@ -494,6 +494,7 @@ const zh = {
       apiKeyPlaceholder: '粘贴 API Key',
       keyConfigured: '密钥已配置',
       keyUnconfigured: '未配置密钥',
+      keyErrorHint: '已保存的 API Key 读取失败，请编辑该配置并重新填写 API Key',
       test: '测试连接',
       save: '保存模型配置',
       saving: '正在保存…',

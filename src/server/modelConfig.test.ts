@@ -11,7 +11,7 @@ import { modelTestInput } from '../shared/modelConfig.js';
 function memorySecrets(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
   const store: SecretStore = {
-    get: async id => { const value = values.get(id); if (value === undefined) throw new Error('missing'); return value; },
+    get: async id => { const value = values.get(id); if (value === undefined) throw new Error('Secret not found'); return value; },
     set: async (id, value) => { values.set(id, value); },
     delete: async id => { values.delete(id); },
   };
@@ -338,5 +338,44 @@ test('test() still rejects an Anthropic 200 response without content blocks', as
         /服务已响应，但没有返回文本内容/,
       );
     } finally { globalThis.fetch = original; }
+  });
+});
+
+test('test() reports a missing API key instead of blaming provider fields', async () => {
+  await withService(async (service, _dataDir, values) => {
+    const created = await service.create(profileInput({ name: 'A' }));
+    values.clear();
+    await assert.rejects(service.test({ id: created.profiles[0].id }), /请先填写 API Key/);
+    await assert.rejects(service.resolveModel(), /模型 API Key 尚未配置/);
+  });
+});
+
+test('test() surfaces secret read failures with the underlying reason', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-model-config-'));
+  const broken: SecretStore = {
+    get: async () => { throw new Error('已保存的凭据无法解密（密钥不匹配或文件损坏）'); },
+    set: async () => undefined,
+    delete: async () => undefined,
+  };
+  try {
+    const service = new ModelConfigService(dataDir, broken);
+    await writeFile(path.join(dataDir, 'model-config.json'), JSON.stringify({
+      version: 2, activeId: 'p1',
+      profiles: [{ id: 'p1', name: 'P1', provider: 'gw', protocol: 'anthropic-messages', baseUrl: 'https://example.test', model: 'm' }],
+    }));
+    await assert.rejects(service.test({ id: 'p1' }), /模型 API Key 读取失败：已保存的凭据无法解密/);
+    await assert.rejects(service.resolveModel('p1'), /模型 API Key 读取失败：已保存的凭据无法解密/);
+    const { config } = await service.read('p1');
+    assert.equal(config.keyError, '已保存的凭据无法解密（密钥不匹配或文件损坏）');
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
+
+test('read() has no keyError when the key was never configured', async () => {
+  await withService(async (service, _dataDir, values) => {
+    await service.create(profileInput({ name: 'A' }));
+    values.clear();
+    const { config } = await service.read();
+    assert.equal(config.keyConfigured, false);
+    assert.equal(config.keyError, undefined);
   });
 });

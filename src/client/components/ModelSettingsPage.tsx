@@ -36,6 +36,11 @@ export function ModelSettingsPage({ ops }: { ops: OpsState }) {
         </span>
       </div>
       <p className="mt-3 max-w-xl text-xs leading-relaxed text-slate-500 dark:text-slate-400">{t('ops.model.intro')}</p>
+      {ops.modelConfig.keyError && (
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300">
+          {t('ops.model.keyErrorHint')}（{ops.modelConfig.keyError}）
+        </p>
+      )}
 
       <section className="mt-5">
         <div className="flex items-center justify-between gap-2">
@@ -154,7 +159,7 @@ export function ModelSettingsPage({ ops }: { ops: OpsState }) {
             value={ops.modelApiKey}
             placeholder={editingProfile?.keyConfigured ? t('ops.model.apiKeyKeep') : t('ops.model.apiKeyPlaceholder')}
             autoComplete="new-password"
-            required={!ops.editingProfileId}
+            required={!ops.editingProfileId || (!!editingProfile && !editingProfile.keyConfigured)}
             onChange={event => ops.setModelApiKey(event.target.value)}
           />
         </label>

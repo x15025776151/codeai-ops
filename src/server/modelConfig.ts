@@ -123,7 +123,7 @@ export class ModelConfigService {
     return file.profiles.find(profile => profile.id === file.activeId) ?? file.profiles[0];
   }
 
-  async read(profileId?: string): Promise<{ config: PublicModelConfig; stored?: StoredModelProfile; apiKey?: string }> {
+  async read(profileId?: string): Promise<{ config: PublicModelConfig; stored?: StoredModelProfile; apiKey?: string; secretError?: string }> {
     let profile: StoredModelProfile | undefined;
     if (profileId) {
       const file = await this.load();
@@ -133,8 +133,15 @@ export class ModelConfigService {
       profile = this.activeProfile(await this.load());
     }
     if (profile) {
-      const apiKey = await this.secrets.get(secretIdOf(profile.id)).catch(() => '');
-      return { config: { ...profile, keyConfigured: !!apiKey, source: 'prototype' }, stored: profile, apiKey };
+      let apiKey = ''; let secretError: string | undefined;
+      try { apiKey = await this.secrets.get(secretIdOf(profile.id)); }
+      catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // 未配置过密钥属正常状态；其余失败（密钥缺失、无法解密）要原样透出，不能当作“未填写”。
+        if (message !== 'Secret not found') secretError = message;
+      }
+      const config: PublicModelConfig = { ...profile, keyConfigured: !!apiKey, source: 'prototype', ...(secretError ? { keyError: secretError } : {}) };
+      return { config, stored: profile, apiKey, secretError };
     }
     const env = await this.claudeSettingsEnv();
     const model = env.ANTHROPIC_MODEL || env.ANTHROPIC_DEFAULT_SONNET_MODEL || env.ANTHROPIC_DEFAULT_OPUS_MODEL || '';
@@ -239,7 +246,7 @@ export class ModelConfigService {
     if (current.config.source === 'prototype' && current.stored) {
       if (current.stored.protocol === 'openai-chat') throw new Error('Claude 引擎仅支持 Anthropic Messages 协议，请改用 CodeAI 引擎或为 Claude 引擎配置兼容 Anthropic 的网关');
       const apiKey = current.apiKey || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY;
-      if (!apiKey) throw new Error('模型 API Key 尚未配置');
+      if (!apiKey) throw new Error(current.secretError ? `模型 API Key 读取失败：${current.secretError}` : '模型 API Key 尚未配置');
       delete env.ANTHROPIC_AUTH_TOKEN;
       env.ANTHROPIC_API_KEY = apiKey;
       env.ANTHROPIC_BASE_URL = current.stored.baseUrl.replace(/\/+$/, '');
@@ -252,8 +259,8 @@ export class ModelConfigService {
 
   /** CodeAI 引擎用：把「模型设置」页（没有时回退 Claude settings）解析成一次请求所需的连接信息。 */
   async resolveModel(profileId?: string): Promise<{ protocol: ModelProtocol; baseUrl: string; model: string; apiKey: string }> {
-    const { config, apiKey } = await this.read(profileId);
-    if (!apiKey) throw new Error('模型 API Key 尚未配置');
+    const { config, apiKey, secretError } = await this.read(profileId);
+    if (!apiKey) throw new Error(secretError ? `模型 API Key 读取失败：${secretError}` : '模型 API Key 尚未配置');
     if (!config.model) throw new Error('模型名称尚未配置');
     return { protocol: config.protocol, baseUrl: config.baseUrl.replace(/\/+$/, ''), model: config.model, apiKey };
   }
@@ -264,7 +271,9 @@ export class ModelConfigService {
     const baseUrl = input?.baseUrl || current.stored?.baseUrl || current.config.baseUrl;
     const model = input?.model || current.stored?.model || current.config.model;
     const token = input?.apiKey || current.apiKey;
-    if (!baseUrl || !model || !token) throw new Error('请先填写服务商、Base URL、模型名和 API Key');
+    if (!baseUrl) throw new Error('请填写 Base URL');
+    if (!model) throw new Error('请填写模型名称');
+    if (!token) throw new Error(current.secretError ? `模型 API Key 读取失败：${current.secretError}` : '请先填写 API Key');
     const url = protocol === 'openai-chat' ? chatCompletionsUrl(baseUrl) : messagesUrl(baseUrl);
     const headers: Record<string, string> = protocol === 'openai-chat'
       ? { 'content-type': 'application/json', authorization: `Bearer ${token}` }

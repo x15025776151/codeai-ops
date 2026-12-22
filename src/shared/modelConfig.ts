@@ -30,6 +30,6 @@ export type PublicModelProfile = {
   baseUrl: string; model: string; keyConfigured: boolean;
 };
 
-export type PublicModelConfig = { id?: string; name?: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string; keyConfigured: boolean; source: 'prototype' | 'claude-settings' | 'missing' };
+export type PublicModelConfig = { id?: string; name?: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string; keyConfigured: boolean; keyError?: string; source: 'prototype' | 'claude-settings' | 'missing' };
 
 export type PublicModelSettings = { profiles: PublicModelProfile[]; activeId: string; active: PublicModelConfig };
