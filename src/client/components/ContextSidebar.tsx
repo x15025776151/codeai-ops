@@ -104,6 +104,26 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
               ? t('ops.context.engineCodeaiHint')
               : t('ops.context.engineDefault', { engine: ops.engineDefault === 'codeai' ? t('ops.context.engineCodeai') : t('ops.context.engineClaude') })}
         </p>
+
+        <label className="mt-4 block text-[10px] text-slate-500 dark:text-slate-400" htmlFor="model-config">
+          {t(`ops.context.model${variant}`)}
+        </label>
+        <select
+          id="model-config"
+          className={`${input} mt-1.5`}
+          disabled={!!ops.run || !ops.modelProfiles.length}
+          value={ops.activeModelProfileId}
+          onChange={event => void ops.activateModelProfile(event.target.value)}
+        >
+          {ops.modelProfiles.map(profile => (
+            <option key={profile.id} value={profile.id}>{profile.name} · {profile.model}</option>
+          ))}
+        </select>
+        <p className={`${hint} mt-1.5`}>
+          {ops.modelProfiles.length
+            ? t('ops.context.modelHint', { noun: t(`ops.context.modelHintNoun${variant}`) })
+            : t('ops.context.modelNone')}
+        </p>
       </section>
 
       <section className={`${card} p-4`}>

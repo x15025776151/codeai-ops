@@ -493,6 +493,8 @@ const zh = {
       apiKey: 'API Key',
       apiKeyKeep: '已保存。留空则保留当前密钥',
       apiKeyPlaceholder: '粘贴 API Key',
+      keyConfigured: '密钥已配置',
+      keyUnconfigured: '未配置密钥',
       test: '测试连接',
       save: '保存模型配置',
       saving: '正在保存…',

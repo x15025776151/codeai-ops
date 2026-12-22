@@ -33,7 +33,7 @@ const run = (id: string, projectId: string): Run => ({ id, projectId, symptom: '
 const fakeModelConfig = {
   read: async () => ({
     config: { provider: 'p', protocol: 'anthropic-messages' as const, baseUrl: 'https://example.test', model: 'm', keyConfigured: true, source: 'prototype' as const },
-    stored: { provider: 'p', protocol: 'anthropic-messages' as const, baseUrl: 'https://example.test', model: 'm' },
+    stored: { id: 'default', name: 'p', provider: 'p', protocol: 'anthropic-messages' as const, baseUrl: 'https://example.test', model: 'm' },
     apiKey: 'model-key',
   }),
 };

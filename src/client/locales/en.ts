@@ -493,6 +493,8 @@ const en = {
       apiKey: 'API Key',
       apiKeyKeep: 'Saved. Leave empty to keep the current key',
       apiKeyPlaceholder: 'Paste API key',
+      keyConfigured: 'Key configured',
+      keyUnconfigured: 'No key configured',
       test: 'Test connection',
       save: 'Save model configuration',
       saving: 'Saving…',
