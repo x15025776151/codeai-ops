@@ -1,24 +1,20 @@
 import { query, createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
-import { access, chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { TOOL_NAME, skillHttpInput, skillLoadInput, toolInput, type RunMode, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
 import { toolDescription } from './collectors/index.js';
 import type { ModelConfigService } from './modelConfig.js';
 import { assetBuffer, isSeaMode } from './assets.js';
+import { ensureExtractedClaudeCli } from './claudeRuntime.js';
 import type { SkillCall } from './skillRuntime.js';
 
-/** 单文件二进制里 Claude Agent SDK 的平台原生 CLI 以内嵌资源提供，首次使用时释放到数据目录。 */
+/** 单文件二进制里 Claude Agent SDK 的平台原生 CLI 以内嵌资源提供，摘要变化时重新释放到数据目录。 */
 async function ensureClaudeCli(dataDir: string): Promise<string | undefined> {
   if (!isSeaMode()) return undefined;
-  const target = path.join(dataDir, 'runtime', process.platform === 'win32' ? 'claude.exe' : 'claude');
-  try { await access(target); return target; } catch { /* extract below */ }
-  const content = await assetBuffer('sdk/claude');
-  if (!content) return undefined;
-  await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-  await writeFile(target, content, { mode: 0o755 });
-  if (process.platform !== 'win32') await chmod(target, 0o755);
-  return target;
+  const digest = (await assetBuffer('sdk/claude.sha256'))?.toString('utf8').trim();
+  if (!digest) return undefined;
+  return ensureExtractedClaudeCli(dataDir, digest, () => assetBuffer('sdk/claude'));
 }
 
 /** 引擎层共享的会话上下文；systemPrompt 为各轮一致的静态前缀（角色、工具策略、报告契约）。 */

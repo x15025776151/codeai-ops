@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,20 +56,33 @@ walk(path.join(root, 'public-build'), 'web');
 addFile('native/keychain.swift', path.join(root, 'native/keychain.swift'));
 addFile('native/cred.ps1', path.join(root, 'native/cred.ps1'));
 
+const sdkPkg = JSON.parse(readFileSync(path.join(root, 'node_modules/@anthropic-ai/claude-agent-sdk/package.json'), 'utf8'));
 const platformPkg = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`;
 const claudeBinary = process.platform === 'win32' ? 'claude.exe' : 'claude';
+const sdkDir = realpathSync(path.join(root, 'node_modules/@anthropic-ai/claude-agent-sdk'));
+const sdkRequire = createRequire(path.join(sdkDir, 'sdk.mjs'));
+const exactEntry = `${platformPkg.replace('/', '+')}@${sdkPkg.version}`;
+const store = path.join(root, 'node_modules/.pnpm');
+const storeCandidates = existsSync(store)
+  ? readdirSync(store)
+      .filter(entry => entry === exactEntry || entry.startsWith(`${exactEntry}_`))
+      .map(entry => path.join(store, entry, 'node_modules', ...platformPkg.split('/'), claudeBinary))
+  : [];
 const claudeCandidates = [
+  (() => { try { return sdkRequire.resolve(`${platformPkg}/${claudeBinary}`); } catch { return undefined; } })(),
   path.join(root, 'node_modules', ...platformPkg.split('/'), claudeBinary),
-  ...((() => {
-    const store = path.join(root, 'node_modules/.pnpm');
-    if (!existsSync(store)) return [];
-    const prefix = `${platformPkg.replace('/', '+')}@`;
-    return readdirSync(store).filter(entry => entry.startsWith(prefix)).map(entry => path.join(store, entry, 'node_modules', ...platformPkg.split('/'), claudeBinary));
-  })()),
-];
+  ...storeCandidates,
+].filter(Boolean);
 const claudePath = claudeCandidates.find(candidate => existsSync(candidate));
-if (claudePath) addFile('sdk/claude', claudePath);
-else console.warn(`[warn] ${platformPkg} native CLI not found; Claude engine will not work in the binary`);
+if (!claudePath) {
+  throw new Error(`${platformPkg}@${sdkPkg.version} native CLI not found. Run pnpm install without --omit=optional.`);
+}
+const claudeDigest = createHash('sha256').update(readFileSync(claudePath)).digest('hex');
+const digestPath = path.join(distSea, 'claude.sha256');
+writeFileSync(digestPath, claudeDigest);
+addFile('sdk/claude', claudePath);
+addFile('sdk/claude.sha256', digestPath);
+console.log(`[3/5] embedded Claude Code ${sdkPkg.claudeCodeVersion ?? 'unknown'} (SDK ${sdkPkg.version}) from ${path.relative(root, claudePath)}`);
 
 const cbmBinary = process.platform === 'win32' ? 'codebase-memory-mcp.exe' : 'codebase-memory-mcp';
 const cbmPath = path.join(root, 'resources/codebase', cbmBinary);
