@@ -12,6 +12,8 @@
     "build:binary": "node scripts/build-binary.mjs",
     "prepare-cbm": "node scripts/prepare-cbm.mjs",
     "verify:binary": "node scripts/smoke-binary.mjs",
+    "docker:build:linux": "bash scripts/build-linux-docker.sh",
+    "docker:verify:linux": "bash scripts/verify-linux-docker.sh",
     "test": "tsx --test src/server/*.test.ts src/client/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "arch:guard": "node scripts/arch-guard.mjs",

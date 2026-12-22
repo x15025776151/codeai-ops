@@ -1,0 +1,15 @@
+node_modules
+dist
+dist-sea
+release
+public-build
+resources/codebase
+.git
+.env.*
+.DS_Store
+*.log
+.codeai
+ai-sessions
+.claude
+.claude_snapshot
+docs

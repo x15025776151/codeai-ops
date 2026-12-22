@@ -181,6 +181,59 @@ pnpm verify:binary   # 冒烟测试产出二进制
 
 连接凭据与模型 API Key 统一加密保存在数据目录：`secret.key` 保存随机生成的 32 字节主密钥（权限 0600），`secrets.json` 存逐条 AES-256-GCM 密文（随机 IV，AAD 绑定凭据 id，原子写入，权限 0600）。旧版明文 `secrets.json` 读取兼容，下次写入时整体迁移为密文。主密钥缺失或密文损坏时读取会报错并提示重新填写相关凭据，不会静默重建密钥。环境导出包中的凭据使用单独的口令加密（scrypt + AES-256-GCM），与数据目录密钥互不复用。
 
+## Linux 部署（Docker）
+
+支持 CentOS 7 与 Ubuntu 24.04（linux/amd64）。**CentOS 7 的 glibc 2.17 不能直接运行 Node 22 的单文件二进制，必须使用 Docker 镜像方式部署**；Ubuntu 24.04 两种方式都可以。
+
+### 构建（需要 Docker Buildx）
+
+```sh
+pnpm docker:build:linux
+```
+
+构建在 `linux/amd64` 容器内完成（`node:22-bookworm-slim` 构建阶段执行 `prepare-cbm` + `build:binary`，`debian:bookworm-slim` 运行阶段只保留二进制与 git），产物：
+
+- `release/codeai-ops-desk-linux-amd64-<version>.tar` — 离线镜像包（`docker save` 导出，可拷贝到无网的目标机 `docker load`）
+- `release/ops-desk-linux-x64` — 从镜像提取的单文件二进制（Ubuntu 24.04 可原生运行）
+
+镜像同时标记为 `codeai-ops-desk:linux-amd64-<version>` 和 `codeai-ops-desk:linux-amd64`。`<version>` 取 `package.json` 的 `version`，未设置时用 git 短提交号。
+
+构建期需要访问 npm 仓库与 GitHub 下载 CBM 二进制；内网环境可用 `CBM_VERSION` / `CBM_DOWNLOAD_BASE`（指向镜像源）覆盖。Apple Silicon 构建机依赖 QEMU 模拟 amd64，耗时较长。
+
+### 运行（CentOS 7 / Ubuntu 24.04）
+
+```sh
+docker load -i release/codeai-ops-desk-linux-amd64-<version>.tar
+docker run -d --name ops-desk --restart unless-stopped \
+  -p 38771:38771 \
+  -v ops-data:/data \
+  -v /data/repos:/repos:ro \
+  codeai-ops-desk:linux-amd64
+docker logs ops-desk    # 打印 Access token，首次访问页面时输入
+```
+
+- 或在仓库目录 `docker compose up -d`（`OPS_REPOS_DIR` 指定仓库挂载目录，默认 `./repos`；需要「Docker 诊断」本机 daemon 时再按 `docker-compose.yml` 注释挂载 `/var/run/docker.sock`）。
+- 数据保存在容器内 `/data`（`CODEAI_OPS_HOME`），务必用卷持久化；`state.json`、凭据、`codebase-memory/`、`runtime/`、`worktrees/` 都在其中。
+- 被诊断的 Git 仓库需挂载进容器，并在页面「仓库管理」中填写容器内路径（如 `/repos/my-app`）；页面目录选择器浏览的也是容器内文件系统。
+- 访问令牌每次容器启动重新生成，通过 `docker logs` 查看；跨网络暴露请叠加 HTTPS / 反向代理。
+- 升级：`docker load` 新镜像包后 `docker rm -f ops-desk` 并以同一 `/data` 卷重建容器。
+
+### Ubuntu 24.04 原生运行（可选）
+
+```sh
+chmod +x release/ops-desk-linux-x64
+CODEAI_OPS_NO_OPEN=1 ./release/ops-desk-linux-x64
+```
+
+行为与「单文件二进制」章节一致，数据仍在 `~/.codeai-ops`（可用 `CODEAI_OPS_HOME` 指定）。
+
+### 冒烟验证
+
+```sh
+pnpm docker:verify:linux          # 启动临时容器，校验 401 鉴权、首页、health、项目创建
+CODEAI_OPS_VERIFY_PORT=38791 pnpm docker:verify:linux   # 指定宿主端口
+```
+
 ## 数据存储
 
 页面「数据存储」显示当前数据目录、默认目录与来源（默认 / 自定义指针 / `CODEAI_OPS_HOME`），并可将数据目录迁移到新的空目录：目标必须是绝对路径、不能是当前目录或其子目录、必须是空目录（不存在时会创建）。迁移先复制全部数据并逐文件校验相对路径与大小，校验通过后立即切换并写入 `~/.codeai-ops/location.json` 指针；失败会清理新目录且不影响旧目录。旧目录会保留作为备份，确认无误后可手动删除。`CODEAI_OPS_HOME` 指定数据目录时页面不可更改；有诊断、环境修改或测试环境正在运行时会拒绝迁移（返回 409）。`state.json`、`codebase-memory/`、`runtime/`、`model-config.json` 与凭据文件都随数据目录迁移。

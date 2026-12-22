@@ -1,0 +1,20 @@
+services:
+  ops-desk:
+    image: codeai-ops-desk:linux-amd64
+    restart: unless-stopped
+    ports:
+      - "38771:38771"
+    environment:
+      CODEAI_OPS_HOME: /data
+      CODEAI_OPS_HOST: 0.0.0.0
+      CODEAI_OPS_PORT: "38771"
+      CODEAI_OPS_NO_OPEN: "1"
+    volumes:
+      - ops-data:/data
+      # 被诊断的 Git 仓库按实际路径挂载进容器，并在页面中登记容器内路径（如 /repos/my-app）
+      - ${OPS_REPOS_DIR:-./repos}:/repos:ro
+      # 需要「Docker 诊断」本机 daemon 时取消注释（daemon 等价 root 权限，请谨慎）
+      # - /var/run/docker.sock:/var/run/docker.sock
+
+volumes:
+  ops-data:
