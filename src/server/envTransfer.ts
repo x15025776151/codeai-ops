@@ -63,7 +63,7 @@ const envBundleSchema = z.object({
     resources: z.array(z.record(z.string(), z.unknown())),
     knowledge: z.string().max(PROJECT_KNOWLEDGE_MAX).optional(),
   })),
-  modelConfig: z.object({ provider: z.string().min(1).max(120), baseUrl: z.string().min(1).max(500), model: z.string().min(1).max(180) }).optional(),
+  modelConfig: z.object({ provider: z.string().min(1).max(120), protocol: z.enum(['anthropic-messages', 'openai-chat']).optional(), baseUrl: z.string().min(1).max(500), model: z.string().min(1).max(180) }).optional(),
   secrets: z.object({ encrypted: z.literal(true), data: z.string().min(1) }).optional(),
 });
 export type ValidatedBundle = z.infer<typeof envBundleSchema>;
@@ -100,7 +100,7 @@ export async function buildEnvBundle(options: {
     ...(project.knowledge ? { knowledge: project.knowledge } : {}),
   }));
   const model = options.includeModelConfig ? await options.modelConfig.read() : undefined;
-  const modelConfig = model?.stored ? { provider: model.stored.provider, baseUrl: model.stored.baseUrl, model: model.stored.model } : undefined;
+  const modelConfig = model?.stored ? { provider: model.stored.provider, protocol: model.stored.protocol, baseUrl: model.stored.baseUrl, model: model.stored.model } : undefined;
   let secrets: EnvBundle['secrets'];
   if (options.includeSecrets) {
     const values: Record<string, string> = {};
@@ -158,7 +158,7 @@ export async function applyEnvBundle(options: {
   repoPaths: Record<string, string>;
   existing: { projects: Map<string, Project>; runs: Map<string, Run>; evaluations: Map<string, Run> };
   secrets: SecretStore;
-  modelConfig: { save(stored: { provider: string; baseUrl: string; model: string }, apiKey?: string): Promise<unknown> };
+  modelConfig: { save(stored: { provider: string; protocol?: 'anthropic-messages' | 'openai-chat'; baseUrl: string; model: string }, apiKey?: string): Promise<unknown> };
   persist: () => Promise<void>;
   dataDir: string;
   resolveRepo?: (input: string) => Promise<string>;

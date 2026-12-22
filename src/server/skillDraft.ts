@@ -22,17 +22,26 @@ export async function draftSkillManifest(instructions: string, modelConfig: Mode
     capabilities: [],
   });
   try {
-    const { baseUrl, model, apiKey } = await modelConfig.resolveModel();
+    const { protocol, baseUrl, model, apiKey } = await modelConfig.resolveModel();
+    const base = baseUrl.replace(/\/+$/, '');
     const official = /^https:\/\/api\.anthropic\.com(?:[/:]|$)/i.test(baseUrl);
-    const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/v1/messages`, {
+    const url = protocol === 'openai-chat'
+      ? (/\/chat\/completions$/.test(base) ? base : /\/v\d+$/.test(base) ? `${base}/chat/completions` : `${base}/v1/chat/completions`)
+      : `${base}/v1/messages`;
+    const headers: Record<string, string> = protocol === 'openai-chat'
+      ? { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` }
+      : { 'content-type': 'application/json', ...(official ? { 'x-api-key': apiKey } : { authorization: `Bearer ${apiKey}` }), 'anthropic-version': '2023-06-01' };
+    const response = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...(official ? { 'x-api-key': apiKey } : { authorization: `Bearer ${apiKey}` }), 'anthropic-version': '2023-06-01' },
+      headers,
       body: JSON.stringify({ model, max_tokens: 2000, messages: [{ role: 'user', content: `${DRAFT_PROMPT}\n\nSKILL.md:\n${instructions.slice(0, 24_000)}` }] }),
       signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) return { manifest: fallback, warning: `模型提取参数失败（HTTP ${response.status}），请手动补充参数定义` };
-    const result = await response.json() as { content?: Array<{ type?: string; text?: string }> };
-    const text = result.content?.filter(block => block.type === 'text').map(block => block.text ?? '').join('') ?? '';
+    const result = await response.json() as { content?: Array<{ type?: string; text?: string }>; choices?: Array<{ message?: { content?: string } }> };
+    const text = protocol === 'openai-chat'
+      ? result.choices?.[0]?.message?.content ?? ''
+      : result.content?.filter(block => block.type === 'text').map(block => block.text ?? '').join('') ?? '';
     const json = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
     const parsed = skillManifestSchema.safeParse(JSON.parse(json));
     if (!parsed.success) return { manifest: fallback, warning: '模型返回的参数定义不符合契约，请手动修改' };

@@ -185,7 +185,7 @@ test('codeai engine reports denied tool calls with the requested operation', asy
 });
 
 test('model resolver uses x-api-key and adaptive thinking for the official endpoint', async () => {
-  const resolved = await opsModelResolver({ resolveModel: async () => ({ baseUrl: 'https://api.anthropic.com', model: 'claude-x', apiKey: 'secret' }) }).resolve({});
+  const resolved = await opsModelResolver({ resolveModel: async () => ({ protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: 'claude-x', apiKey: 'secret' }) }).resolve({});
   assert.equal(resolved.ref.model, 'claude-x');
   assert.equal(resolved.ref.contextWindow, 200_000);
   assert.equal(resolved.ref.maxOutputTokens, 32_000);
@@ -197,12 +197,17 @@ test('model resolver uses x-api-key and adaptive thinking for the official endpo
 });
 
 test('model resolver uses bearer auth and no adaptive thinking for third-party gateways', async () => {
-  const resolved = await opsModelResolver({ resolveModel: async () => ({ baseUrl: 'https://gateway.example.com/', model: 'gateway-model', apiKey: 'secret' }) }).resolve({});
+  const resolved = await opsModelResolver({ resolveModel: async () => ({ protocol: 'anthropic-messages', baseUrl: 'https://gateway.example.com/', model: 'gateway-model', apiKey: 'secret' }) }).resolve({});
   const request = await captureRequest(resolved.ref.provider);
   assert.equal(request.url, 'https://gateway.example.com/v1/messages');
   assert.equal(request.headers.authorization, 'Bearer secret');
   assert.equal(request.headers['x-api-key'], undefined);
   assert.equal((request.body.thinking as { type: string }).type, 'enabled');
+});
+
+test('model resolver picks the OpenAI Chat provider for openai-chat protocol', async () => {
+  const resolved = await opsModelResolver({ resolveModel: async () => ({ protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x', apiKey: 'secret' }) }).resolve({});
+  assert.equal(resolved.ref.provider.api, 'openai-completions');
 });
 
 test('model resolver surfaces a missing API key', async () => {

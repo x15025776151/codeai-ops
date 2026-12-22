@@ -1,5 +1,6 @@
 import { ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { PublicModelConfig } from '../../shared/modelConfig.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label } from '../styles.js';
 
@@ -36,13 +37,25 @@ export function ModelSettingsPage({ ops }: { ops: OpsState }) {
 
       <form className="mt-5 grid gap-4" onSubmit={ops.saveModelConfig}>
         <label className="grid gap-1.5">
+          <span className={label}>{t('ops.model.protocol')}</span>
+          <select
+            className={input}
+            value={ops.modelConfig.protocol}
+            onChange={event => ops.setModelConfig({ ...ops.modelConfig, protocol: event.target.value as PublicModelConfig['protocol'] })}
+          >
+            <option value="anthropic-messages">{t('ops.model.protocolAnthropic')}</option>
+            <option value="openai-chat">{t('ops.model.protocolOpenai')}</option>
+          </select>
+          <small className={hint}>{t('ops.model.protocolHelp')}</small>
+        </label>
+        <label className="grid gap-1.5">
           <span className={label}>{t('ops.model.provider')}</span>
           <input className={input} value={ops.modelConfig.provider} placeholder={t('ops.model.providerPlaceholder')} required onChange={event => ops.setModelConfig({ ...ops.modelConfig, provider: event.target.value })} />
         </label>
         <label className="grid gap-1.5">
           <span className={label}>{t('ops.model.baseUrl')}</span>
           <input className={input} type="url" value={ops.modelConfig.baseUrl} placeholder={t('ops.model.baseUrlPlaceholder')} required onChange={event => ops.setModelConfig({ ...ops.modelConfig, baseUrl: event.target.value })} />
-          <small className={hint}>{t('ops.model.baseUrlHelp')}</small>
+          <small className={hint}>{ops.modelConfig.protocol === 'openai-chat' ? t('ops.model.baseUrlHelpOpenai') : t('ops.model.baseUrlHelp')}</small>
         </label>
         <label className="grid gap-1.5">
           <span className={label}>{t('ops.model.model')}</span>
