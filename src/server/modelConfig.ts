@@ -272,8 +272,8 @@ export class ModelConfigService {
     const isOpenAi = protocol === 'openai-chat';
     const response = await fetch(url, {
       method: 'POST', headers,
-      // 思考型模型会先把额度花在 reasoning 上，16 不够用，openai-chat 放宽到 256。
-      body: JSON.stringify({ model, max_tokens: isOpenAi ? 256 : 16, messages: [{ role: 'user', content: 'Reply with OK.' }] }), signal: AbortSignal.timeout(15_000),
+      // 思考型模型会先把额度花在 reasoning 上，16 不够用，统一放宽到 256。
+      body: JSON.stringify({ model, max_tokens: 256, messages: [{ role: 'user', content: 'Reply with OK.' }] }), signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) throw new Error(`模型连接失败（HTTP ${response.status}）。请检查协议、Base URL、API Key 和模型名`);
     const result = await response.json() as ModelChatResult;
@@ -283,7 +283,8 @@ export class ModelConfigService {
       ? !!openaiChatText(result)
         // 网关隐藏 reasoning_content 时，合法 chat.completion 形状（choices[0].message 存在）已说明端点/Key/模型可用。
         || (Array.isArray(result.choices) && result.choices.length > 0 && !!result.choices[0]?.message)
-      : !!result.content?.some(block => block.type === 'text' && block.text?.trim());
+      // Anthropic 网关在 max_tokens 截断时可只返回 thinking 等 block；非空 content 数组已说明端点/Key/模型可用。
+      : Array.isArray(result.content) && result.content.length > 0;
     if (!hasText) {
       const finish = isOpenAi ? result.choices?.[0]?.finish_reason : undefined;
       throw new Error(`服务已响应，但没有返回文本内容${finish ? `（finish_reason: ${finish}）` : ''}`);

@@ -60,10 +60,18 @@ export function useModelSettings(setError: (error: string) => void) {
   async function testModelConfig(profileId?: string) {
     setModelBusy(true); setModelMessage('testing');
     try {
-      const body = profileId
+      const draftHasInput = !!modelDraft.provider.trim() || !!modelDraft.model.trim();
+      const payload = profileId
         ? { id: profileId }
-        : { ...(editingProfileId ? { id: editingProfileId } : {}), ...modelDraft, ...(modelApiKey ? { apiKey: modelApiKey } : {}) };
-      const result = await request<{ connected: boolean; detail: string }>('/api/v1/model-config/test', { method: 'POST', body: JSON.stringify(body) });
+        : editingProfileId || draftHasInput
+          ? {
+              ...(editingProfileId ? { id: editingProfileId } : {}),
+              protocol: modelDraft.protocol, provider: modelDraft.provider,
+              baseUrl: modelDraft.baseUrl, model: modelDraft.model,
+              ...(modelApiKey ? { apiKey: modelApiKey } : {}),
+            }
+          : modelSettings.activeId ? { id: modelSettings.activeId } : {};
+      const result = await request<{ connected: boolean; detail: string }>('/api/v1/model-config/test', { method: 'POST', body: JSON.stringify(payload) });
       setModelMessage(result.detail);
     } catch (reason) { setModelMessage(String(reason)); }
     finally { setModelBusy(false); }

@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import type { SecretStore } from './connectors.js';
 import { ModelConfigService } from './modelConfig.js';
 import { MODEL_SECRET_ID } from '../shared/envTransfer.js';
+import { modelTestInput } from '../shared/modelConfig.js';
 
 function memorySecrets(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -292,6 +293,48 @@ test('test() still rejects a 200 response without choices or text', async () => 
     try {
       await assert.rejects(
         service.test({ provider: 'OpenAI', protocol: 'openai-chat', baseUrl: 'https://gw.example', model: 'm', apiKey: 'secret' }),
+        /服务已响应，但没有返回文本内容/,
+      );
+    } finally { globalThis.fetch = original; }
+  });
+});
+
+test('modelTestInput accepts a profile draft that includes name', () => {
+  const parsed = modelTestInput.parse({
+    name: 'Claude 生产', provider: 'Anthropic', protocol: 'anthropic-messages',
+    baseUrl: 'https://api.anthropic.com', model: 'claude-x', apiKey: 'secret',
+  });
+  assert.equal(parsed.name, 'Claude 生产');
+  assert.equal(parsed.protocol, 'anthropic-messages');
+});
+
+test('test() sends max_tokens 256 and accepts an Anthropic thinking-only response', async () => {
+  await withService(async service => {
+    const original = globalThis.fetch;
+    let captured: { url: string; body: Record<string, unknown> } | undefined;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      captured = { url: String(input), body: JSON.parse(String(init?.body)) };
+      return new Response(JSON.stringify({
+        type: 'message', content: [{ type: 'thinking', thinking: 'thinking...' }], stop_reason: 'max_tokens',
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      const result = await service.test({ provider: 'Anthropic', protocol: 'anthropic-messages', baseUrl: 'https://gw.example', model: 'claude-think', apiKey: 'secret' });
+      assert.equal(result.connected, true);
+    } finally { globalThis.fetch = original; }
+    assert.ok(captured);
+    assert.equal(captured.url, 'https://gw.example/v1/messages');
+    assert.equal(captured.body.max_tokens, 256);
+  });
+});
+
+test('test() still rejects an Anthropic 200 response without content blocks', async () => {
+  await withService(async service => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    try {
+      await assert.rejects(
+        service.test({ provider: 'Anthropic', protocol: 'anthropic-messages', baseUrl: 'https://gw.example', model: 'claude-x', apiKey: 'secret' }),
         /服务已响应，但没有返回文本内容/,
       );
     } finally { globalThis.fetch = original; }

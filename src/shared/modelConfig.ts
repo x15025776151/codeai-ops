@@ -14,6 +14,7 @@ export const modelProfileInput = z.object({
 
 export const modelTestInput = z.object({
   id: z.string().trim().min(1).max(120).optional(),
+  name: z.string().trim().max(120).optional(),
   provider: z.string().trim().max(120).optional(),
   protocol: modelProtocol.optional(),
   baseUrl: z.string().trim().max(500).optional(),
