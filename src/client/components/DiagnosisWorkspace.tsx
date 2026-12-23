@@ -34,6 +34,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
   const evidenceById = new Map(ops.events
     .filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence')
     .map(event => [event.evidence.id, event.evidence]));
+  const truncation = [...ops.events].reverse().find((event): event is Extract<DiagnosticEvent, { type: 'context_truncated' }> => event.type === 'context_truncated');
   const statusOf = (turn: ConversationTurn) => turn.status ?? 'completed';
   const completedRounds = (ops.run?.turns ?? []).filter(turn => turn.role === 'assistant' && statusOf(turn) === 'completed').length;
 
@@ -137,6 +138,14 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
               {t('ops.diagnosis.goRepositories')}
               <ArrowUpRight size={13} />
             </button>
+          </div>
+        )}
+
+        {truncation && (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+            <span className="min-w-0 break-words">
+              {t('ops.diagnosis.contextTruncated', { turns: truncation.turns, evidence: truncation.evidence })}
+            </span>
           </div>
         )}
 

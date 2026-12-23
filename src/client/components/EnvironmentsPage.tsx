@@ -132,7 +132,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                               aria-label={t('ops.environments.deleteResource')}
                               disabled={ops.busy}
                               className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-slate-500 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
-                              onClick={() => void ops.removeResource(item.id, resource.id)}
+                              onClick={() => { if (window.confirm(t('ops.environments.confirmRemoveResource', { name: resource.name }))) void ops.removeResource(item.id, resource.id); }}
                             >
                               <Trash2 size={12} />
                             </button>

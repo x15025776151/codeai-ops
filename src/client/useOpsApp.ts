@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_ENVIRONMENT, type RunMode } from '../shared/contracts.js';
 import { request } from './api.js';
 import { useDiagnosisRun } from './hooks/useDiagnosisRun.js';
@@ -15,7 +15,19 @@ export const SESSION_PAGE_SIZE = 5;
  */
 export function useOpsApp() {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setErrorState] = useState('');
+  /** 错误提示 8s 后自动消失；新错误重置计时，避免多个报错在顶部长期堆积。 */
+  const errorTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const setError = useCallback((message: string) => {
+    if (errorTimer.current) clearTimeout(errorTimer.current);
+    if (message) errorTimer.current = setTimeout(() => setErrorState(''), 8000);
+    setErrorState(message);
+  }, []);
+  const clearError = useCallback(() => {
+    if (errorTimer.current) clearTimeout(errorTimer.current);
+    setErrorState('');
+  }, []);
+  useEffect(() => () => { if (errorTimer.current) clearTimeout(errorTimer.current); }, []);
   const nav = useNavigation();
   const model = useModelSettings(setError);
   const proj = useProjectsState({ setBusy, setError });
@@ -53,7 +65,7 @@ export function useOpsApp() {
     knowledgeEditor: proj.knowledgeEditor, setKnowledgeEditor: proj.setKnowledgeEditor, updateProjectKnowledge: proj.updateProjectKnowledge,
     symptom: diagnosis.symptom, setSymptom: diagnosis.setSymptom, modelConsent: diagnosis.modelConsent, setModelConsent: diagnosis.setModelConsent,
     events: diagnosis.events, setEvents: diagnosis.setEvents, run: diagnosis.run, setRun: diagnosis.setRun,
-    busy, error,
+    busy, error, clearError,
     ...form, followup: diagnosis.followup, setFollowup: diagnosis.setFollowup,
     sessions: diagnosis.sessions, showModelSettings: nav.showModelSettings, setShowModelSettings: nav.setShowModelSettings,
     section: nav.section, setSection: nav.setSection, modelConfig: model.modelConfig,

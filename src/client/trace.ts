@@ -1,4 +1,4 @@
-import type { DiagnosticEvent, Resource, ToolInput } from '../shared/contracts.js';
+import type { DiagnosticEvent, ToolInput } from '../shared/contracts.js';
 
 export type TraceCategory = 'repo' | 'host' | 'database' | 'redis' | 'runtime' | 'k8s' | 'docker' | 'http' | 'other';
 export type TraceStatus = 'running' | 'done' | 'error' | 'interrupted';
@@ -34,10 +34,6 @@ export const OPERATION_META: Record<Operation, { label: string; category: TraceC
   http_doc: { label: '读取 HTTP 接口文档', category: 'http', short: 'DOC' },
   http_call: { label: '调用 HTTP 接口', category: 'http', short: 'HTTP' },
 } as Record<Operation, { label: string; category: TraceCategory; short: string }>;
-
-export const CATEGORY_LABELS: Record<TraceCategory, string> = {
-  repo: '仓库', host: '主机', database: '数据库', redis: 'Redis', runtime: '运行时', k8s: 'Kubernetes', docker: 'Docker', http: 'HTTP', other: '采集',
-};
 
 export function operationMeta(operation: string) {
   return (OPERATION_META as Record<string, { label: string; category: TraceCategory; short: string }>)[operation] ?? { label: `${operation} 采集`, category: 'other' as TraceCategory, short: 'ERR' };
@@ -160,8 +156,8 @@ export function groupTrace(items: TraceItem[]): TraceRow[] {
   return rows;
 }
 
-/** 与 CodeAI 引擎 CONTEXT_WINDOW 一致的窗口兜底；claude 引擎模型未知时同用此值。 */
-export const CONTEXT_WINDOW_TOKENS = 200_000;
+/** 上下文窗口兜底：与引擎侧共用 shared 常量；claude 引擎模型未知时同用此值。 */
+export { CONTEXT_WINDOW_TOKENS } from '../shared/contracts.js';
 
 /** 会话用量：当前上下文 = 最后一条 usage 快照的输入合计（含缓存，每轮覆盖式）；输出为累计。 */
 export function contextUsage(events: DiagnosticEvent[]): { contextTokens: number; outputTokens: number } {
@@ -185,9 +181,4 @@ export function formatDuration(ms: number) {
 
 export function oneLine(value: string) {
   return value.replace(/\s+/g, ' ').trim();
-}
-
-export function resourceName(resources: Resource[], resourceId?: string) {
-  if (!resourceId) return '仓库';
-  return resources.find(resource => resource.id === resourceId)?.name ?? '已移除的资源';
 }

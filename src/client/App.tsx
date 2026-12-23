@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { AUTH_REQUIRED_EVENT, clearToken, readToken, verifyToken } from './auth.js';
 import { ActivityRail } from './components/ActivityRail.js';
@@ -83,8 +84,17 @@ function Workspace() {
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-100 bg-white dark:border-slate-700/40 dark:bg-obsidian-800">
           <WorkspaceHeader eyebrow={eyebrow} title={title} modelConfig={ops.modelConfig} />
           {ops.error && (
-            <div role="alert" className="mx-4 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-relaxed text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-400">
-              {ops.error}
+            <div role="alert" className="mx-4 mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-relaxed text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-400">
+              <span className="min-w-0 flex-1 break-words">{ops.error}</span>
+              <button
+                type="button"
+                aria-label={t('ops.common.dismiss')}
+                title={t('ops.common.dismiss')}
+                onClick={ops.clearError}
+                className="shrink-0 rounded-md p-0.5 transition-colors hover:bg-rose-100 dark:hover:bg-rose-500/20"
+              >
+                <X size={12} />
+              </button>
             </div>
           )}
           <div className="min-h-0 flex-1 overflow-y-auto p-4">

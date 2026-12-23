@@ -17,9 +17,12 @@ let repo2: string;
 let releaseAgent: (() => void) | undefined;
 let holdAgent = false;
 let failOnce = false;
+/** 让 agent 采集一条证据后再阻塞，用于验证证据落盘节流。 */
+let collectThenHold = false;
 const agent: DiagnosticAgentPort = {
   engine: 'test',
-  async run({ prompt, callbacks }) {
+  async run({ prompt, collect, callbacks }) {
+    if (collectThenHold) await collect({ operation: 'inventory' });
     if (holdAgent) await new Promise<void>(resolve => { releaseAgent = resolve; });
     if (failOnce) { failOnce = false; throw new Error('model unavailable'); }
     callbacks?.onUsage?.({ inputTokens: 1200, cacheReadTokens: 800, outputTokens: 90 });
@@ -302,6 +305,25 @@ test('diagnostic session can be deleted once finished but not while running', as
   assert.ok(list.every(item => !('events' in item) && typeof item.eventCount === 'number' && typeof item.usage === 'object'));
   const state = JSON.parse(await readFile(path.join(root, 'data/state.json'), 'utf8')) as { version?: number };
   assert.equal(state.version, 5);
+});
+
+test('evidence collected during a turn is persisted before the turn finishes so a restart can replay it', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
+  const project = projects[0];
+  collectThenHold = true; holdAgent = true;
+  const created = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '证据落盘测试', modelConsent: true }) });
+  assert.equal(created.status, 202);
+  const run = (await created.json() as { data: Run }).data;
+  // 采集→落盘是异步的，轮询 state.json 直到出现本轮证据或超时
+  let persisted = false;
+  for (let attempt = 0; attempt < 100 && !persisted; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const state = JSON.parse(await readFile(path.join(root, 'data/state.json'), 'utf8').catch(() => '{"runs":[]}')) as { runs?: Run[] };
+    persisted = !!state.runs?.find(item => item.id === run.id)?.events.some(event => event.type === 'evidence');
+  }
+  holdAgent = false; collectThenHold = false; releaseAgent?.();
+  assert.ok(persisted, 'evidence was not persisted while the turn was still running');
 });
 
 test('diagnostic run can be exported as markdown', async () => {

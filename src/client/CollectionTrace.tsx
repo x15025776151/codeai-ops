@@ -77,12 +77,19 @@ export function CollectionTrace({ events, resources, running, mode }: {
   mode: RunMode;
 }) {
   const { t } = useTranslation();
-  const rows = groupTrace(buildTrace(events, running));
+  const allRows = groupTrace(buildTrace(events, running));
+  const [category, setCategory] = useState<TraceCategory | 'all'>('all');
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [follow, setFollow] = useState(true);
   const [now, setNow] = useState(() => Date.now());
   const scroller = useRef<HTMLDivElement>(null);
-  const hasRunning = rows.some(row => row.kind === 'action'
+  // 叙述行（note）不绑定类别，过滤时始终保留
+  const rows = category === 'all'
+    ? allRows
+    : allRows.filter(row => row.kind === 'note' || row.category === category);
+  const categories = Array.from(new Set(allRows.flatMap(row => row.kind === 'note' ? [] : [row.category])));
+  useEffect(() => { if (category !== 'all' && !categories.includes(category)) setCategory('all'); }, [categories, category]);
+  const hasRunning = allRows.some(row => row.kind === 'action'
     ? row.status === 'running'
     : row.kind === 'group' && row.actions.some(action => action.status === 'running'));
 
@@ -128,6 +135,25 @@ export function CollectionTrace({ events, resources, running, mode }: {
         {failureCount ? ` · ${t('ops.trace.failures', { count: failureCount })}` : ''}
       </span>
     </div>
+    {categories.length > 1 && (
+      <div className="flex flex-wrap gap-1">
+        {[['all', t('ops.trace.filterAll')], ...categories.map(item => [item, t(`ops.trace.${CATEGORY_KEYS[item]}`)] as const)].map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={category === value}
+            onClick={() => setCategory(value as TraceCategory | 'all')}
+            className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+              category === value
+                ? 'border-blue-300 bg-blue-50 text-blue-600 dark:border-blue-500/40 dark:bg-blue-500/10 dark:text-blue-400'
+                : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:text-slate-700 dark:border-slate-700/50 dark:bg-obsidian-800 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    )}
     {lastError && (
       <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] leading-relaxed text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-400">
         <span className="mt-0.5 shrink-0 rounded-md border border-rose-300/70 px-1.5 py-0.5 font-mono text-[9px] dark:border-rose-500/40">

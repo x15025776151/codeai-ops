@@ -5,7 +5,7 @@ import type { ModelProtocol } from '../shared/modelConfig.js';
 import { log } from './log.js';
 import { agentSystemPrompt } from './prompts.js';
 import { parseReportJson } from './reportJson.js';
-import { REPORT_OUTPUT_JSON_SCHEMA, TOOL_INPUT_JSON_SCHEMA, toolInput, type ToolInput } from '../shared/contracts.js';
+import { REPORT_OUTPUT_JSON_SCHEMA, TOOL_INPUT_JSON_SCHEMA, CONTEXT_WINDOW_TOKENS, toolInput, type ToolInput } from '../shared/contracts.js';
 import { toolDescription } from './collectors/index.js';
 
 /** 运行时 0.7.0 `host/structuredOutput.ts` 的终止工具名（包入口没有导出这个常量）。 */
@@ -15,7 +15,6 @@ const REPORT_REPAIR_PROMPT = '你刚才没有调用 StructuredOutput 工具，�
 /** 这些工具的失败已走各自上报路径（collect 回调 / headlessRun 错误），不作为权限拒绝上报。 */
 const ALLOWED_TOOL_NAMES = new Set(['ops_collect', STRUCTURED_OUTPUT_TOOL]);
 /** 与运行时默认解析器（`defaults/modelResolver.ts`）相同的保守值：这里没有 providers.json 可读。 */
-const CONTEXT_WINDOW = 200_000;
 const MAX_OUTPUT_TOKENS = 32_000;
 
 /** 「模型设置」页的最小依赖面，`ModelConfigService` 结构上满足它。 */
@@ -39,7 +38,7 @@ export function opsModelResolver(settings: OpsModelSettings): ModelProviderResol
           })();
       return {
         ref: {
-          provider, model, contextWindow: CONTEXT_WINDOW, maxOutputTokens: MAX_OUTPUT_TOKENS,
+          provider, model, contextWindow: CONTEXT_WINDOW_TOKENS, maxOutputTokens: MAX_OUTPUT_TOKENS,
         },
         tier: null,
         compactThreshold: 0.95,

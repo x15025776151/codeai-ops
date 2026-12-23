@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { AGENT_ENGINES } from '../../shared/contracts.js';
 import { modelProfileInput, modelTestInput } from '../../shared/modelConfig.js';
 import { envExportInput, envImportInput, envImportValidateInput } from '../../shared/envTransfer.js';
@@ -9,11 +10,17 @@ import { applyEnvBundle, analyzeEnvBundle, buildEnvBundle } from '../envTransfer
 import { bootstrapDir, copyAndVerify, validateTarget, writeLocationPointer } from '../storage.js';
 import type { RouteDeps } from './deps.js';
 
+/** 应用版本：优先取 package.json；单文件二进制下资源不随行，回退构建期注入的环境变量。 */
+const APP_VERSION = (() => {
+  try { return (createRequire(import.meta.url)('../../../package.json') as { version?: string }).version ?? '0.0.0'; }
+  catch { return process.env.CODEAI_OPS_VERSION || '0.0.0'; }
+})();
+
 /** 系统级路由：健康检查、存储目录、模型设置、环境导入导出。 */
 export function registerSystemRoutes(deps: RouteDeps) {
   const { app, store, persist, secrets } = deps;
 
-  app.get('/api/v1/health', (_req, res) => res.json({ status: 'ok', version: '1.0.0' }));
+  app.get('/api/v1/health', (_req, res) => res.json({ status: 'ok', version: APP_VERSION }));
   app.get('/api/v1/auth/verify', (_req, res) => res.json({ data: { ok: true } }));
   app.get('/api/v1/fs/directories', async (req, res) => {
     let input: ReturnType<typeof directoryQueryInput.parse>;

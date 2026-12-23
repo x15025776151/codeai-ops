@@ -35,7 +35,7 @@ export function ActivityRail({ section, showModelSettings, modelSettingsOpen, th
   );
 
   return (
-    <div className="flex w-12 shrink-0 flex-col items-center gap-1 bg-slate-50 py-2 dark:bg-[#13111C]" role="tablist" aria-label={t('ops.app.name')}>
+    <div className="flex w-12 shrink-0 flex-col items-center gap-1 bg-slate-50 py-2 dark:bg-obsidian-950" role="tablist" aria-label={t('ops.app.name')}>
       <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 via-blue-400 to-indigo-400 text-white shadow-sm dark:shadow-none">
         <Activity size={18} />
       </div>

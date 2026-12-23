@@ -12,6 +12,9 @@ import { runSummary } from '../store.js';
 import type { RouteDeps } from './deps.js';
 
 /** 诊断会话路由：创建、追问/重试、取消、SSE 事件流、导出与删除。 */
+/** 采集中证据的落盘节流窗口：既保证中途重启可回放，又避免每个事件都写 state.json。 */
+const EVIDENCE_PERSIST_INTERVAL_MS = 2000;
+
 export function registerRunRoutes(deps: RouteDeps) {
   const { app, store, persist, secrets, controllers, projectLock, runEvents } = deps;
   const { projects, runs, evaluations } = store;
@@ -35,9 +38,16 @@ export function registerRunRoutes(deps: RouteDeps) {
 
   function launchDiagnosis(run: Run, project: Project, controller: AbortController, userMessage: string, followup: boolean) {
     const agent = deps.configuredAgent() ?? (run.engine === 'codeai' ? new CodeAIDiagnosticAgent(path.join(deps.dataDir(), 'agent-runtime'), deps.modelConfig()) : claudeAgent(project.repositories.find(isRepositoryEnabled)?.path ?? project.repositories[0]?.path ?? process.cwd(), deps.modelConfig(), deps.dataDir()));
+    let lastEvidencePersist = 0;
     void diagnose(run, project, agent, secrets, controller.signal, event => {
       runEvents.publish(run, event);
+      // 证据到达才节流落盘：中途重启可回放当前轮已采集证据，又避免每个 text delta 都写 state.json。
+      // 节流只对 evidence 生效且不覆盖 turn 事件的时间戳，确保首个 evidence 立即落盘。
       if (event.type === 'turn') void persist().catch(() => undefined);
+      else if (event.type === 'evidence' && Date.now() - lastEvidencePersist >= EVIDENCE_PERSIST_INTERVAL_MS) {
+        lastEvidencePersist = Date.now();
+        void persist().catch(() => undefined);
+      }
     }, userMessage, followup).then(async status => {
       run.status = status;
       if (status === 'completed' && run.scenarioId) run.evaluation = await deps.environment().evaluate(run);
@@ -67,7 +77,7 @@ export function registerRunRoutes(deps: RouteDeps) {
     restoreConversation(run);
     res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="run-${run.id}.md"`);
-    res.send(runToMarkdown(run));
+    res.send(runToMarkdown(run, /^en/i.test(req.headers['accept-language'] ?? '') ? 'en' : 'zh'));
   });
   app.delete('/api/v1/runs/:id', async (req, res) => {
     const run = runs.get(req.params.id);

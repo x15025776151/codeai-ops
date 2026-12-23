@@ -12,6 +12,7 @@ import {
 } from '../../shared/contracts.js';
 import { request } from '../api.js';
 import { authHeaders, requireReauth } from '../auth.js';
+import { readLanguage } from '../i18n.js';
 
 export interface DiagnosisRunOptions {
   selected: string;
@@ -149,7 +150,7 @@ export function useDiagnosisRun({ selected, project, engine, mode, setSelected, 
   async function exportMarkdown() {
     if (!run) return;
     try {
-      const response = await fetch(`/api/v1/runs/${run.id}/export.md`, { headers: authHeaders() });
+      const response = await fetch(`/api/v1/runs/${run.id}/export.md`, { headers: { ...authHeaders(), 'Accept-Language': readLanguage() } });
       if (response.status === 401) { requireReauth(); return; }
       if (!response.ok) throw new Error(`导出失败 (${response.status})`);
       const objectUrl = URL.createObjectURL(await response.blob());

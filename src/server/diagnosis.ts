@@ -79,6 +79,10 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   const mode = run.mode ?? 'incident';
   if (!run.turns) restoreConversation(run);
   const context = buildConversationContext(run);
+  // 历史或证据被预算裁剪时告知前端，避免用户误以为 Agent 仍掌握完整上下文
+  if (isFollowup && (context.truncated.turns > 0 || context.truncated.evidence > 0)) {
+    emit({ type: 'context_truncated', turns: context.truncated.turns, evidence: context.truncated.evidence });
+  }
   const prompt = buildPrompt({
     mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '', userMessage, isFollowup,
     history: context.history, lastReport: context.lastReport, previousEvidence: context.previousEvidence,

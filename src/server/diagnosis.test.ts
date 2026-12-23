@@ -730,3 +730,27 @@ test('http_call evidence keeps responses larger than the default 8KB excerpt cap
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
+
+test('follow-up emits context_truncated when prior turns exceed the conversation budget', async () => {
+  const run = createRun();
+  // 预置 14 轮已完成对话，超出 CONVERSATION_BUDGET.maxTurns(12)，追问时必然裁剪
+  for (let index = 0; index < 28; index++) {
+    run.turns!.push({
+      id: `turn-${index}`, role: index % 2 === 0 ? 'user' : 'assistant', at: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+      content: `第 ${index} 轮内容`, status: 'completed',
+    });
+  }
+  const agent: DiagnosticAgentPort = { engine: 'test', async run() { return JSON.stringify(report); } };
+  await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); }, '继续排查', true);
+  const truncation = run.events.find(event => event.type === 'context_truncated');
+  assert.ok(truncation?.type === 'context_truncated', 'context_truncated event was not emitted');
+  assert.ok(truncation.turns > 0, 'dropped turn count should be positive');
+});
+
+test('no context_truncated event when prior conversation fits the budget', async () => {
+  const run = createRun();
+  run.turns!.push({ id: 'u', role: 'user', at: new Date().toISOString(), content: '首轮问题', status: 'completed' });
+  const agent: DiagnosticAgentPort = { engine: 'test', async run() { return JSON.stringify(report); } };
+  await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); }, '继续', true);
+  assert.equal(run.events.filter(event => event.type === 'context_truncated').length, 0);
+});

@@ -147,6 +147,8 @@ export type AgentEngineId = typeof AGENT_ENGINES[number];
 export const RUN_MODES = ['incident', 'general', 'data'] as const;
 export type RunMode = typeof RUN_MODES[number];
 export const MAX_RUN_TURNS = 20;
+/** 诊断会话的模型上下文窗口兜底（token）；引擎侧解析与前端用量展示共用。 */
+export const CONTEXT_WINDOW_TOKENS = 200_000;
 export const runInput = z.object({ projectId: z.uuid(), symptom: z.string().trim().min(1).max(4000), modelConsent: z.literal(true), scenarioId: z.string().regex(/^[a-z0-9-]+$/).optional(), engine: z.enum(AGENT_ENGINES).optional(), mode: z.enum(RUN_MODES).optional(), environment: environmentName.default(DEFAULT_ENVIRONMENT) }).strict();
 export const runFollowupInput = z.object({
   message: z.string().trim().min(1).max(4000).optional(),
@@ -215,7 +217,8 @@ export type DiagnosticEvent = { seq: number; at: string } & (
   { type: 'tool_error'; callId?: string; operation: string; resourceId?: string; message: string } |
   { type: 'permission_denied'; toolName: string; toolInput?: string; reason: string } |
   { type: 'report'; report: Report } | { type: 'turn'; turn: ConversationTurn } |
-  { type: 'usage'; usage: UsageSnapshot }
+  { type: 'usage'; usage: UsageSnapshot } |
+  { type: 'context_truncated'; turns: number; evidence: number }
 );
 export type Evaluation = { passed: boolean; rootCauseMatched: boolean; evidenceMatched: boolean; details: string[] };
 export type Run = { id: string; projectId: string; symptom: string; engine: string; mode?: RunMode; environment?: string; scenarioId?: string; evaluation?: Evaluation; createdAt: string; status: RunStatus; events: DiagnosticEvent[]; turns?: ConversationTurn[] };

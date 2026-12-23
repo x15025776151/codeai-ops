@@ -69,3 +69,23 @@ test('runToMarkdown still renders legacy reports without summary or finding titl
   assert.doesNotMatch(markdown, /### 结论/);
   assert.match(markdown, /连接池耗尽导致请求排队/);
 });
+
+test('runToMarkdown renders English labels when locale is en', () => {
+  const markdown = runToMarkdown(run, 'en');
+  assert.match(markdown, /# Diagnostic Report: 订单接口超时/);
+  assert.match(markdown, /## Conversation/);
+  assert.match(markdown, /### Conclusion/);
+  assert.match(markdown, /### Findings/);
+  assert.match(markdown, /\[High\]/);
+  assert.match(markdown, /### Open Questions/);
+  assert.match(markdown, /### Next Steps/);
+  assert.match(markdown, /### Change Drafts · Requires Manual Execution/);
+  assert.match(markdown, /## Collected Evidence/);
+  assert.doesNotMatch(markdown, /运维诊断报告|仍需确认|建议下一步/);
+});
+
+test('runToMarkdown defaults to Chinese labels', () => {
+  const markdown = runToMarkdown(run);
+  assert.match(markdown, /# 运维诊断报告：/);
+  assert.match(markdown, /### 仍需确认/);
+});

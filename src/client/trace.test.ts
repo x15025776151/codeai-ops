@@ -105,3 +105,20 @@ test('contextUsage takes the latest snapshot for context and sums output', () =>
   assert.equal(formatTokens(45_200), '45.2k');
   assert.equal(formatTokens(999), '999');
 });
+
+test('category filter keeps notes and drops rows from other categories', () => {
+  const events: DiagnosticEvent[] = [
+    { seq: 1, at: at(0), type: 'text', text: '开始排查' },
+    { seq: 2, at: at(1), type: 'tool_start', callId: 'c1', operation: 'repo_search', argument: 'pool' },
+    { seq: 3, at: at(2), type: 'evidence', callId: 'c1', evidence: { id: 'e1', at: at(2), operation: 'repo_search', excerpt: 'hit' } },
+    { seq: 4, at: at(3), type: 'tool_start', callId: 'c2', operation: 'sql_query', resourceId: 'r1', argument: 'SELECT 1' },
+    { seq: 5, at: at(4), type: 'evidence', callId: 'c2', evidence: { id: 'e2', at: at(4), operation: 'sql_query', resourceId: 'r1', excerpt: 'row' } },
+  ];
+  const rows = groupTrace(buildTrace(events));
+  const categories = Array.from(new Set(rows.flatMap(row => row.kind === 'note' ? [] : [row.category])));
+  assert.deepEqual(categories, ['repo', 'database']);
+  const onlyDb = rows.filter(row => row.kind === 'note' || row.category === 'database');
+  assert.equal(onlyDb.length, 2);
+  assert.ok(onlyDb.some(row => row.kind === 'note'));
+  assert.ok(onlyDb.some(row => row.kind === 'action' && row.operation === 'sql_query'));
+});

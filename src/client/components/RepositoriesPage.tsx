@@ -123,7 +123,7 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                   <BookOpen size={12} />
                   {t('ops.repositories.editKnowledge')}
                 </button>
-                <button className={btnDanger} onClick={() => void ops.removeProject(item.id)}>
+                <button className={btnDanger} onClick={() => { if (window.confirm(t('ops.repositories.confirmRemoveProject', { name: item.name }))) void ops.removeProject(item.id); }}>
                   <Trash2 size={12} />
                   {t('ops.common.remove')}
                 </button>
@@ -247,7 +247,7 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                       disabled={ops.busy || item.repositories.length <= 1}
                       title={item.repositories.length <= 1 ? t('ops.repositories.lastRepositoryHint') : undefined}
                       className={`${btnDanger} disabled:cursor-not-allowed disabled:opacity-50`}
-                      onClick={() => void ops.removeRepository(item.id, repository.id)}
+                      onClick={() => { if (window.confirm(t('ops.repositories.confirmRemoveRepository', { name: repository.name }))) void ops.removeRepository(item.id, repository.id); }}
                     >
                       <Trash2 size={12} />
                       {t('ops.repositories.removeRepository')}

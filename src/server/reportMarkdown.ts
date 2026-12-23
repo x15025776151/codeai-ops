@@ -1,50 +1,77 @@
 import type { ChangeDraft, Evidence, Report, Run } from '../shared/contracts.js';
 
-const CONFIDENCE_LABEL = { high: '高', medium: '中', low: '低' } as const;
+export type ReportLocale = 'zh' | 'en';
+
+type ReportLabels = {
+  colon: string; title: string; conversation: string; round: (n: number) => string;
+  conclusion: string; findings: string; evidence: string; gaps: string; nextSteps: string;
+  drafts: string; proposal: string; impact: string; verification: string; rollback: string;
+  user: string; collectedEvidence: string; status: string; engine: string; mode: string; createdAt: string;
+  confidence: Record<'high' | 'medium' | 'low', string>;
+};
+
+/** 导出报告的界面语言文案；zh 为默认，en 由 Accept-Language 触发。 */
+const REPORT_LOCALES: Record<ReportLocale, ReportLabels> = {
+  zh: {
+    colon: '：', title: '运维诊断报告', conversation: '对话', round: (n: number) => `第 ${n} 轮报告`,
+    conclusion: '结论', findings: '发现', evidence: '证据', gaps: '仍需确认', nextSteps: '建议下一步',
+    drafts: '操作草案 · 需人工执行', proposal: '方案', impact: '预期影响', verification: '验证', rollback: '回滚',
+    user: '用户', collectedEvidence: '采集证据', status: '状态', engine: '引擎', mode: '模式', createdAt: '创建时间',
+    confidence: { high: '高', medium: '中', low: '低' },
+  },
+  en: {
+    colon: ': ', title: 'Diagnostic Report', conversation: 'Conversation', round: (n: number) => `Round ${n} Report`,
+    conclusion: 'Conclusion', findings: 'Findings', evidence: 'Evidence', gaps: 'Open Questions', nextSteps: 'Next Steps',
+    drafts: 'Change Drafts · Requires Manual Execution', proposal: 'Proposal', impact: 'Expected impact', verification: 'Verification', rollback: 'Rollback',
+    user: 'User', collectedEvidence: 'Collected Evidence', status: 'Status', engine: 'Engine', mode: 'Mode', createdAt: 'Created at',
+    confidence: { high: 'High', medium: 'Medium', low: 'Low' },
+  },
+};
 
 function indentLines(text: string, prefix: string) {
   return text.split('\n').map(line => `${prefix}${line}`).join('\n');
 }
 
-function draftLines(draft: ChangeDraft, index: number): string[] {
+function draftLines(draft: ChangeDraft, index: number, t: ReportLabels): string[] {
   if (typeof draft === 'string') return [`${index}. ${indentLines(draft, '   ').trimStart()}`];
   return [
     `${index}. **${draft.title}**${draft.target ? ` · ${draft.target}` : ''}`,
-    `   - 方案：\n${indentLines(draft.proposal, '     ')}`,
-    `   - 预期影响：${draft.impact}`,
-    `   - 验证：${draft.verification}`,
-    `   - 回滚：${draft.rollback}`,
+    `   - ${t.proposal}${t.colon}\n${indentLines(draft.proposal, '     ')}`,
+    `   - ${t.impact}${t.colon}${draft.impact}`,
+    `   - ${t.verification}${t.colon}${draft.verification}`,
+    `   - ${t.rollback}${t.colon}${draft.rollback}`,
   ];
 }
 
-function reportLines(report: Report, round: number, evidenceById: Map<string, Evidence>): string[] {
-  const lines = [`## 第 ${round} 轮报告`, ''];
-  if (report.summary) lines.push('### 结论', '', report.summary, '');
-  lines.push('### 发现');
+function reportLines(report: Report, round: number, evidenceById: Map<string, Evidence>, t: ReportLabels): string[] {
+  const lines = [`## ${t.round(round)}`, ''];
+  if (report.summary) lines.push(`### ${t.conclusion}`, '', report.summary, '');
+  lines.push(`### ${t.findings}`);
   report.findings.forEach((finding, index) => {
-    lines.push(`${index + 1}. **[${CONFIDENCE_LABEL[finding.confidence]}]** ${finding.title ? `**${finding.title}**：` : ''}${finding.cause}`);
+    lines.push(`${index + 1}. **[${t.confidence[finding.confidence]}]** ${finding.title ? `**${finding.title}**${t.colon}` : ''}${finding.cause}`);
     if (finding.evidenceIds.length) {
       const refs = finding.evidenceIds.map(id => evidenceById.has(id) ? `${id} (${evidenceById.get(id)!.operation})` : id);
-      lines.push(`   - 证据：${refs.join(', ')}`);
+      lines.push(`   - ${t.evidence}${t.colon}${refs.join(', ')}`);
     }
   });
   if (report.gaps.length) {
-    lines.push('', '### 仍需确认');
+    lines.push('', `### ${t.gaps}`);
     report.gaps.forEach(gap => lines.push(`- ${gap}`));
   }
   if (report.nextSteps.length) {
-    lines.push('', '### 建议下一步');
+    lines.push('', `### ${t.nextSteps}`);
     report.nextSteps.forEach((step, index) => lines.push(`${index + 1}. ${step}`));
   }
   if (report.changeDrafts.length) {
-    lines.push('', '### 操作草案 · 需人工执行');
-    report.changeDrafts.forEach((draft, index) => lines.push(...draftLines(draft, index + 1)));
+    lines.push('', `### ${t.drafts}`);
+    report.changeDrafts.forEach((draft, index) => lines.push(...draftLines(draft, index + 1, t)));
   }
   lines.push('');
   return lines;
 }
 
-export function runToMarkdown(run: Run): string {
+export function runToMarkdown(run: Run, locale: ReportLocale = 'zh'): string {
+  const t = REPORT_LOCALES[locale];
   const evidence = run.events
     .filter((event): event is Extract<typeof event, { type: 'evidence' }> => event.type === 'evidence')
     .map(event => event.evidence);
@@ -57,24 +84,24 @@ export function runToMarkdown(run: Run): string {
     if (last?.type === 'report') reports.push(last.report);
   }
   const lines = [
-    `# 运维诊断报告：${run.symptom}`,
+    `# ${t.title}${t.colon}${run.symptom}`,
     '',
-    `- 状态：${run.status}`,
-    `- 引擎：${run.engine}`,
-    `- 模式：${run.mode ?? 'incident'}`,
-    `- 创建时间：${run.createdAt}`,
+    `- ${t.status}${t.colon}${run.status}`,
+    `- ${t.engine}${t.colon}${run.engine}`,
+    `- ${t.mode}${t.colon}${run.mode ?? 'incident'}`,
+    `- ${t.createdAt}${t.colon}${run.createdAt}`,
     '',
   ];
   if (run.turns?.length) {
-    lines.push('## 对话', '');
+    lines.push(`## ${t.conversation}`, '');
     for (const turn of run.turns) {
-      lines.push(`- **${turn.role === 'user' ? '用户' : 'Agent'}**（${turn.at}）：${turn.content}`);
+      lines.push(`- **${turn.role === 'user' ? t.user : 'Agent'}** (${turn.at})${t.colon}${turn.content}`);
     }
     lines.push('');
   }
-  reports.forEach((report, index) => lines.push(...reportLines(report, index + 1, evidenceById)));
+  reports.forEach((report, index) => lines.push(...reportLines(report, index + 1, evidenceById, t)));
   if (evidence.length) {
-    lines.push('## 采集证据', '');
+    lines.push(`## ${t.collectedEvidence}`, '');
     for (const item of evidence) {
       const label = `${item.operation}${item.resourceId ? ` · ${item.resourceId}` : ''}`;
       lines.push(`### ${label}`, '', '```', item.excerpt, '```', '');
