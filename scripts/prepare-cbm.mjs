@@ -26,7 +26,8 @@ if (existsSync(target) && !process.argv.includes('--force')) {
   console.log(`已存在 ${path.relative(root, target)}，跳过（--force 重新下载）`);
   process.exit(0);
 }
-const url = `${base}/${version}/${spec.archive}.${spec.ext}`;
+const variant = process.env.CBM_VARIANT === 'portable' ? '-portable' : '';
+const url = `${base}/${version}/${spec.archive}${variant}.${spec.ext}`;
 console.log(`下载 ${url}`);
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'ops-cbm-'));
 try {

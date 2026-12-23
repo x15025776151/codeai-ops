@@ -28,7 +28,6 @@ RUN rm -rf node_modules/.pnpm/ssh2@*/node_modules/ssh2/lib/protocol/crypto/build
 
 # 运行阶段：只带二进制与运行所需命令，不依赖 node_modules
 FROM debian:bookworm-slim
-
 RUN sed -i 's|http://deb.debian.org|http://mirrors.aliyun.com|g; s|http://security.debian.org|http://mirrors.aliyun.com|g' \
       /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null; \
     apt-get update && apt-get install -y --no-install-recommends \
@@ -47,3 +46,30 @@ VOLUME /data
 EXPOSE 38771
 
 ENTRYPOINT ["/usr/local/bin/ops-desk"]
+
+# CentOS 7 原生包：改用 unofficial-builds 的 glibc-217 Node 22 作为 SEA 基座（CentOS 7 glibc 2.17 可运行）
+FROM build AS centos7-build
+
+ARG CBM_VERSION=v0.13.0
+ARG CBM_DOWNLOAD_BASE=https://github.com/DeusData/codebase-memory-mcp/releases/download
+ARG CENTOS7_NODE_VERSION=v22.24.0
+ARG CENTOS7_NODE_URL=https://unofficial-builds.nodejs.org/download/release/v${CENTOS7_NODE_VERSION}/node-v${CENTOS7_NODE_VERSION}-linux-x64-glibc-217.tar.gz
+
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL --retry 3 -o /tmp/node-glibc217.tar.gz "${CENTOS7_NODE_URL}" \
+    && mkdir -p /opt/node-glibc217 \
+    && tar -xzf /tmp/node-glibc217.tar.gz -C /opt/node-glibc217 --strip-components=1 \
+    && rm /tmp/node-glibc217.tar.gz \
+    && /opt/node-glibc217/bin/node -e "require('node:sea')"
+
+# CentOS 7 用静态链接的 CBM portable 构建（常规 Linux 版依赖 GLIBC_2.27+）
+RUN rm -f resources/codebase/codebase-memory-mcp \
+    && CBM_VERSION="${CBM_VERSION}" CBM_DOWNLOAD_BASE="${CBM_DOWNLOAD_BASE}" CBM_VARIANT=portable pnpm prepare-cbm
+
+RUN CODEAI_OPS_NODE_BIN=/opt/node-glibc217/bin/node \
+    CODEAI_OPS_BINARY_NAME=ops-desk-centos7-x64 \
+    pnpm build:binary
+
+FROM scratch AS centos7-export
+COPY --from=centos7-build /app/release/ops-desk-centos7-x64 /

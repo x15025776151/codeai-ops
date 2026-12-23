@@ -24,7 +24,7 @@ try {
 }
 const distSea = path.join(root, 'dist-sea');
 const releaseDir = path.join(root, 'release');
-const binName = `ops-desk-${process.platform}-${process.arch}${process.platform === 'win32' ? '.exe' : ''}`;
+const binName = process.env.CODEAI_OPS_BINARY_NAME || `ops-desk-${process.platform}-${process.arch}${process.platform === 'win32' ? '.exe' : ''}`;
 const SENTINEL = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 
 /**
