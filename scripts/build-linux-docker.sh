@@ -30,7 +30,7 @@ if [[ -n "${CBM_DOWNLOAD_BASE:-}" ]]; then
 fi
 
 echo "==> 构建 ${TAG} (linux/amd64)"
-docker buildx build --platform linux/amd64 --load -t "${TAG}" -t "${STABLE_TAG}" "${BUILD_ARGS[@]}" .
+docker buildx build --platform linux/amd64 --load -t "${TAG}" -t "${STABLE_TAG}" ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} .
 
 mkdir -p release
 TAR="release/codeai-ops-desk-linux-amd64-${VERSION}.tar"

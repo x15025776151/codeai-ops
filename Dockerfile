@@ -1,11 +1,13 @@
 # syntax=docker/dockerfile:1
 
 # 构建阶段：装依赖、准备 Linux 版 CBM、用 Node SEA 打成单文件二进制
-FROM --platform=linux/amd64 node:22-bookworm-slim AS build
+FROM node:22-bookworm-slim AS build
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN sed -i 's|http://deb.debian.org|http://mirrors.aliyun.com|g; s|http://security.debian.org|http://mirrors.aliyun.com|g' \
+      /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null; \
+    apt-get update && apt-get install -y --no-install-recommends \
       python3 make g++ git ca-certificates tar \
     && rm -rf /var/lib/apt/lists/*
 
@@ -19,13 +21,17 @@ COPY vendor ./vendor
 RUN pnpm install --frozen-lockfile
 
 COPY . .
-RUN CBM_VERSION="${CBM_VERSION}" CBM_DOWNLOAD_BASE="${CBM_DOWNLOAD_BASE}" pnpm prepare-cbm \
+# ssh2 在 Linux 上会编译可选原生模块，esbuild 无法打包 .node；移除后回退纯 JS 实现（与 macOS 构建一致）
+RUN rm -rf node_modules/.pnpm/ssh2@*/node_modules/ssh2/lib/protocol/crypto/build \
+    && CBM_VERSION="${CBM_VERSION}" CBM_DOWNLOAD_BASE="${CBM_DOWNLOAD_BASE}" pnpm prepare-cbm \
     && pnpm build:binary
 
 # 运行阶段：只带二进制与运行所需命令，不依赖 node_modules
-FROM --platform=linux/amd64 debian:bookworm-slim
+FROM debian:bookworm-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN sed -i 's|http://deb.debian.org|http://mirrors.aliyun.com|g; s|http://security.debian.org|http://mirrors.aliyun.com|g' \
+      /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null; \
+    apt-get update && apt-get install -y --no-install-recommends \
       git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
