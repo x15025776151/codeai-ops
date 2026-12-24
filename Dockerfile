@@ -54,6 +54,8 @@ ARG CBM_VERSION=v0.13.0
 ARG CBM_DOWNLOAD_BASE=https://github.com/DeusData/codebase-memory-mcp/releases/download
 ARG CENTOS7_NODE_VERSION=v22.24.0
 ARG CENTOS7_NODE_URL=https://unofficial-builds.nodejs.org/download/release/v${CENTOS7_NODE_VERSION}/node-v${CENTOS7_NODE_VERSION}-linux-x64-glibc-217.tar.gz
+ARG CLAUDE_JS_VERSION=2.1.112
+ARG CLAUDE_JS_URL=https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-${CLAUDE_JS_VERSION}.tgz
 
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
@@ -63,12 +65,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm /tmp/node-glibc217.tar.gz \
     && /opt/node-glibc217/bin/node -e "require('node:sea')"
 
+# CentOS 7 用 JS 版 Claude Code CLI（2.1.112 起之后为 Bun 原生二进制）+ glibc-217 Node 运行
+RUN curl -fsSL --retry 3 -o /tmp/claude-js.tgz "${CLAUDE_JS_URL}" \
+    && mkdir -p /opt/claude-js \
+    && tar -xzf /tmp/claude-js.tgz -C /opt/claude-js --strip-components=1 package/cli.js \
+    && rm /tmp/claude-js.tgz \
+    && test -f /opt/claude-js/cli.js
+
 # CentOS 7 用静态链接的 CBM portable 构建（常规 Linux 版依赖 GLIBC_2.27+）
 RUN rm -f resources/codebase/codebase-memory-mcp \
     && CBM_VERSION="${CBM_VERSION}" CBM_DOWNLOAD_BASE="${CBM_DOWNLOAD_BASE}" CBM_VARIANT=portable pnpm prepare-cbm
 
 RUN CODEAI_OPS_NODE_BIN=/opt/node-glibc217/bin/node \
     CODEAI_OPS_BINARY_NAME=ops-desk-centos7-x64 \
+    CODEAI_OPS_CLAUDE_JS=/opt/claude-js/cli.js \
+    CODEAI_OPS_CLAUDE_NODE=/opt/node-glibc217/bin/node \
     pnpm build:binary
 
 FROM scratch AS centos7-export

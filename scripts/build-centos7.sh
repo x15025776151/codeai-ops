@@ -25,6 +25,12 @@ fi
 if [[ -n "${CENTOS7_NODE_URL:-}" ]]; then
   BUILD_ARGS+=(--build-arg "CENTOS7_NODE_URL=${CENTOS7_NODE_URL}")
 fi
+if [[ -n "${CLAUDE_JS_VERSION:-}" ]]; then
+  BUILD_ARGS+=(--build-arg "CLAUDE_JS_VERSION=${CLAUDE_JS_VERSION}")
+fi
+if [[ -n "${CLAUDE_JS_URL:-}" ]]; then
+  BUILD_ARGS+=(--build-arg "CLAUDE_JS_URL=${CLAUDE_JS_URL}")
+fi
 if [[ -n "${CBM_VERSION:-}" ]]; then
   BUILD_ARGS+=(--build-arg "CBM_VERSION=${CBM_VERSION}")
 fi
@@ -43,6 +49,7 @@ docker buildx build --platform linux/amd64 --target centos7-export \
 
 BIN="release/ops-desk-centos7-x64"
 TARBALL="release/ops-desk-centos7-x64.tar.gz"
+rm -rf "${BIN}"
 mv "${OUT}/ops-desk-centos7-x64" "${BIN}"
 rmdir "${OUT}"
 chmod +x "${BIN}"

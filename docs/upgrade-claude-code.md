@@ -55,3 +55,15 @@ pnpm verify:binary
 pnpm add @anthropic-ai/claude-agent-sdk@<旧版本> --save-exact
 pnpm build:binary
 ```
+
+## 6. CentOS 7 原生运行包
+
+`pnpm docker:build:centos7` 产物内嵌的 Claude Code CLI 与上述平台原生 CLI 不同：使用 **JS 版
+`@anthropic-ai/claude-code@2.1.112`**（最后一个 JS 版本；2.1.113 起改为 Bun 原生二进制）配合
+glibc-217 Node 运行时，首次诊断时释放到 `<dataDir>/runtime/` 下的 `claude-node`、`claude-cli.js`
+与 `claude` 包装脚本。
+
+升级/降级该版本：修改 `Dockerfile` 中 `centos7-build` 阶段的 `CLAUDE_JS_VERSION`（或构建时传
+`CLAUDE_JS_VERSION=<ver>` / `CLAUDE_JS_URL=<tgz 地址>`），再执行 `pnpm docker:build:centos7`。
+该 JS 版 CLI 仍需与当前 `@anthropic-ai/claude-agent-sdk` 版本协议兼容；升级 SDK 后请先重新执行
+`pnpm docker:verify:centos7` 并用 Claude 引擎实际跑一次诊断确认。

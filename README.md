@@ -239,7 +239,7 @@ CODEAI_OPS_VERIFY_PORT=38791 pnpm docker:verify:linux   # 指定宿主端口
 
 ### CentOS 7 原生运行包（不使用 Docker 时）
 
-使用 unofficial-builds 的 **Node 22 glibc-217** 构建（CentOS 7 的 glibc 2.17 可原生运行），并内嵌静态链接的 CBM portable 二进制；Claude CLI 沿用 glibc 版。
+使用 unofficial-builds 的 **Node 22 glibc-217** 构建（CentOS 7 的 glibc 2.17 可原生运行），并内嵌静态链接的 CBM portable 二进制；Claude Code CLI 使用 **JS 版 2.1.112**（之后的版本为 Bun 原生二进制）并随包内嵌 glibc-217 Node 运行时，由数据目录 `runtime/` 下的包装脚本启动。
 
 ```sh
 pnpm docker:build:centos7   # 产物：release/ops-desk-centos7-x64(.tar.gz) + .sha256
@@ -254,8 +254,8 @@ CODEAI_OPS_PORT=38771 CODEAI_OPS_HOME=~/.codeai-ops ./ops-desk-centos7-x64
 ```
 
 - 行为与「单文件二进制」章节一致，首次运行会打印 `Access token`；数据目录可用 `CODEAI_OPS_HOME` 指定。
-- 构建默认下载 `v22.24.0` 的 glibc-217 Node；内网环境可用 `CENTOS7_NODE_VERSION` / `CENTOS7_NODE_URL` 覆盖。
-- 构建阶段需要联网；若构建机无法直连 unofficial-builds.nodejs.org，可先将对应 Node 包放到可访问地址并通过 `CENTOS7_NODE_URL` 指定。
+- 构建默认下载 `v22.24.0` 的 glibc-217 Node 与 `@anthropic-ai/claude-code@2.1.112` 的 `cli.js`；内网环境可用 `CENTOS7_NODE_VERSION` / `CENTOS7_NODE_URL`、`CLAUDE_JS_VERSION` / `CLAUDE_JS_URL` 覆盖。
+- 构建阶段需要联网；若构建机无法直连 unofficial-builds.nodejs.org / registry.npmjs.org，可先将对应包放到可访问地址并通过上述 URL 变量指定。
 
 ## 数据存储
 

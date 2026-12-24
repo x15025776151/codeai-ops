@@ -6,13 +6,17 @@ import { TOOL_NAME, toolInput, type RunMode, type ToolInput, type UsageSnapshot 
 import { toolDescription } from './collectors/index.js';
 import type { ModelConfigService } from './modelConfig.js';
 import { assetBuffer, isSeaMode } from './assets.js';
-import { ensureExtractedClaudeCli } from './claudeRuntime.js';
+import { ensureExtractedClaudeCli, ensureExtractedClaudeJsCli } from './claudeRuntime.js';
 
-/** 单文件二进制里 Claude Agent SDK 的平台原生 CLI 以内嵌资源提供，摘要变化时重新释放到数据目录。 */
+/** 单文件二进制里 Claude CLI 以内嵌资源提供：默认是平台原生 CLI，CentOS 7 构建改内嵌 JS 版 CLI 与 Node 运行时。摘要变化时重新释放到数据目录。 */
 async function ensureClaudeCli(dataDir: string): Promise<string | undefined> {
   if (!isSeaMode()) return undefined;
   const digest = (await assetBuffer('sdk/claude.sha256'))?.toString('utf8').trim();
   if (!digest) return undefined;
+  const mode = (await assetBuffer('sdk/claude-mode'))?.toString('utf8').trim();
+  if (mode === 'js') {
+    return ensureExtractedClaudeJsCli(dataDir, digest, () => assetBuffer('sdk/claude-node.gz'), () => assetBuffer('sdk/claude-cli.js.gz'));
+  }
   return ensureExtractedClaudeCli(dataDir, digest, () => assetBuffer('sdk/claude'));
 }
 
