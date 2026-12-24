@@ -650,3 +650,13 @@ test('fs directory browser lists subdirectories and rejects invalid paths', asyn
   assert.equal(missing.status, 400);
   assert.match((await missing.json() as { error: string }).error, /无法读取目录/);
 });
+
+test('invalid repository path reports the underlying git reason', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const notRepo = path.join(root, 'not-a-repo'); await mkdir(notRepo);
+  const response = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'bad', repositories: [{ name: 'bad', path: notRepo }] }) });
+  assert.equal(response.status, 400);
+  const body = await response.json() as { error: string };
+  assert.ok(body.error.startsWith('Select a readable local Git repository: '));
+  assert.ok(body.error.length > 'Select a readable local Git repository: '.length);
+});

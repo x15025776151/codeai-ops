@@ -246,7 +246,7 @@ pnpm docker:build:centos7   # 产物：release/ops-desk-centos7-x64(.tar.gz) + .
 pnpm docker:verify:centos7  # 在 CentOS 7(glibc 2.17) 容器中冒烟验证（默认 manylinux2014 镜像，可用 CENTOS7_IMAGE 覆盖）
 ```
 
-运行（CentOS 7 主机需已安装 `git`）：
+运行（CentOS 7 主机需已安装 `git`，支持自带 1.8.3.1：旧版 git 下检索与生产快照自动降级）：
 
 ```sh
 tar -xzf ops-desk-centos7-x64.tar.gz
@@ -256,6 +256,8 @@ CODEAI_OPS_PORT=38771 CODEAI_OPS_HOME=~/.codeai-ops ./ops-desk-centos7-x64
 - 行为与「单文件二进制」章节一致，首次运行会打印 `Access token`；数据目录可用 `CODEAI_OPS_HOME` 指定。
 - 构建默认下载 `v22.24.0` 的 glibc-217 Node 与 `@anthropic-ai/claude-code@2.1.112` 的 `cli.js`；内网环境可用 `CENTOS7_NODE_VERSION` / `CENTOS7_NODE_URL`、`CLAUDE_JS_VERSION` / `CLAUDE_JS_URL` 覆盖。
 - 构建阶段需要联网；若构建机无法直连 unofficial-builds.nodejs.org / registry.npmjs.org，可先将对应包放到可访问地址并通过上述 URL 变量指定。
+- 添加仓库若报错，消息会在 `Select a readable local Git repository` 后附带具体原因（未找到 git 命令 / 目录不存在或无法访问 / 不是 git 仓库等），服务端日志同步记录 `repository.invalid`。
+- 排查命令：`git --version && git -C /path/to/repo rev-parse --show-toplevel`（旧版 git 用 `cd /path/to/repo && git rev-parse --show-toplevel`）。
 
 ## 数据存储
 

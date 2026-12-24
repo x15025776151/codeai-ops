@@ -6,6 +6,7 @@ import { repoRoot, resolveRepositoryCommits } from '../repository.js';
 import { removeWorktrees } from '../repoWorktree.js';
 import { duplicateResource, saveResource } from '../resourceService.js';
 import { makeRepository } from '../store.js';
+import { log } from '../log.js';
 import { readableError } from '../validationError.js';
 import type { RouteDeps } from './deps.js';
 
@@ -35,7 +36,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
     for (const item of input.repositories) {
       let root: string;
       try { root = await repoRoot(validatePath(item.path)); }
-      catch { res.status(400).json({ error: 'Select a readable local Git repository' }); return; }
+      catch (error) { const detail = error instanceof Error ? error.message : String(error); log('warn', 'repository.invalid', { path: item.path, detail }); res.status(400).json({ error: `Select a readable local Git repository: ${detail}` }); return; }
       if (seenPaths.has(root) || seenNames.has(item.name)) { res.status(409).json({ error: '同一项目内仓库路径和名称不能重复' }); return; }
       let productionCommits: Record<string, string> | undefined;
       try { productionCommits = await resolveRepositoryCommits(root, item.productionCommits); }
@@ -70,7 +71,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
     catch { res.status(400).json({ error: '请填写仓库名称、有效的仓库目录，生产 commit 须为 7–40 位十六进制 SHA' }); return; }
     let root: string;
     try { root = await repoRoot(validatePath(input.path)); }
-    catch { res.status(400).json({ error: 'Select a readable local Git repository' }); return; }
+    catch (error) { const detail = error instanceof Error ? error.message : String(error); log('warn', 'repository.invalid', { path: input.path, detail }); res.status(400).json({ error: `Select a readable local Git repository: ${detail}` }); return; }
     if (project.repositories.some(repository => repository.path === root || repository.name === input.name)) { res.status(409).json({ error: '同一项目内仓库路径和名称不能重复' }); return; }
     let productionCommits: Record<string, string> | undefined;
     try { productionCommits = await resolveRepositoryCommits(root, input.productionCommits); }

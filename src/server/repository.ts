@@ -1,16 +1,64 @@
-import { lstat, open, readdir, realpath } from 'node:fs/promises';
+import { lstat, open, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
-async function git(root: string, args: string[], signal?: AbortSignal, options: { timeout?: number; maxBuffer?: number } = {}) {
-  const { stdout } = await exec('git', ['--no-optional-locks', '-C', root, ...args], { timeout: options.timeout ?? 5000, maxBuffer: options.maxBuffer ?? 1024 * 1024, signal, windowsHide: true });
-  return stdout;
+
+type GitFailure = Error & { code?: number | string; stdout?: string };
+
+/** 把 git 子进程错误归一化为可读错误：缺失命令 / stderr 首行 / 其余保留原样（保留 code、stdout 供 grep 退出码 1 与 maxBuffer 判断）。 */
+function gitFailure(error: unknown): Error {
+  const failure = error as NodeJS.ErrnoException & { stderr?: string; stdout?: string; code?: number | string };
+  if (failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return error instanceof Error ? error : new Error(String(error));
+  if (failure.code === 'ENOENT') return new Error('未找到 git 命令，请先安装 git 并确保在 PATH 中可用');
+  const stderr = typeof failure.stderr === 'string' ? failure.stderr.split('\n').map(line => line.trim()).find(Boolean) : undefined;
+  if (!stderr) return error instanceof Error ? error : new Error(String(error));
+  const wrapped = new Error(stderr) as GitFailure;
+  wrapped.code = failure.code;
+  wrapped.stdout = failure.stdout;
+  return wrapped;
 }
+
+let versionProbe: Promise<{ major: number; minor: number }> | undefined;
+function gitVersion() {
+  versionProbe ??= exec('git', ['--version'], { timeout: 5000, windowsHide: true }).then(
+    ({ stdout }) => {
+      const match = /git version (\d+)\.(\d+)/.exec(stdout);
+      if (!match) throw new Error(`无法识别 git 版本: ${stdout.trim()}`);
+      return { major: Number(match[1]), minor: Number(match[2]) };
+    },
+    error => { versionProbe = undefined; throw error; },
+  );
+  return versionProbe;
+}
+
+/** 当前 git 是否满足最低版本；缺失或无法识别时抛出 gitFailure 归一化后的错误。 */
+export async function gitAtLeast(major: number, minor: number) {
+  let version: { major: number; minor: number };
+  try { version = await gitVersion(); } catch (error) { throw gitFailure(error); }
+  return version.major > major || (version.major === major && version.minor >= minor);
+}
+
+async function git(root: string, args: string[], signal?: AbortSignal, options: { timeout?: number; maxBuffer?: number } = {}) {
+  let version: { major: number; minor: number };
+  try { version = await gitVersion(); } catch (error) { throw gitFailure(error); }
+  // --no-optional-locks 需 git 2.15+；用 cwd 替代 -C（-C 需 git 1.8.5+），兼容 CentOS 7 自带的 git 1.8.3。
+  const flags = version.major > 2 || (version.major === 2 && version.minor >= 15) ? ['--no-optional-locks'] : [];
+  try {
+    const { stdout } = await exec('git', [...flags, ...args], { cwd: root, timeout: options.timeout ?? 5000, maxBuffer: options.maxBuffer ?? 1024 * 1024, signal, windowsHide: true });
+    return stdout;
+  } catch (error) {
+    throw gitFailure(error);
+  }
+}
+
 export async function repoRoot(input: string) {
   if (!path.isAbsolute(input)) throw new Error('请选择本机 Git 仓库的绝对路径');
-  return realpath((await git(await realpath(input), ['rev-parse', '--show-toplevel'])).trimEnd());
+  let canonical: string;
+  try { canonical = await realpath(input); } catch { throw new Error(`目录不存在或无法访问: ${input}`); }
+  const top = (await git(canonical, ['rev-parse', '--show-toplevel'])).trimEnd();
+  try { return await realpath(top); } catch { throw new Error(`无法解析仓库根目录: ${top}`); }
 }
 export async function repoHead(root: string, signal?: AbortSignal) {
   return (await git(root, ['rev-parse', 'HEAD'], signal)).trim();
@@ -194,6 +242,66 @@ export async function listSource(root: string, argument: string, signal: AbortSi
   const names = visible.map(entry => entry.isDirectory() ? `${entry.name}/` : entry.name);
   return JSON.stringify({ path: relative || '.', total: names.length, truncated: names.length > LIST_LIMIT, entries: names.slice(0, LIST_LIMIT) });
 }
+function globToRegExp(glob: string) {
+  const normalized = glob.replace(/^\.?\//, '').replace(/\/+$/, '');
+  let out = '';
+  for (let index = 0; index < normalized.length; index++) {
+    const ch = normalized[index];
+    if (ch === '*') {
+      if (normalized[index + 1] === '*') {
+        if (normalized[index + 2] === '/') { out += '(?:.*/)?'; index += 2; }
+        else { out += '.*'; index += 1; }
+      } else out += '[^/]*';
+    } else if (ch === '?') out += '[^/]';
+    else out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${out}(?:/.*)?$`);
+}
+function matchesPathGlob(glob: string, file: string) {
+  const pattern = glob.replace(/^\.?\//, '').replace(/\/+$/, '');
+  if (globToRegExp(pattern).test(file)) return true;
+  return !pattern.includes('/') && globToRegExp(`**/${pattern}`).test(file);
+}
+/** git < 1.8.4 没有 grep --untracked：用 ls-files 列出未跟踪源码文件后在 JS 中匹配，输出与 git grep 相同的 file:line:text / file-line-text 格式。 */
+async function grepUntracked(root: string, pattern: string, options: { regex?: boolean; contextLines: number; pathGlob?: string }, signal: AbortSignal) {
+  let matcher: (line: string) => boolean;
+  if (options.regex) {
+    let compiled: RegExp;
+    try { compiled = new RegExp(pattern, 'i'); } catch { throw new Error(`Invalid search pattern or path filter: ${pattern}`); }
+    matcher = line => compiled.test(line);
+  } else {
+    const needle = pattern.toLowerCase();
+    matcher = line => line.toLowerCase().includes(needle);
+  }
+  const listed = await git(root, ['ls-files', '-z', '--others', '--exclude-standard'], signal);
+  const files = listed.split('\0').filter(file => isSource(file) && (!options.pathGlob || matchesPathGlob(options.pathGlob, file)));
+  const out: string[] = [];
+  let total = 0;
+  for (const file of files) {
+    signal.throwIfAborted();
+    const resolved = path.join(root, file);
+    const info = await stat(resolved).catch(() => undefined);
+    if (!info || !info.isFile() || info.size > SCAN_LIMIT) continue;
+    const buffer = await readFile(resolved).catch(() => undefined);
+    if (!buffer || buffer.includes(0)) continue;
+    const lines = buffer.toString('utf8').split(/\r?\n/);
+    const matched = new Set<number>();
+    lines.forEach((line, index) => { if (matcher(line)) matched.add(index); });
+    if (!matched.size) continue;
+    const emit = new Set<number>();
+    for (const index of matched) {
+      for (let cursor = Math.max(0, index - options.contextLines); cursor <= Math.min(lines.length - 1, index + options.contextLines); cursor++) emit.add(cursor);
+    }
+    for (const index of [...emit].sort((a, b) => a - b)) {
+      const separator = matched.has(index) ? ':' : '-';
+      const entry = `${file}${separator}${index + 1}${separator}${lines[index]}`;
+      out.push(entry);
+      total += entry.length;
+      if (total > 2 * 1024 * 1024) return out.join('\n');
+    }
+  }
+  return out.join('\n');
+}
 async function grepOutput(root: string, args: string[], signal: AbortSignal, options: { timeout?: number; maxBuffer?: number }) {
   try { return await git(root, args, signal, options); }
   catch (error) {
@@ -210,14 +318,23 @@ export async function searchSource(root: string, pattern: string, signal: AbortS
     if (issue) throw new Error(`路径过滤不可读取: ${pathGlob}（${issue}）`);
   }
   const contextLines = Math.min(3, Math.max(0, Math.trunc(options.contextLines ?? 0)));
-  const args = ['grep', '--no-color', '-n', '-I', '-i', '--untracked', '--full-name', options.regex ? '-E' : '-F'];
+  const modernPaths = await gitAtLeast(1, 9);
+  const args = ['grep', '--no-color', '-n', '-I', '-i'];
+  if (modernPaths) args.push('--untracked');
+  args.push('--full-name', options.regex ? '-E' : '-F');
   if (contextLines > 0) args.push('-C', String(contextLines));
   args.push('-e', pattern, '--');
-  if (pathGlob) args.push(`:(glob)${pathGlob}`);
-  args.push(':(exclude,glob).*', ':(exclude,glob)**/.*/**', ':(exclude,glob)**/node_modules/**', ':(exclude,glob)**/vendor/**');
+  if (modernPaths) {
+    if (pathGlob) args.push(`:(glob)${pathGlob}`);
+    args.push(':(exclude,glob).*', ':(exclude,glob)**/.*/**', ':(exclude,glob)**/node_modules/**', ':(exclude,glob)**/vendor/**');
+  }
   let output: string;
   try {
     output = await grepOutput(root, args, signal, { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 });
+    if (!modernPaths) {
+      const untracked = await grepUntracked(root, pattern, { regex: options.regex, contextLines, pathGlob }, signal);
+      if (untracked) output = output ? `${output}\n${untracked}` : untracked;
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (/maxBuffer/i.test(message)) return '[OUTPUT TRUNCATED: too many matches, narrow the pattern or set pathGlob]';
@@ -226,7 +343,9 @@ export async function searchSource(root: string, pattern: string, signal: AbortS
   }
   const lines = output.split('\n').filter(line => {
     const match = /^(.*?)([:-])\d+\2/.exec(line);
-    return match ? isSource(match[1]) : false;
+    if (!match) return false;
+    if (!modernPaths && pathGlob && !matchesPathGlob(pathGlob, match[1])) return false;
+    return isSource(match[1]);
   });
   if (!lines.length) {
     const readable = (await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], signal)).split('\0').filter(isSource).length;
