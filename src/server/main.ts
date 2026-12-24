@@ -4,13 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import express from 'express';
-import type { Server } from 'node:http';
 import type { AgentEngineId } from '../shared/contracts.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import type { SecretStore } from './connectors.js';
 import { createSecrets } from './secrets.js';
 import { assetBuffer, isSeaMode } from './assets.js';
 import { createApiToken, isAuthorized } from './auth.js';
+import { listenWithFallback, startupErrorMessage } from './listen.js';
+import { log } from './log.js';
 import { createProjectLock } from './projectLock.js';
 import { RunEventBus } from './runEvents.js';
 import { createStore } from './store.js';
@@ -131,28 +132,20 @@ function openBrowser(url: string) {
   const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
   try { spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* opening a browser is best effort */ }
 }
-function listenWithFallback(host: string, startPort: number, allowIncrement: boolean): Promise<{ server: Server; port: number }> {
-  return new Promise((resolve, reject) => {
-    let attempt = 0;
-    const attemptListen = (candidatePort: number) => {
-      const server = app.listen(candidatePort, host);
-      server.once('error', (error: NodeJS.ErrnoException) => {
-        if (allowIncrement && error.code === 'EADDRINUSE' && attempt < 10) { attempt++; attemptListen(startPort + attempt); }
-        else reject(error);
-      });
-      server.once('listening', () => resolve({ server, port: candidatePort }));
-    };
-    attemptListen(startPort);
-  });
-}
 export async function startServer(options: { listen?: boolean; restoreState?: boolean; agent?: DiagnosticAgentPort; secrets?: SecretStore; token?: string | false } = {}) {
   if (options.token !== undefined) apiToken = options.token; // undefined 保持当前值，避免重复调用 startServer 的测试被重置
   configuredAgent = options.agent;
   if (options.secrets) { secrets = options.secrets; providedSecrets = true; }
-  if (options.restoreState !== false) await restore();
+  if (options.restoreState !== false) {
+    try { await restore(); }
+    catch (error) {
+      throw new Error(`恢复数据失败（数据目录：${dataDir}）：${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    }
+  }
   if (!options.listen) return { app, port, projects, runs, secrets };
   const host = process.env.CODEAI_OPS_HOST || '0.0.0.0';
-  const { server, port: actualPort } = await listenWithFallback(host, port, !process.env.CODEAI_OPS_PORT);
+  const { server, port: actualPort } = await listenWithFallback(app, { host, startPort: port, allowIncrement: !process.env.CODEAI_OPS_PORT });
+  if (actualPort !== port) log('warn', 'server.port.fallback', { requested: port, actual: actualPort });
   server.requestTimeout = 30_000;
   server.keepAliveTimeout = 10_000;
   console.log(`Ops Desk on http://127.0.0.1:${actualPort}`);
@@ -175,4 +168,10 @@ async function bootstrap() {
   process.on('SIGINT', () => { void shutdown(); });
   process.on('SIGTERM', () => { void shutdown(); });
 }
-void bootstrap();
+void bootstrap().catch((error: unknown) => {
+  const err = error as (NodeJS.ErrnoException & { port?: number });
+  const host = process.env.CODEAI_OPS_HOST || '0.0.0.0';
+  const message = startupErrorMessage(err, host, typeof err?.port === 'number' ? err.port : port);
+  log('error', 'server.startup.failed', { code: err?.code, message });
+  process.stderr.write(`${message}\n`, () => process.exit(1));
+});

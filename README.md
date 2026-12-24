@@ -219,6 +219,7 @@ docker logs ops-desk    # 打印 Access token，首次访问页面时输入
 - 被诊断的 Git 仓库需挂载进容器，并在页面「仓库管理」中填写容器内路径（如 `/repos/my-app`）；页面目录选择器浏览的也是容器内文件系统。
 - 访问令牌每次容器启动重新生成，通过 `docker logs` 查看；跨网络暴露请叠加 HTTPS / 反向代理。
 - 升级：`docker load` 新镜像包后 `docker rm -f ops-desk` 并以同一 `/data` 卷重建容器。
+- 重启说明：访问令牌每次启动重新生成，重启后刷新页面并输入新令牌（Docker 用 `docker logs` 查看）。若启动报「端口 38771 已被占用」，通常是旧实例尚未退出或仍在运行，先停止旧实例（如 `docker rm -f ops-desk` 或结束占用端口的进程）再启动；服务启动失败的具体原因会打印在终端 / `docker logs`。
 
 ### Ubuntu 24.04 原生运行（可选）
 
