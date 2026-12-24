@@ -9,7 +9,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && vite build",
     "start": "node dist/server/main.js",
-    "dev": "concurrently -k -n api,web \"tsx watch src/server/main.ts\" \"vite\"",
+    "dev": "concurrently -k -n api,web \"node --watch --import tsx src/server/main.ts\" \"vite\"",
+    "dev:api": "node --watch --import tsx src/server/main.ts",
+    "dev:web": "vite",
     "build:binary": "node scripts/build-binary.mjs",
     "prepare-cbm": "node scripts/prepare-cbm.mjs",
     "verify:binary": "node scripts/smoke-binary.mjs",
