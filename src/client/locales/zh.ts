@@ -511,7 +511,7 @@ const zh = {
       saved: '模型配置已安全保存',
       testing: '正在发送最小测试请求…',
       compatibility: '兼容性',
-      compatibilityBody: '诊断台可在每次新建诊断时选择 Claude Agent SDK 或 CodeAI 引擎，两者共用当前选中的模型配置。可在右侧栏随时切换当前配置，新诊断立即使用切换后的配置。Claude 引擎仅支持 Anthropic Messages 协议；OpenAI Chat 协议仅 CodeAI 引擎可用。',
+      compatibilityBody: '诊断台可在每次新建诊断时选择 Claude Agent SDK 或 CodeAI 引擎，两者共用当前选中的模型配置。可在左侧栏随时切换当前配置，新诊断立即使用切换后的配置。Claude 引擎仅支持 Anthropic Messages 协议；OpenAI Chat 协议仅 CodeAI 引擎可用。',
     },
     trace: {
       eyebrow: 'COLLECTION TRACE',

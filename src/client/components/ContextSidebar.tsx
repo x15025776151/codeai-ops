@@ -26,7 +26,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
           : t('ops.context.statusFailed');
 
   return (
-    <aside className="min-w-0 space-y-4">
+    <aside className="order-2 min-w-0 space-y-4 xl:order-1">
       <section className={`${card} p-4`}>
         <div className="flex items-center justify-between gap-2">
           <div>

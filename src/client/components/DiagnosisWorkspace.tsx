@@ -39,8 +39,8 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
   const completedRounds = (ops.run?.turns ?? []).filter(turn => turn.role === 'assistant' && statusOf(turn) === 'completed').length;
 
   return (
-    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
-      <div className="min-w-0 space-y-4">
+    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
+      <div className="order-1 min-w-0 space-y-4 xl:order-2">
         <section className={`${card} flex items-start gap-4 overflow-hidden p-5`}>
           <div className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 via-blue-400 to-indigo-400 text-white shadow-sm dark:shadow-none sm:flex">
             <Sparkles size={20} />
