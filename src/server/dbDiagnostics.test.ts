@@ -34,6 +34,14 @@ test('rejects unknown or missing sections', () => {
   assert.equal(databaseSectionSql(' SLOW_QUERIES ', 'mysql'), databaseSectionSql('slow_queries', 'mysql'));
 });
 
+test('scopes PostgreSQL tables and indexes to the configured schema', () => {
+  assert.match(databaseSectionSql('tables', 'postgresql', 'sales'), /FROM pg_stat_user_tables\n WHERE schemaname = 'sales'\n ORDER BY/);
+  assert.match(databaseSectionSql('indexes', 'postgresql', 'sales'), /WHERE s\.schemaname = 'sales'\n ORDER BY s\.idx_scan/);
+  assert.equal(databaseSectionSql('activity', 'postgresql', 'sales'), databaseSectionSql('activity', 'postgresql'));
+  assert.equal(databaseSectionSql('tables', 'mysql', 'sales'), databaseSectionSql('tables', 'mysql'));
+  assert.match(databaseSectionSql('tables', 'postgresql', "o'neil"), /schemaname = 'o''neil'/);
+});
+
 test('formats SQL statement timeouts with an actionable hint and passes other errors through', () => {
   const mysql = formatSqlFailure('mysql', Object.assign(new Error('Query execution was interrupted, maximum statement execution time exceeded'), { errno: 3024 }));
   assert.match(mysql.message, /SQL query timed out: .*maximum statement execution time.*15s.*aggregate in SQL/i);

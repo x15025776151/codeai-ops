@@ -466,6 +466,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                           <>
                             <input aria-label={t('ops.environments.database')} className={`${input} md:col-span-2`} placeholder={t('ops.environments.database')} value={ops.database} onChange={event => ops.setDatabase(event.target.value)} required />
                             <p className={`${hint} md:col-span-2`}>{t('ops.environments.databaseHelp')}</p>
+                            {ops.resourceKind === 'postgresql' && (<><input aria-label={t('ops.environments.schema')} className={`${input} md:col-span-2`} placeholder={t('ops.environments.schemaPlaceholder')} value={ops.resourceSchema} onChange={event => ops.setResourceSchema(event.target.value)} /><p className={`${hint} md:col-span-2`}>{t('ops.environments.schemaHelp')}</p></>)}
                           </>
                         )}
                       </>

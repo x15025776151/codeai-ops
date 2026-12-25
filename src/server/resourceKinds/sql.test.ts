@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sqlValidationFailureFields } from './sql.js';
+import { mysqlKind, postgresqlKind, sqlValidationFailureFields } from './sql.js';
 
 test('validation failure fields describe the attempt without leaking the password', () => {
   const fields = sqlValidationFailureFields(
@@ -29,4 +29,11 @@ test('validation failure fields flag full-width hash and surrounding whitespace'
   assert.equal(fields.secretHasFullWidthHash, true);
   assert.equal(fields.secretTrimChanged, true);
   assert.equal(fields.message, 'password authentication failed for user "readonly"');
+});
+
+test('postgresql exposes configured schema in inventory and public keys', () => {
+  const pg = { id: 'p1', kind: 'postgresql' as const, name: 'orders', host: '127.0.0.1', port: 5432, username: 'reader', database: 'orders', environment: 'default', schema: 'sales' };
+  assert.equal(postgresqlKind.inventory(pg as never).schema, 'sales');
+  assert.ok(postgresqlKind.publicKeys.includes('schema'));
+  assert.ok(!mysqlKind.publicKeys.includes('schema'));
 });

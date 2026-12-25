@@ -14,7 +14,7 @@ const base = { id: '11111111-1111-4111-8111-111111111111', name: 'res', environm
 const fixtures: Resource[] = [
   { ...base, kind: 'ssh', host: '127.0.0.1', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [] },
   { ...base, kind: 'mysql', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders' },
-  { ...base, kind: 'postgresql', host: '127.0.0.1', port: 5432, username: 'reader', database: 'orders' },
+  { ...base, kind: 'postgresql', host: '127.0.0.1', port: 5432, username: 'reader', database: 'orders', schema: 'orders' },
   { ...base, kind: 'redis', mode: 'standalone', host: '127.0.0.1', port: 6379 },
   { ...base, kind: 'runtime', host: '127.0.0.1', port: 6060, provider: 'go-pprof', scheme: 'http', basePath: '/debug/pprof', auth: 'none' },
   { ...base, kind: 'kubernetes', host: '127.0.0.1', port: 443, api: 'dashboard', scheme: 'https', basePath: '', namespace: 'default', workloads: [], logFiles: [] },
@@ -145,6 +145,7 @@ test('inventory and publicResource follow module declarations', () => {
     const lower = normalizeResource({ ...fixture, environment: ' DEV ' } as unknown as Resource);
     assert.equal(lower.environment, 'dev');
   }
+  assert.equal(inventoryEntry(fixtures.find(resource => resource.kind === 'postgresql')!).schema, 'orders');
   const k8sLegacy = normalizeResource({ ...fixtures.find(resource => resource.kind === 'kubernetes')!, api: undefined, logFiles: undefined } as unknown as Resource) as Record<string, unknown>;
   assert.equal(k8sLegacy.api, 'dashboard');
   assert.deepEqual(k8sLegacy.logFiles, []);

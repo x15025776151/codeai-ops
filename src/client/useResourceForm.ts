@@ -55,6 +55,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [units, setUnits] = useState('');
   const [via, setVia] = useState('');
   const [database, setDatabase] = useState('');
+  const [resourceSchema, setResourceSchema] = useState('');
   const [resourceDb, setResourceDb] = useState(0);
   const [resourceRedisMode, setResourceRedisMode] = useState<'standalone' | 'cluster'>('standalone');
   const [resourceRedisSeeds, setResourceRedisSeeds] = useState('');
@@ -173,7 +174,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       ? { ...target, fingerprint, logs: logs.split('\n').map(item => item.trim()).filter(Boolean), units: units.split(',').map(item => item.trim()).filter(Boolean) }
       : resourceKind === 'runtime' ? { ...target, username: resourceUser.trim() || undefined, provider: resourceProvider, scheme: resourceScheme, basePath: resourceBasePath, auth: resourceAuth, ...(via ? { via } : {}) }
       : resourceKind === 'redis' ? { ...target, mode: 'standalone' as const, username: resourceUser.trim() || undefined, db: resourceDb, ...(via ? { via } : {}) }
-      : { ...target, ...(via ? { via } : {}), database };
+      : { ...target, ...(via ? { via } : {}), database, ...(resourceKind === 'postgresql' && resourceSchema.trim() ? { schema: resourceSchema.trim() } : {}) };
   }
 
   function submittedSecret() {
@@ -195,7 +196,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     } catch (reason) { setError(String(reason)); setResourceValidation(String(reason)); } finally { setBusy(false); }
   }
   function resetResourceForm() {
-    setResourceKind(RESOURCE_FORM_DEFAULTS.kind); setResourcePort(RESOURCE_DEFAULT_PORTS.ssh); setEditingResource(undefined); setResourceName(''); setResourceHost(''); setResourceUser(''); setResourceSecret(''); setFingerprint(''); setLogs(''); setUnits(''); setVia(''); setDatabase(''); setResourceDb(0); setResourceRedisMode('standalone'); setResourceRedisSeeds(''); setResourceValidation('');
+    setResourceKind(RESOURCE_FORM_DEFAULTS.kind); setResourcePort(RESOURCE_DEFAULT_PORTS.ssh); setEditingResource(undefined); setResourceName(''); setResourceHost(''); setResourceUser(''); setResourceSecret(''); setFingerprint(''); setLogs(''); setUnits(''); setVia(''); setDatabase(''); setResourceSchema(''); setResourceDb(0); setResourceRedisMode('standalone'); setResourceRedisSeeds(''); setResourceValidation('');
     setResourceProvider(RESOURCE_FORM_DEFAULTS.provider); setResourceScheme(RESOURCE_FORM_DEFAULTS.scheme); setResourceBasePath(runtimeDefaultBasePath(RESOURCE_FORM_DEFAULTS.provider)); setResourceAuth(RESOURCE_FORM_DEFAULTS.auth);
     setResourceNamespace(RESOURCE_FORM_DEFAULTS.namespace); setResourceWorkloads(''); setResourceTlsServerName(''); setResourceCaCert('');
     setResourceApi(RESOURCE_FORM_DEFAULTS.api); setResourceLogFiles('');
@@ -215,6 +216,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' || resource.kind === 'docker' || resource.kind === 'http' || resource.kind === 'grafana' ? '' : resource.via ?? '');
     if (resource.kind === 'ssh') { setFingerprint(resource.fingerprint); setLogs(resource.logs.join('\n')); setUnits(resource.units.join(', ')); }
     if (resource.kind === 'mysql' || resource.kind === 'postgresql') setDatabase(resource.database);
+    if (resource.kind === 'postgresql') setResourceSchema(resource.schema ?? '');
     if (resource.kind === 'redis') {
       if (resource.mode === 'cluster') {
         setResourceRedisMode('cluster');
@@ -323,7 +325,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     resourceSecret, setResourceSecret,
     fingerprint, setFingerprint,
     logs, setLogs, units, setUnits, via, setVia,
-    database, setDatabase, resourceDb, setResourceDb,
+    database, setDatabase, resourceSchema, setResourceSchema, resourceDb, setResourceDb,
     resourceRedisMode, setResourceRedisMode, resourceRedisSeeds, setResourceRedisSeeds,
     httpBaseUrl, setHttpBaseUrl, httpAuth, setHttpAuth, httpHeaders, setHttpHeaders, httpAllowedMethods, setHttpAllowedMethods,
     httpAllowedPaths, setHttpAllowedPaths, httpDocs, setHttpDocs, httpInsecureTls, setHttpInsecureTls, httpCaCert, setHttpCaCert,

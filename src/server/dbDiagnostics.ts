@@ -120,12 +120,17 @@ const SQL: Record<SqlDialect, Record<DatabaseSection, string>> = {
   },
 };
 
-export function databaseSectionSql(section: string | undefined, dialect: SqlDialect): string {
+export function databaseSectionSql(section: string | undefined, dialect: SqlDialect, schema?: string): string {
   const normalized = (section ?? '').trim().toLowerCase();
   if (!(DATABASE_READ_SECTIONS as readonly string[]).includes(normalized)) {
     throw new Error(`database_read requires one section: ${DATABASE_READ_SECTIONS.join(', ')}`);
   }
-  return SQL[dialect][normalized as DatabaseSection];
+  const sql = SQL[dialect][normalized as DatabaseSection];
+  if (dialect !== 'postgresql' || !schema) return sql;
+  const literal = `'${schema.replace(/'/g, "''")}'`;
+  if (normalized === 'tables') return sql.replace('FROM pg_stat_user_tables\n ORDER BY', `FROM pg_stat_user_tables\n WHERE schemaname = ${literal}\n ORDER BY`);
+  if (normalized === 'indexes') return sql.replace(' ORDER BY s.idx_scan', ` WHERE s.schemaname = ${literal}\n ORDER BY s.idx_scan`);
+  return sql;
 }
 
 export const SQL_TIMEOUT_NOTE = 'Statement exceeded the 15s read-only timeout. Narrow it: aggregate in SQL (COUNT/SUM/GROUP BY), narrow the time range, add ORDER BY ... LIMIT/OFFSET, or start with a COUNT(*) to size the dataset.';

@@ -29,9 +29,10 @@ export function sqlValidationFailureFields(
 }
 
 function makeSqlKind<K extends SqlKind>(kind: K): ResourceKindModule<K> {
+  const publicKeys = ['id', 'kind', 'name', 'host', 'port', 'username', 'via', 'database', 'environment'];
   return {
     kind,
-    publicKeys: ['id', 'kind', 'name', 'host', 'port', 'username', 'via', 'database', 'environment'],
+    publicKeys: kind === 'postgresql' ? [...publicKeys, 'schema'] : publicKeys,
     async validate(project, resource, secret, secrets, signal) {
       const sqlResource = resource as ResourceOf<SqlKind>;
       const signalWithTimeout = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
@@ -44,7 +45,13 @@ function makeSqlKind<K extends SqlKind>(kind: K): ResourceKindModule<K> {
         } else {
           const db = new pg.Client({ host: connection.host, port: connection.port, user: sqlResource.username, password: secret, database: sqlResource.database, connectionTimeoutMillis: 5000, statement_timeout: 3000 });
           db.on('error', () => undefined);
-          try { await db.connect(); await db.query('SELECT 1'); }
+          try {
+            await db.connect(); await db.query('SELECT 1');
+            if (sqlResource.schema) {
+              const exists = await db.query('SELECT 1 FROM information_schema.schemata WHERE schema_name = $1', [sqlResource.schema]);
+              if (!exists.rowCount) throw new Error(`schema "${sqlResource.schema}" 不存在或当前账号无权访问`);
+            }
+          }
           finally { await db.end().catch(() => undefined); }
         }
         return { status: 'available', detail: sqlResource.via ? '已通过 SSH 隧道完成认证和只读连通性检查' : '直连认证和只读连通性检查通过' };
@@ -58,6 +65,7 @@ function makeSqlKind<K extends SqlKind>(kind: K): ResourceKindModule<K> {
       return {
         id: sqlResource.id, kind: sqlResource.kind, name: sqlResource.name, environment: sqlResource.environment ?? DEFAULT_ENVIRONMENT,
         host: sqlResource.host, port: sqlResource.port, database: sqlResource.database,
+        ...(sqlResource.kind === 'postgresql' && sqlResource.schema ? { schema: sqlResource.schema } : {}),
       };
     },
     normalize: raw => raw,

@@ -28,6 +28,9 @@ export const projectKnowledgeInput = z.object({ knowledge: z.string().trim().max
 export const resourceToggleInput = z.object({ enabled: z.boolean() }).strict();
 const target = { name, host, port, username: name, environment: environmentName.default(DEFAULT_ENVIRONMENT) };
 const sqlTarget = { ...target, via: z.uuid().optional(), database: name };
+const pgSchema = z.string().trim().min(1).max(63)
+  .regex(/^[A-Za-z_][A-Za-z0-9_$]*$/, 'schema 只能是 PostgreSQL 标识符（字母或下划线开头，可含数字、_、$）');
+const postgresqlTarget = { ...sqlTarget, schema: pgSchema.optional() };
 const redisCommon = { name, username: name.optional(), via: z.uuid().optional(), environment: environmentName.default(DEFAULT_ENVIRONMENT) };
 const redisSeed = z.object({ host, port }).strict();
 const redisStandaloneInput = z.object({
@@ -146,7 +149,7 @@ const grafanaResourceInput = z.object({
 export const resourceInput = z.union([
   z.object({ kind: z.literal('ssh'), ...target, fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/), logs: z.array(logEntry).max(20).default([]), units: z.array(z.string().regex(/^[a-zA-Z0-9_.@:-]+\.service$/)).max(20).default([]) }).strict(),
   z.object({ kind: z.literal('mysql'), ...sqlTarget }),
-  z.object({ kind: z.literal('postgresql'), ...sqlTarget }),
+  z.object({ kind: z.literal('postgresql'), ...postgresqlTarget }),
   redisStandaloneInput,
   redisClusterInput,
   runtimeSchema('go-pprof', runtimeDefaultBasePath('go-pprof')),
