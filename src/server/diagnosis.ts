@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { type ConversationTurn, type Evidence, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, isRepositoryEnabled, isResourceEnabled, reportSchema, repositoryCommit, toolInput } from '../shared/contracts.js';
+import { type ConversationTurn, type Evidence, type EvidenceOperation, type ErrorCategory, type Project, type Report, type ResultTable, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, analyzeInput, isRepositoryEnabled, isResourceEnabled, reportSchema, repositoryCommit, toolInput, type ToolInput } from '../shared/contracts.js';
 import type { DiagnosticAgentPort } from './agent.js';
+import { applyAnalyze } from './analysis.js';
 import { evidenceLimitFor, resolveResourceId } from './collectors/index.js';
 import { repoCollector } from './collectors/repo.js';
 import { collectRemote, type SecretStore } from './connectors.js';
@@ -13,6 +14,7 @@ import { parseReportJson } from './reportJson.js';
 import { repoHead, repoLayout } from './repository.js';
 import { cbmStatus } from './codebaseMemory.js';
 import { inventoryEntry } from './resourceKinds/index.js';
+import { boundTable, isResultTable, renderTableExcerpt } from './tableOps.js';
 
 /** 把诊断异常归类给前端展示；只按错误文案与异常名判断，不依赖具体 SDK 类型。 */
 export function classifyDiagnosisError(error: unknown): ErrorCategory {
@@ -51,6 +53,31 @@ function turnSummary(report: Report, mode: RunMode): string {
   return `本轮${scenarioFor(mode).turnLabel}完成：${report.findings.length} 项发现、${report.nextSteps.length} 个后续步骤`;
 }
 
+const EVIDENCE_READ_PAGE = 200;
+
+/** evidence_read：按 id 在本轮证据中取完整结果表的分页视图（固定 200 行/页，可选列），只读不登记新来源。 */
+export function readEvidenceTable(run: Run, input: ToolInput): ResultTable {
+  const evidenceId = input.evidenceId;
+  if (!evidenceId) throw new Error('evidence_read 需要提供 evidenceId（来自此前 collect 或 analyze 结果中的 evidence id）');
+  const found = run.events.find((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence' && event.evidence.id === evidenceId)?.evidence;
+  if (!found) throw new Error(`本会话中没有 id 为 ${evidenceId} 的证据；请使用此前 collect 或 analyze 结果里的 evidence id`);
+  const source = found.table;
+  if (!source) throw new Error(`证据 ${evidenceId}（${found.operation}）没有结构化结果表（旧版本或非表格采集），无法 evidence_read`);
+  const selected = input.columns;
+  const missing = selected?.filter((name: string) => !source.columns.some(column => column.name === name)) ?? [];
+  if (missing.length) throw new Error(`列 ${missing.join(', ')} 不存在；可用列：${source.columns.map(column => column.name).join(', ')}`);
+  const wanted = selected?.length ? source.columns.map((column, index) => ({ column, index })).filter(({ column }) => selected.includes(column.name)) : source.columns.map((column, index) => ({ column, index }));
+  if (!wanted.length) throw new Error(`columns 与结果表的列都不匹配；可用列：${source.columns.map(column => column.name).join(', ')}`);
+  const offset = input.offset ?? 0;
+  const page = source.rows.slice(offset, offset + EVIDENCE_READ_PAGE);
+  return {
+    columns: wanted.map(({ column }) => column),
+    rows: page.map(row => wanted.map(({ index }) => row[index] ?? null)),
+    truncated: offset + page.length < source.rows.length || source.truncated,
+    note: `rows ${offset}-${offset + page.length} of ${source.rows.length}${source.truncated ? ' (source already truncated)' : ''}`,
+  };
+}
+
 /** 模型可能给出非证据 ID（幻觉/自编号），解析前先按本轮真实证据集合清洗，避免 UUID 校验整轮失败。 */
 function sanitizeEvidenceIds(candidate: unknown, evidenceIds: Set<string>): unknown {
   if (!candidate || typeof candidate !== 'object' || !Array.isArray((candidate as { findings?: unknown }).findings)) return candidate;
@@ -86,7 +113,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   }
   const prompt = buildPrompt({
     mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '', userMessage, isFollowup,
-    history: context.history, lastReport: context.lastReport, previousEvidence: context.previousEvidence,
+    history: context.history, lastReport: context.lastReport, previousEvidence: context.previousEvidence, tables: context.tables,
   });
   const userTurn: ConversationTurn = { id: randomUUID(), role: 'user', content: isFollowup ? userMessage : run.symptom, at: eventTime(), status: 'pending' };
   run.turns!.push(userTurn);
@@ -118,9 +145,48 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     if (pendingText.includes('\n')) flushText();
   };
   log('info', 'diagnose.turn.start', { runId: run.id, engine: agent.engine, mode, followup: isFollowup });
+  /** 证据分阶：ResultTable → excerpt（给模型，按采集器预算）+ 完整 table（留宿主，≤256KB）；纯字符串保持原样。先脱敏后裁剪。 */
+  const registerEvidence = (operation: EvidenceOperation, resourceId: string | undefined, value: unknown, callId?: string): Evidence => {
+    const limit = evidenceLimitFor(operation) ?? 8192;
+    const table = isResultTable(value) ? boundTable(value) : undefined;
+    const evidence: Evidence = {
+      id: randomUUID(), at: eventTime(), operation, resourceId,
+      excerpt: table ? renderTableExcerpt(table, limit) : excerpt(value, limit),
+      ...(table ? { table } : {}),
+    };
+    evidenceIds.add(evidence.id);
+    emit({ type: 'evidence', ...(callId ? { callId } : {}), evidence });
+    return evidence;
+  };
+  /** ops_analyze 回调：对本轮已有结果表做纯函数变换，结果登记为 operation=analyze 的新证据（resourceId 继承源证据）。 */
+  const analyzeEvidence = async (raw: unknown): Promise<string> => {
+    signal.throwIfAborted();
+    const parsed = analyzeInput.safeParse(raw);
+    if (!parsed.success) {
+      const message = excerpt(parsed.error.issues.map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; '), 1200);
+      emit({ type: 'tool_error', operation: 'analyze', message });
+      return `Invalid analyze input: ${message}`;
+    }
+    const source = run.events.find((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence' && event.evidence.id === parsed.data.evidenceId)?.evidence;
+    const callId = randomUUID();
+    emit({ type: 'tool_start', callId, operation: 'analyze', ...(source?.resourceId ? { resourceId: source.resourceId } : {}), argument: excerpt(`${parsed.data.action} ${parsed.data.evidenceId}`, 300) });
+    try {
+      if (!source) throw new Error(`本会话中没有 id 为 ${parsed.data.evidenceId} 的证据；请使用此前 collect 或 analyze 结果里的 evidence id`);
+      if (!source.table) throw new Error(`证据 ${parsed.data.evidenceId}（${source.operation}）没有结构化结果表，无法分析；请先通过 sql_query / grafana_query 等产生结果表`);
+      const table = applyAnalyze(source.table, parsed.data);
+      return JSON.stringify(registerEvidence('analyze', source.resourceId, table, callId));
+    } catch (error) {
+      signal.throwIfAborted();
+      const message = excerpt(error instanceof Error ? error.message : String(error), 1500);
+      log('warn', 'analyze.failed', { runId: run.id, action: parsed.data.action, message });
+      emit({ type: 'tool_error', callId, operation: 'analyze', ...(source?.resourceId ? { resourceId: source.resourceId } : {}), message });
+      return `Analysis failed: ${message}`;
+    }
+  };
   try {
     const result = await agent.run({
       prompt,
+      analyze: analyzeEvidence,
       collect: async raw => {
       signal.throwIfAborted();
       const parsed = toolInput.safeParse(raw);
@@ -172,6 +238,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
           case 'repo_symbols':
           case 'repo_trace':
           case 'repo_architecture': value = await repoCollector.collect(scopedProject, input, secrets, signal, environment); break;
+          case 'evidence_read': value = readEvidenceTable(run, input); break;
           default: value = await collectRemote(scopedProject, input, secrets, signal);
         }
       } catch (error) {
@@ -182,9 +249,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
         return `Collection failed for ${input.operation}: ${message}`;
       }
       signal.throwIfAborted();
-      const evidence: Evidence = { id: randomUUID(), at: eventTime(), operation: input.operation, resourceId: input.resourceId, excerpt: excerpt(value, evidenceLimitFor(input.operation) ?? 8192) };
-      evidenceIds.add(evidence.id);
-      emit({ type: 'evidence', callId, evidence });
+      const evidence = registerEvidence(input.operation, input.resourceId, value, callId);
       return JSON.stringify(evidence);
       },
       signal,

@@ -7,6 +7,8 @@ export type ConversationBudget = {
   maxEvidenceChars: number;
   maxHistoryChars: number;
   maxEvidenceTotalChars: number;
+  /** 追问 prompt 里「可用结果表清单」最多列多少条。 */
+  maxTables?: number;
 };
 export const CONVERSATION_BUDGET: ConversationBudget = {
   maxTurns: 12,
@@ -14,12 +16,16 @@ export const CONVERSATION_BUDGET: ConversationBudget = {
   maxEvidenceChars: 16000,
   maxHistoryChars: 24000,
   maxEvidenceTotalChars: 64000,
+  maxTables: 20,
 };
 export type BudgetedEvidence = Evidence & { excerpt: string };
+/** 追问 prompt 里的结果表摘要：只列元信息，不带行数据（行数据由 evidence_read / analyze 按 id 取）。 */
+export type TableSummary = { id: string; operation: string; resourceId?: string; at: string; rows: number; columns: string[]; truncated: boolean };
 export type ConversationContext = {
   history: string;
   lastReport: Report | null;
   previousEvidence: BudgetedEvidence[];
+  tables: TableSummary[];
   truncated: { turns: number; evidence: number };
 };
 
@@ -78,5 +84,13 @@ export function buildConversationContext(run: Run, budget = CONVERSATION_BUDGET)
     capped.push(item); total += JSON.stringify(item).length;
   }
   capped.sort((a, b) => a.at.localeCompare(b.at));
-  return { history: JSON.stringify(selected), lastReport, previousEvidence: capped, truncated: { turns: droppedTurns, evidence: droppedEvidence } };
+  const tables: TableSummary[] = allEvidence
+    .filter(evidence => evidence.table)
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, budget.maxTables ?? CONVERSATION_BUDGET.maxTables)
+    .map(evidence => ({
+      id: evidence.id, operation: evidence.operation, ...(evidence.resourceId ? { resourceId: evidence.resourceId } : {}), at: evidence.at,
+      rows: evidence.table!.rows.length, columns: evidence.table!.columns.map(column => column.name), truncated: evidence.table!.truncated,
+    }));
+  return { history: JSON.stringify(selected), lastReport, previousEvidence: capped, tables, truncated: { turns: droppedTurns, evidence: droppedEvidence } };
 }

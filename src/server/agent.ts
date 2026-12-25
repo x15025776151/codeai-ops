@@ -2,8 +2,9 @@ import { query, createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { TOOL_NAME, toolInput, type RunMode, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
+import { ANALYZE_TOOL_NAME, TOOL_NAME, analyzeInput, toolInput, type AnalyzeInput, type RunMode, type ToolInput, type UsageSnapshot } from '../shared/contracts.js';
 import { toolDescription } from './collectors/index.js';
+import { describeAnalyzeTool } from './analysis.js';
 import type { ModelConfigService } from './modelConfig.js';
 import { assetBuffer, isSeaMode } from './assets.js';
 import { ensureExtractedClaudeCli, ensureExtractedClaudeJsCli } from './claudeRuntime.js';
@@ -39,6 +40,8 @@ export type AgentCallbacks = {
 export interface AgentRunOptions {
   prompt: string;
   collect: (input: ToolInput) => Promise<string>;
+  /** 对已有结果表证据做纯函数变换；未提供时引擎不装配分析工具（测试用假 agent 可省略）。 */
+  analyze?: (input: AnalyzeInput) => Promise<string>;
   signal: AbortSignal;
   /** 默认使用引擎构造时的 cwd。 */
   cwd?: string;
@@ -68,7 +71,7 @@ export function claudeAgent(cwd: string, modelConfig?: ModelConfigService, dataD
   return {
     engine: 'claude',
     async run(options) {
-      const { prompt, collect, signal, context, callbacks } = options;
+      const { prompt, collect, analyze, signal, context, callbacks } = options;
       const workingDirectory = options.cwd ?? cwd;
       const { onText, onUsage, onDenied } = callbacks ?? {};
       const abortController = new AbortController();
@@ -78,9 +81,10 @@ export function claudeAgent(cwd: string, modelConfig?: ModelConfigService, dataD
       try {
         const collectServer = createSdkMcpServer({ name: 'ops_diagnostic', tools: [
           tool('collect', toolDescription(), toolInput.shape, async input => ({ content: [{ type: 'text', text: await collect(input) }] })),
+          ...(analyze ? [tool('analyze', describeAnalyzeTool(), analyzeInput.shape, async input => ({ content: [{ type: 'text', text: await analyze(input) }] }))] : []),
         ] });
         const cliPath = dataDir ? await ensureClaudeCli(dataDir) : undefined;
-        const allowedTools = [TOOL_NAME];
+        const allowedTools = analyze ? [TOOL_NAME, ANALYZE_TOOL_NAME] : [TOOL_NAME];
         for await (const event of query({ prompt, options: {
           cwd: workingDirectory, abortController, tools: [], allowedTools, settingSources: [], strictMcpConfig: true,
           persistSession: false,
