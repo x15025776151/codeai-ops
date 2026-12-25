@@ -2,9 +2,31 @@ import { createConnection } from 'mysql2/promise';
 import pg from 'pg';
 import { DEFAULT_ENVIRONMENT } from '../../shared/contracts.js';
 import { openResourceConnection } from '../collectors/connection.js';
+import { log } from '../log.js';
 import type { ResourceKindModule, ResourceOf } from './types.js';
 
 type SqlKind = 'mysql' | 'postgresql';
+
+/** 校验失败日志字段：只记录非敏感信息，用于区分输入字节差异与运行时加密差异。 */
+export function sqlValidationFailureFields(
+  sqlResource: { kind: SqlKind; host: string; port: number; database: string; username: string; via?: string },
+  secret: string,
+  error: unknown,
+) {
+  const failure = error as { code?: string; routine?: string; severity?: string; message?: string };
+  const characters = [...secret];
+  return {
+    kind: sqlResource.kind, host: sqlResource.host, port: sqlResource.port,
+    database: sqlResource.database, username: sqlResource.username, via: Boolean(sqlResource.via),
+    code: failure.code, routine: failure.routine, severity: failure.severity, message: failure.message ?? (error instanceof Error ? error.message : String(error)),
+    secretLength: characters.length,
+    secretNonAscii: characters.some(character => (character.codePointAt(0) ?? 0) > 0x7e),
+    secretHasFullWidthHash: secret.includes('＃'),
+    secretTrimChanged: secret !== secret.trim(),
+    node: process.versions.node, icu: process.versions.icu ?? null, openssl: process.versions.openssl,
+    subtle: typeof globalThis.crypto?.subtle,
+  };
+}
 
 function makeSqlKind<K extends SqlKind>(kind: K): ResourceKindModule<K> {
   return {
@@ -26,6 +48,9 @@ function makeSqlKind<K extends SqlKind>(kind: K): ResourceKindModule<K> {
           finally { await db.end().catch(() => undefined); }
         }
         return { status: 'available', detail: sqlResource.via ? '已通过 SSH 隧道完成认证和只读连通性检查' : '直连认证和只读连通性检查通过' };
+      } catch (error) {
+        log('warn', 'resource.sql.validate.failed', sqlValidationFailureFields(sqlResource, secret, error));
+        throw error;
       } finally { connection.close(); }
     },
     inventory: resource => {

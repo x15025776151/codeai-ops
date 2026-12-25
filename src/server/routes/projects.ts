@@ -148,7 +148,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
       const candidate = { ...config, id: randomUUID() } as Resource;
       const result = await validateResource(project, candidate, secret ?? '', secrets, AbortSignal.timeout(12_000));
       res.json({ data: result });
-    } catch (error) { res.status(422).json({ error: readableError(error, 'Resource connection validation failed') }); }
+    } catch (error) { log('warn', 'resource.validate.failed', { phase: 'validate', kind: (req.body as { config?: { kind?: unknown } } | undefined)?.config?.kind, error: readableError(error, 'Resource connection validation failed') }); res.status(422).json({ error: readableError(error, 'Resource connection validation failed') }); }
   });
   app.post('/api/v1/ssh/fingerprint', async (req, res) => {
     const host = typeof req.body?.host === 'string' ? req.body.host.trim() : '';
@@ -171,7 +171,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
         const { config, secret } = resourceRequest.parse(req.body);
         const resource = await saveResource(project, { ...config, id: randomUUID() }, secret, secrets, persist);
         res.status(201).json({ data: resource });
-      } catch (error) { res.status(422).json({ error: readableError(error, '连接验证或保存失败') }); }
+      } catch (error) { log('warn', 'resource.validate.failed', { phase: 'create', kind: (req.body as { config?: { kind?: unknown } } | undefined)?.config?.kind, error: readableError(error, '连接验证或保存失败') }); res.status(422).json({ error: readableError(error, '连接验证或保存失败') }); }
     });
   });
   app.put('/api/v1/projects/:id/resources/:resourceId', async (req, res) => {
@@ -186,7 +186,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
         const { config, secret } = resourceUpdateRequest.parse(req.body);
         const resource = await saveResource(project, { ...config, id: current.id, ...(current.enabled !== undefined ? { enabled: current.enabled } : {}) }, secret, secrets, persist);
         res.json({ data: resource });
-      } catch (error) { res.status(422).json({ error: readableError(error, '修改后的连接验证或保存失败') }); }
+      } catch (error) { log('warn', 'resource.validate.failed', { phase: 'update', kind: (req.body as { config?: { kind?: unknown } } | undefined)?.config?.kind, resourceId: current.id, secretReused: !(req.body as { secret?: unknown } | undefined)?.secret, error: readableError(error, '修改后的连接验证或保存失败') }); res.status(422).json({ error: readableError(error, '修改后的连接验证或保存失败') }); }
     });
   });
   app.post('/api/v1/projects/:id/resources/:resourceId/duplicate', async (req, res) => {

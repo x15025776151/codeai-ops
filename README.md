@@ -244,6 +244,7 @@ CODEAI_OPS_VERIFY_PORT=38791 pnpm docker:verify:linux   # 指定宿主端口
 ```sh
 pnpm docker:build:centos7   # 产物：release/ops-desk-centos7-x64(.tar.gz) + .sha256
 pnpm docker:verify:centos7  # 在 CentOS 7(glibc 2.17) 容器中冒烟验证（默认 manylinux2014 镜像，可用 CENTOS7_IMAGE 覆盖）
+bash scripts/verify-centos7-pgsql.sh  # PostgreSQL 认证复现矩阵（普通/含 #/特殊字符/全角/md5 密码，默认 PG_IMAGE=postgres:16.8）
 ```
 
 运行（CentOS 7 主机需已安装 `git`，支持自带 1.8.3.1：旧版 git 下检索与生产快照自动降级）：
