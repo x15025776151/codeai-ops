@@ -63,7 +63,8 @@ function secretsWith(entries: Record<string, string> = {}) {
 }
 
 async function callHttp(input: ToolInput, resource: HttpResource = httpResource(), entries: Record<string, string> = {}) {
-  return httpCollector.collect(projectWith(resource), input, secretsWith(entries), new AbortController().signal);
+  // http 采集器全部操作仍返回字符串；String() 只收窄 Collector 接口放宽后的联合类型。
+  return String(await httpCollector.collect(projectWith(resource), input, secretsWith(entries), new AbortController().signal));
 }
 
 test('http_doc returns configured documentation or a fallback hint', async () => {
@@ -169,7 +170,12 @@ test('http_call refuses redirects, surfaces auth failures and truncates large re
 
 test('http_call declares an evidence budget while other collectors keep the default', () => {
   assert.equal(evidenceLimitFor('http_call'), 128 * 1024 + 4096);
-  assert.equal(evidenceLimitFor('sql_query'), undefined);
+  // sql 产出结果表后摘要预算提升到 20KB；完整表留宿主供 evidence_read / analyze
+  assert.equal(evidenceLimitFor('sql_query'), 20_000);
+  assert.equal(evidenceLimitFor('database_read'), 20_000);
+  // analyze 不属于任何采集器，走默认 8192
+  assert.equal(evidenceLimitFor('analyze'), undefined);
+  assert.equal(evidenceLimitFor('host_status'), undefined);
 });
 
 test('http inventory omits documentation text and header values', () => {

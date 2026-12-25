@@ -241,8 +241,38 @@ test('codeai engine injects the caller system prompt and exposes only the ops_co
     assert.match(system, /OPS_SYSTEM_PROMPT_SENTINEL/);
     assert.doesNotMatch(system, /Read \/ Write \/ Edit/);
     assert.ok(toolNames.includes('ops_collect'));
+    assert.ok(toolNames.includes('ops_analyze'), 'the analyze tool is exposed alongside collect');
+    // RefreshMcpTools 是运行时自带的 MCP 刷新工具（toolGate 会拦下），不属于 ops 装配面
+    assert.ok(toolNames.every(name => name === 'ops_collect' || name === 'ops_analyze' || name === 'StructuredOutput' || name === 'RefreshMcpTools' || name.startsWith('mcp__')), `unexpected tools: ${toolNames.join(', ')}`);
     assert.ok(toolNames.every(name => !name.startsWith('ops_skill_')));
   } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('codeai engine routes ops_analyze to the session analyzer and registers the result as evidence', async () => {
+  const analyzeResult = { id: 'e-2', operation: 'analyze', at: 'x', excerpt: '{"columns":["region"]}' };
+  await withAgent([
+    { toolCalls: [{ name: 'ops_analyze', input: { evidenceId: 'e-1', action: 'aggregate', groupBy: ['region'], metrics: [{ fn: 'count' }] } }] },
+    { toolCalls: [{ name: 'StructuredOutput', input: report }] },
+  ], async agent => {
+    const analyzed: unknown[] = [];
+    const result = await agent.run({
+      prompt: 'q', collect: async () => '', signal: new AbortController().signal, cwd: os.tmpdir(),
+      analyze: async input => { analyzed.push(input); return JSON.stringify(analyzeResult); },
+    });
+    assert.deepEqual(JSON.parse(result).summary, '连接池耗尽');
+    assert.equal(analyzed.length, 1);
+    assert.equal((analyzed[0] as { action: string }).action, 'aggregate');
+  });
+});
+
+test('ops_analyze without a session analyzer returns an error instead of throwing', async () => {
+  await withAgent([
+    { toolCalls: [{ name: 'ops_analyze', input: { evidenceId: 'e-1', action: 'filter' } }] },
+    { toolCalls: [{ name: 'StructuredOutput', input: report }] },
+  ], async agent => {
+    // 不传 analyze：工具已注册但该会话没有回调，应返回 isError 让模型知道不可用
+    await agent.run({ prompt: 'q', collect: async () => '', signal: new AbortController().signal, cwd: os.tmpdir() });
+  });
 });
 
 test('report JSON is read from fenced or annotated replies', () => {

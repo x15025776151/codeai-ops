@@ -59,7 +59,7 @@ test('resolveRepository matches id and unique name and requires repoId for multi
 
 test('repo collector rejects omitted repoId only when multiple repositories exist', async () => {
   const single: Project = { id: 'p', name: 'p', resources: [], repositories: [{ id: 'r1', name: 'order-service', path: '/missing-repo' }] };
-  const result = await repoCollector.collect(single, { operation: 'repo_read', argument: 'src/app.ts' }, { get: async () => '', set: async () => undefined, delete: async () => undefined }, new AbortController().signal).catch(error => `failed: ${(error as Error).message}`);
+  const result = String(await repoCollector.collect(single, { operation: 'repo_read', argument: 'src/app.ts' }, { get: async () => '', set: async () => undefined, delete: async () => undefined }, new AbortController().signal).catch(error => `failed: ${(error as Error).message}`));
   // 单仓省略 repoId 会进入 readSource（仓库路径不存在时报 git 错误，而不是 repoId 错误）
   assert.doesNotMatch(result, /repoId is required/);
   const multi: Project = { ...single, repositories: [...single.repositories, { id: 'r2', name: 'payment-service', path: '/missing-repo-2' }] };

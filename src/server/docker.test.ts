@@ -371,10 +371,10 @@ test('docker collector dispatches docker_status and docker_read', async () => {
     const project: Project = { id: 'p', name: 'p', repositories: [], resources: [resource, ssh] };
     assert.equal(dockerCollector.supports(resource), true);
     assert.equal(dockerCollector.supports(ssh), false);
-    const status = JSON.parse(await dockerCollector.collect(project, { operation: 'docker_status', resourceId: resource.id }, secrets, AbortSignal.timeout(5000))) as { reachable: boolean; containersTotal: number };
+    const status = JSON.parse(String(await dockerCollector.collect(project, { operation: 'docker_status', resourceId: resource.id }, secrets, AbortSignal.timeout(5000)))) as { reachable: boolean; containersTotal: number };
     assert.equal(status.reachable, true);
     assert.equal(status.containersTotal, 1);
-    const containers = JSON.parse(await dockerCollector.collect(project, { operation: 'docker_read', resourceId: resource.id, argument: 'containers' }, secrets, AbortSignal.timeout(5000))) as { total: number };
+    const containers = JSON.parse(String(await dockerCollector.collect(project, { operation: 'docker_read', resourceId: resource.id, argument: 'containers' }, secrets, AbortSignal.timeout(5000)))) as { total: number };
     assert.equal(containers.total, 1);
     await assert.rejects(dockerCollector.collect(project, { operation: 'docker_status', resourceId: resource.id, argument: 'x' }, secrets, AbortSignal.timeout(5000)), /takes no argument/);
     await assert.rejects(dockerCollector.collect(project, { operation: 'docker_read', resourceId: ssh.id, argument: 'containers' }, secrets, AbortSignal.timeout(5000)), /does not belong to this project/);

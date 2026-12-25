@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Project, Report, Run, Resource, ToolInput } from '../shared/contracts.js';
+import type { Project, Report, ResultTable, Run, Resource, ToolInput } from '../shared/contracts.js';
 import { toolInput } from '../shared/contracts.js';
 import { appendEvent, classifyDiagnosisError, diagnose, restoreConversation } from './diagnosis.js';
 import type { DiagnosticAgentPort } from './agent.js';
@@ -780,4 +780,127 @@ test('no context_truncated event when prior conversation fits the budget', async
   const agent: DiagnosticAgentPort = { engine: 'test', async run() { return JSON.stringify(report); } };
   await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); }, '继续', true);
   assert.equal(run.events.filter(event => event.type === 'context_truncated').length, 0);
+});
+
+
+/** 假 Grafana：/api/ds/query 返回两条 series，时间点部分重叠以验证对齐。 */
+function fakeGrafanaServer() {
+  const server = createServer((req, res) => {
+    if (req.url?.startsWith('/api/ds/query')) {
+      req.resume();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ results: { A: { frames: [
+        { schema: { fields: [{ name: 'Time', type: 'time' }, { name: 'p99', type: 'number' }] }, data: { values: [[1, 3], [10, 30]] } },
+        { schema: { fields: [{ name: 'Time', type: 'time' }, { name: 'errors', type: 'number' }] }, data: { values: [[1, 2], [1, 2]] } },
+      ] } } }));
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  return server;
+}
+
+test('grafana_query evidence keeps a result table and evidence_read pages it by id', async () => {
+  const server = fakeGrafanaServer();
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing test address');
+    const grafana: Resource = {
+      id: 'graf-1', kind: 'grafana', name: 'grafana', environment: 'default', baseUrl: `http://127.0.0.1:${address.port}`,
+      auth: 'none', allowedDashboards: [], allowedDatasources: ['*'],
+    };
+    const run = createRun();
+    let first = '';
+    let second = '';
+    const agent: DiagnosticAgentPort = { engine: 'test', async run({ collect }) {
+      first = await collect({ operation: 'grafana_query', resourceId: 'graf-1', datasourceUid: 'prom', expr: 'up' });
+      const { id } = JSON.parse(first) as { id: string };
+      second = await collect({ operation: 'evidence_read', evidenceId: id, columns: ['errors'] });
+      return JSON.stringify(report);
+    } };
+    const status = await diagnose(run, { ...project, resources: [grafana] }, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+    assert.equal(status, 'completed');
+    const firstEvidence = JSON.parse(first) as { id: string; operation: string; table: ResultTable; excerpt: string };
+    assert.equal(firstEvidence.operation, 'grafana_query');
+    assert.deepEqual(firstEvidence.table.columns.map(column => column.name), ['time', 'p99', 'errors']);
+    // 时间点 1、2、3 对齐成 3 行；p99 在 t=2 缺失、errors 在 t=3 缺失，都填 null
+    assert.deepEqual(firstEvidence.table.rows, [[1, 10, 1], [2, null, 2], [3, 30, null]]);
+    assert.match(firstEvidence.excerpt, /"columns":\["time","p99","errors"\]/);
+    assert.match(firstEvidence.excerpt, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/, 'time column is rendered as ISO string');
+    assert.ok(run.events.some(event => event.type === 'evidence' && event.evidence.table?.rows.length === 3), 'evidence event carries the table');
+    const page = JSON.parse(second) as { operation: string; table: ResultTable };
+    assert.equal(page.operation, 'evidence_read');
+    assert.deepEqual(page.table.columns, [{ name: 'errors', type: 'number' }]);
+    assert.deepEqual(page.table.rows, [[1], [2], [null]]);
+    assert.equal(page.table.truncated, false);
+    assert.match(page.table.note!, /rows 0-3 of 3/);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test('evidence_read on an evidence without a table returns an actionable error', async () => {
+  const run = createRun();
+  let second = '';
+  const agent: DiagnosticAgentPort = { engine: 'test', async run({ collect }) {
+    // inventory 是本地分支且返回普通对象（非 ResultTable），其证据没有 table
+    const first = await collect({ operation: 'inventory' });
+    const { id } = JSON.parse(first) as { id: string };
+    second = await collect({ operation: 'evidence_read', evidenceId: id });
+    return JSON.stringify(report);
+  } };
+  const status = await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  assert.equal(status, 'completed');
+  assert.match(second, /^Collection failed for evidence_read: .*没有结构化结果表/);
+  assert.ok(run.events.some(event => event.type === 'tool_error' && event.operation === 'evidence_read'));
+});
+
+test('analyze callback transforms a previous result table and registers an analyze evidence that inherits resourceId', async () => {
+  const server = fakeGrafanaServer();
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing test address');
+    const grafana: Resource = {
+      id: 'graf-1', kind: 'grafana', name: 'grafana', environment: 'default', baseUrl: `http://127.0.0.1:${address.port}`,
+      auth: 'none', allowedDashboards: [], allowedDatasources: ['*'],
+    };
+    const run = createRun();
+    let analyzed = '';
+    const agent: DiagnosticAgentPort = { engine: 'test', async run({ collect, analyze }) {
+      const first = JSON.parse(await collect({ operation: 'grafana_query', resourceId: 'graf-1', datasourceUid: 'prom', expr: 'up' })) as { id: string };
+      assert.ok(analyze, 'diagnosis must inject the analyze callback');
+      analyzed = await analyze!({ evidenceId: first.id, action: 'aggregate', metrics: [{ fn: 'count' }, { fn: 'max', column: 'p99' }] });
+      return JSON.stringify(report);
+    } };
+    const status = await diagnose(run, { ...project, resources: [grafana] }, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+    assert.equal(status, 'completed');
+    const result = JSON.parse(analyzed) as { id: string; operation: string; resourceId?: string; table: ResultTable };
+    assert.equal(result.operation, 'analyze');
+    assert.equal(result.resourceId, 'graf-1', 'analyze evidence inherits the source resourceId');
+    assert.deepEqual(result.table.columns.map(column => column.name), ['count_rows0', 'max_p99']);
+    assert.deepEqual(result.table.rows, [[3, 30]]);
+    const starts = run.events.filter(event => event.type === 'tool_start' && event.operation === 'analyze');
+    assert.equal(starts.length, 1);
+    assert.ok(run.events.some(event => event.type === 'evidence' && event.evidence.id === result.id && event.evidence.table), 'analyze evidence is registered in run events');
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test('analyze callback reports invalid input and unknown evidence without failing the turn', async () => {
+  const run = createRun();
+  const replies: string[] = [];
+  const agent: DiagnosticAgentPort = { engine: 'test', async run({ collect, analyze }) {
+    await collect({ operation: 'inventory' });
+    replies.push(await analyze!({ evidenceId: '00000000-0000-4000-8000-000000000000', action: 'filter' }));
+    replies.push(await analyze!({ evidenceId: '00000000-0000-4000-8000-000000000000', action: 'explode' as never }));
+    return JSON.stringify(report);
+  } };
+  const status = await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  assert.equal(status, 'completed');
+  assert.match(replies[0], /^Analysis failed: .*没有 id 为/);
+  assert.match(replies[1], /^Invalid analyze input:/);
+  assert.equal(run.events.filter(event => event.type === 'tool_error' && event.operation === 'analyze').length, 2);
 });

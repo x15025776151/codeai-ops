@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RUN_MODES, TOOL_OPERATIONS, resourceInput, type Resource } from '../shared/contracts.js';
+import { ANALYZE_ACTIONS, ANALYZE_INPUT_JSON_SCHEMA, ANALYZE_TOOL_NAME, RUN_MODES, TOOL_OPERATIONS, evidenceOperation, resourceInput, type Resource } from '../shared/contracts.js';
 import { RUNTIME_PROVIDER_IDS, RUNTIME_PROVIDERS } from '../shared/runtime.js';
 import { dockerReadActionNames } from '../shared/docker.js';
 import { k8sReadActionNames } from '../shared/kubernetes.js';
@@ -43,10 +43,23 @@ test('every resource kind module is complete', () => {
   }
 });
 
-test('collectors cover every tool operation exactly once', () => {
+test('collectors cover every tool operation exactly once (inventory and evidence_read are host-local branches)', () => {
   const operations = COLLECTORS.flatMap(collector => collector.operations);
   assert.equal(new Set(operations).size, operations.length);
-  assert.deepEqual([...operations, 'inventory'].sort(), [...TOOL_OPERATIONS].sort());
+  assert.deepEqual([...operations, 'inventory', 'evidence_read'].sort(), [...TOOL_OPERATIONS].sort());
+});
+
+test('analyze tool contract is exported from zod and covers filter, aggregate and compare', () => {
+  assert.deepEqual([...ANALYZE_ACTIONS], ['filter', 'aggregate', 'compare']);
+  const analyzeProperties = ANALYZE_INPUT_JSON_SCHEMA.properties as Record<string, unknown>;
+  assert.ok(analyzeProperties.evidenceId, 'analyze schema exposes evidenceId');
+  assert.equal(ANALYZE_TOOL_NAME, 'mcp__ops_diagnostic__analyze');
+  // 不走 toolInput 校验，但必须出现在证据操作集合里，才能被 report 的 evidenceIds 引用链覆盖
+  assert.ok((evidenceOperation.options as readonly string[]).includes('analyze'));
+  assert.ok(!(TOOL_OPERATIONS as readonly string[]).includes('analyze'), 'analyze must not be a collect operation');
+  // sql / grafana 产出结果表，必须在模型可见的工具描述里说明可被 analyze 复用
+  assert.match(COLLECTORS.find(collector => collector.id === 'sql')!.describeTool(), /evidence_read paging and analyze/);
+  assert.match(COLLECTORS.find(collector => collector.id === 'grafana')!.describeTool(), /analyze tool/);
 });
 
 test('collectors have unique ids and descriptions', () => {

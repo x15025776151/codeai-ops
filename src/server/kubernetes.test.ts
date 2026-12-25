@@ -188,7 +188,7 @@ test('k8s_status counts namespaces and abnormal pods through the collector secre
     const project: Project = { id: 'p', name: 'p', repositories: [{ id: 'r', name: 'r', path: '/repo' }], resources: [resource] };
     assert.equal(findRemoteCollector(resource, 'k8s_read')?.id, 'kubernetes');
     const secrets = { get: async (id: string) => id === 'k8s' ? 'test-token' : '', set: async () => undefined, delete: async () => undefined };
-    const status = JSON.parse(await kubernetesCollector.collect(project, { operation: 'k8s_status', resourceId: 'k8s' }, secrets, AbortSignal.timeout(5000)));
+    const status = JSON.parse(String(await kubernetesCollector.collect(project, { operation: 'k8s_status', resourceId: 'k8s' }, secrets, AbortSignal.timeout(5000))));
     assert.equal(status.reachable, true);
     assert.equal(status.namespace, 'shop');
     assert.equal(status.namespacesCount, 2);
@@ -317,7 +317,7 @@ test('workloads filter scopes pods, deployments, events, metrics and pod actions
     const resource: Resource = { id: 'k8s', kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port, api: 'dashboard', scheme: 'http', basePath: '', namespace: 'shop', workloads: ['web'], logFiles: [], environment: 'default' };
     const project: Project = { id: 'p', name: 'p', repositories: [{ id: 'r', name: 'r', path: '/repo' }], resources: [resource] };
     const secrets = { get: async () => 'test-token', set: async () => undefined, delete: async () => undefined };
-    const status = JSON.parse(await kubernetesCollector.collect(project, { operation: 'k8s_status', resourceId: 'k8s' }, secrets, AbortSignal.timeout(5000)));
+    const status = JSON.parse(String(await kubernetesCollector.collect(project, { operation: 'k8s_status', resourceId: 'k8s' }, secrets, AbortSignal.timeout(5000))));
     assert.deepEqual(status.workloads, ['web']);
     assert.equal(status.namespacePodsTotal, 4);
     assert.deepEqual(status.pods, { total: 2, abnormal: 1 });
@@ -670,7 +670,7 @@ test('kubernetes collector forwards the api type and logFiles to the exec path',
     const resource: Resource = { id: 'k8s', kind: 'kubernetes', name: 'cluster', host: '127.0.0.1', port, api: 'apiserver', scheme: 'http', basePath: '', namespace: 'shop', workloads: ['web'], logFiles: ['/var/log/app'], environment: 'default' };
     const project: Project = { id: 'p', name: 'p', repositories: [{ id: 'r', name: 'r', path: '/repo' }], resources: [resource] };
     const secrets = { get: async () => 'test-token', set: async () => undefined, delete: async () => undefined };
-    const result = JSON.parse(await kubernetesCollector.collect(project, { operation: 'k8s_read', resourceId: 'k8s', argument: 'filelogs web-1 app /var/log/app/app.log' }, secrets, AbortSignal.timeout(5000)));
+    const result = JSON.parse(String(await kubernetesCollector.collect(project, { operation: 'k8s_read', resourceId: 'k8s', argument: 'filelogs web-1 app /var/log/app/app.log' }, secrets, AbortSignal.timeout(5000))));
     assert.equal(result.log, 'file log line\n');
     assert.match(execUrl, /^\/api\/v1\/namespaces\/shop\/pods\/web-1\/exec\?/);
   });

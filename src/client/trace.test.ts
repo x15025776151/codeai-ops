@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DiagnosticEvent } from '../shared/contracts.js';
-import { buildTrace, groupTrace, formatDuration, contextUsage, formatTokens } from './trace.js';
+import { buildTrace, groupTrace, formatDuration, contextUsage, formatTokens, operationMeta } from './trace.js';
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
 
@@ -121,4 +121,29 @@ test('category filter keeps notes and drops rows from other categories', () => {
   assert.equal(onlyDb.length, 2);
   assert.ok(onlyDb.some(row => row.kind === 'note'));
   assert.ok(onlyDb.some(row => row.kind === 'action' && row.operation === 'sql_query'));
+});
+
+test('evidence rows render the excerpt only and never need the result table payload', () => {
+  const events: DiagnosticEvent[] = [
+    { type: 'tool_start', seq: 1, at: '2026-12-25T00:00:00.000Z', callId: 'c-1', operation: 'sql_query', resourceId: 'db-1', argument: 'SELECT 1' },
+    {
+      type: 'evidence', seq: 2, at: '2026-12-25T00:00:01.000Z', callId: 'c-1',
+      evidence: {
+        id: 'e-1', operation: 'sql_query', resourceId: 'db-1', at: '2026-12-25T00:00:01.000Z', excerpt: '{"columns":["id"],"rows":[[1]]}',
+        table: { columns: [{ name: 'id', type: 'number' }], rows: Array.from({ length: 2000 }, () => [1]), truncated: false },
+      },
+    },
+  ];
+  const items = buildTrace(events, false);
+  const row = items.find(item => item.kind === 'action')!;
+  assert.equal(row.kind, 'action');
+  if (row.kind !== 'action') return;
+  assert.equal(row.detail, '{"columns":["id"],"rows":[[1]]}');
+  assert.equal(row.status, 'done');
+  // 同样的 events 在 SSE 侧已被 leanEvent 剥离 table；前端无论收到哪种形态都只读 excerpt
+  const stripped = events.map(event => event.type === 'evidence' ? { ...event, evidence: { id: event.evidence.id, operation: event.evidence.operation, at: event.evidence.at, excerpt: event.evidence.excerpt } } : event) as DiagnosticEvent[];
+  const strippedRow = buildTrace(stripped, false).find(item => item.kind === 'action')!;
+  assert.equal(strippedRow.kind === 'action' ? strippedRow.detail : '', row.detail);
+  // analyze 操作（非 collect 操作名）也能映射到可读的元信息，不会在时间线里崩掉
+  assert.equal(typeof operationMeta('analyze').category, 'string');
 });

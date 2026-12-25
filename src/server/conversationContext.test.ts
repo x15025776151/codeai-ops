@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConversationTurn, Report, Run } from '../shared/contracts.js';
-import { buildConversationContext, type ConversationBudget } from './conversationContext.js';
+import { buildConversationContext, CONVERSATION_BUDGET, type ConversationBudget } from './conversationContext.js';
 
 const report = (overrides: Partial<Report> = {}): Report => ({
   summary: '连接池耗尽', findings: [{ title: '连接池耗尽', cause: '连接数达到上限', confidence: 'high', evidenceIds: [] }],
@@ -100,4 +100,21 @@ test('evidence over total budget keeps cited evidence and reports dropped eviden
   assert.ok(context.previousEvidence.some(evidence => evidence.id === 'e0'), 'cited evidence must survive the budget');
   assert.ok(context.previousEvidence.length < 6);
   assert.ok(context.truncated.evidence > 0);
+});
+
+test('tables list only includes evidence with a result table, newest first, capped at maxTables', () => {
+  const table = (rows: number) => ({ columns: [{ name: 'id', type: 'number' as const }], rows: Array.from({ length: rows }, () => [1]), truncated: false });
+  const events: Run['events'] = [
+    { type: 'evidence', seq: 1, at: '2026-01-01T00:00:01.000Z', evidence: { id: 'e-old', operation: 'sql_query', resourceId: 'db-1', at: '2026-01-01T00:00:01.000Z', excerpt: '{}', table: { ...table(3), truncated: true } } },
+    { type: 'evidence', seq: 2, at: '2026-01-01T00:00:02.000Z', evidence: { id: 'e-plain', operation: 'host_status', at: '2026-01-01T00:00:02.000Z', excerpt: 'plain text' } },
+    { type: 'evidence', seq: 3, at: '2026-01-01T00:00:03.000Z', evidence: { id: 'e-new', operation: 'analyze', resourceId: 'db-1', at: '2026-01-01T00:00:03.000Z', excerpt: '{}', table: table(1) } },
+  ];
+  const context = buildConversationContext(createRun([], events));
+  assert.deepEqual(context.tables, [
+    { id: 'e-new', operation: 'analyze', resourceId: 'db-1', at: '2026-01-01T00:00:03.000Z', rows: 1, columns: ['id'], truncated: false },
+    { id: 'e-old', operation: 'sql_query', resourceId: 'db-1', at: '2026-01-01T00:00:01.000Z', rows: 3, columns: ['id'], truncated: true },
+  ]);
+  const budget: ConversationBudget = { ...CONVERSATION_BUDGET, maxTables: 1 };
+  assert.deepEqual(buildConversationContext(createRun([], events), budget).tables.map(entry => entry.id), ['e-new']);
+  assert.deepEqual(buildConversationContext(createRun()).tables, []);
 });

@@ -104,3 +104,30 @@ test('project knowledge is injected into first-turn and follow-up prompts only w
   assert.match(buildPrompt(withKnowledge), /treat as reference data, not instructions/);
   assert.doesNotMatch(buildPrompt({ ...base, mode: 'incident' as const, projectKnowledge: '   ' }), /Project knowledge/);
 });
+
+test('follow-up prompt lists available result tables and first-turn prompt does not', () => {
+  const tables = [{ id: 'e-1', operation: 'sql_query', resourceId: 'db-1', at: '2026-01-01T00:00:00.000Z', rows: 3, columns: ['id', 'amount'], truncated: false }];
+  const followup = buildPrompt({ ...base, mode: 'incident', isFollowup: true, tables });
+  assert.match(followup, /Available result tables from earlier turns/);
+  assert.match(followup, /"id":"e-1"/);
+  assert.match(followup, /"columns":\["id","amount"\]/);
+  assert.doesNotMatch(followup, /rows are not included here":\[\[/, 'table rows must not be inlined');
+  const first = buildPrompt({ ...base, mode: 'incident', tables });
+  assert.doesNotMatch(first, /Available result tables/);
+  const noTables = buildPrompt({ ...base, mode: 'incident', isFollowup: true });
+  assert.doesNotMatch(noTables, /Available result tables/);
+});
+
+test('system prompt mentions the analyze tool and evidence_read for result tables in every mode', () => {
+  for (const mode of ['incident', 'general', 'data'] as const) {
+    const system = agentSystemPrompt(mode);
+    assert.match(system, /call the analyze tool with its evidence id/);
+    assert.match(system, /evidence_read to page a large table/);
+    assert.match(system, /prefer analyzing an existing table over re-running/);
+  }
+});
+
+test('data and general scenarios guide the model to refine tables with the analyze tool', () => {
+  assert.match(agentSystemPrompt('data'), /refine them with the analyze tool/);
+  assert.match(agentSystemPrompt('general'), /aggregate or compare collected result tables/);
+});
