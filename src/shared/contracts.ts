@@ -177,10 +177,53 @@ export const runFollowupInput = z.object({
   retryTurnId: z.string().trim().min(1).max(120).optional(),
 }).strict().refine(value => value.message !== undefined || value.retryTurnId !== undefined, { message: 'Enter a follow-up message' });
 export const REDIS_READ_COMMANDS = ['SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'GET', 'MGET', 'GETRANGE', 'TYPE', 'TTL', 'PTTL', 'STRLEN', 'EXISTS', 'HGET', 'HMGET', 'HLEN', 'LLEN', 'LRANGE', 'SCARD', 'SISMEMBER', 'ZCARD', 'ZSCORE', 'ZRANGE', 'XLEN', 'XRANGE', 'SLOWLOG', 'DBSIZE', 'MEMORY'] as const;
-export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'repo_symbols', 'repo_trace', 'repo_architecture', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'docker_status', 'docker_read', 'http_doc', 'http_call', 'grafana_status', 'grafana_read', 'grafana_query'] as const;
+export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'repo_symbols', 'repo_trace', 'repo_architecture', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'docker_status', 'docker_read', 'http_doc', 'http_call', 'grafana_status', 'grafana_read', 'grafana_query', 'evidence_read'] as const;
+/** 证据可来自 collect 的任一操作，或宿主侧的分析工具（analyze 不进入 toolInput 校验）。 */
+export const evidenceOperation = z.enum([...TOOL_OPERATIONS, 'analyze']);
+export type EvidenceOperation = z.infer<typeof evidenceOperation>;
+/** 完整结果表的持久化预算：超出按行二分裁剪并标记 truncated。 */
+export const EVIDENCE_TABLE_MAX_BYTES = 256 * 1024;
+const resultCell = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+export const resultColumn = z.object({
+  name: z.string().min(1).max(200),
+  type: z.enum(['string', 'number', 'boolean', 'time', 'null']),
+}).strict();
+export type ResultColumn = z.infer<typeof resultColumn>;
+/** 结构化结果表：采集器 / 分析工具返回后由诊断层分阶为 excerpt（给模型）与完整 table（留宿主）。 */
+export const resultTable = z.object({
+  columns: z.array(resultColumn).min(1).max(64),
+  rows: z.array(z.array(resultCell).max(64)).max(5000),
+  truncated: z.boolean(),
+  note: z.string().max(1000).optional(),
+}).strict();
+export type ResultTable = z.infer<typeof resultTable>;
+export const ANALYZE_ACTIONS = ['filter', 'aggregate', 'compare'] as const;
+export type AnalyzeAction = typeof ANALYZE_ACTIONS[number];
+const analyzeColumn = z.string().min(1).max(200);
+export const analyzeFilter = z.object({
+  field: analyzeColumn,
+  op: z.enum(['=', '!=', '>', '>=', '<', '<=', 'contains', 'notContains', 'in', 'isNull', 'notNull']),
+  value: z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.string())]).optional(),
+}).strict();
+export const analyzeMetric = z.object({
+  column: analyzeColumn.optional(),
+  fn: z.enum(['count', 'sum', 'avg', 'min', 'max', 'p50', 'p90', 'p99']),
+  as: z.string().min(1).max(200).optional(),
+}).strict();
+/** 分析工具入参：对某条已有结果表证据做一次纯函数变换（filter → aggregate → orderBy → limit）。 */
+export const analyzeInput = z.object({
+  evidenceId: z.uuid().describe('Evidence id of a result table returned by a previous collect or analyze call'),
+  action: z.enum(ANALYZE_ACTIONS),
+  filters: z.array(analyzeFilter).max(20).optional(),
+  groupBy: z.array(analyzeColumn).max(8).optional(),
+  metrics: z.array(analyzeMetric).max(12).optional(),
+  orderBy: z.array(z.object({ column: analyzeColumn, direction: z.enum(['asc', 'desc']) }).strict()).max(3).optional(),
+  limit: z.number().int().min(1).max(5000).default(500),
+}).strict();
+export type AnalyzeInput = z.input<typeof analyzeInput>;
 export const HOST_READ_RECIPES = ['processes', 'sockets', 'disk', 'memory', 'load', 'sysinfo', 'systemd_status', 'journal', 'docker_ps', 'docker_stats', 'docker_logs', 'http_probe', 'list_logs', 'tail_log', 'grep_log', 'journal_grep', 'docker_grep_logs', 'npu_smi'] as const;
 export const DATABASE_READ_SECTIONS = ['slow_queries', 'locks', 'activity', 'tables', 'indexes', 'transactions'] as const;
-export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(), repoId: z.string().trim().min(1).max(120).describe('Repository id or unique repository name from inventory; omit when only one repository is configured').optional(), argument: z.string().max(2048).optional(), pathGlob: z.string().trim().max(300).describe('Optional path glob filter for repo_search (e.g. relay/**/*.go)').optional(), regex: z.boolean().describe('For repo_search: treat argument as an extended regular expression').optional(), contextLines: z.number().int().min(0).max(3).describe('For repo_search: context lines around each match (0-3, default 0)').optional(), direction: z.enum(['inbound', 'outbound', 'both']).describe('For repo_trace: call graph direction (default both)').optional(), depth: z.number().int().min(1).max(5).describe('For repo_trace: call chain depth 1-5 (default 2)').optional(), listDepth: z.number().int().min(1).max(3).describe('For repo_list: directory tree depth 1-3 (default 1)').optional(), aspect: z.enum(['overview', 'structure', 'file_tree', 'routes', 'hotspots', 'clusters']).describe('For repo_architecture: focused view (default overview)').optional(), method: z.enum(HTTP_METHODS).describe('For http_call: HTTP method; must be listed in the http resource allowedMethods').optional(), path: z.string().trim().max(1024).describe('For http_call: request path starting with / without query string; must match allowedPaths when configured').optional(), query: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number(), z.boolean()]))])).describe('For http_call: query parameters; array values repeat the key').optional(), body: z.record(z.string(), z.unknown()).describe('For http_call: JSON body (POST only)').optional(), dashboardUid: z.string().trim().max(120).describe('For grafana_read/grafana_query: dashboard uid from grafana_status').optional(), panelId: z.number().int().min(0).max(1_000_000).describe('For grafana_query: panel id from grafana_read; reuses that panel\'s configured query').optional(), datasourceUid: z.string().trim().max(120).describe('For grafana_query custom expression: concrete datasource uid').optional(), expr: z.string().trim().max(2048).describe('For grafana_query custom expression: PromQL expression; must not contain dashboard template variables').optional(), timeRangeMinutes: z.number().int().min(1).max(10_080).describe('For grafana_query relative time: window length in minutes (default 60, max 10080)').optional(), offsetMinutes: z.number().int().min(0).max(10_080).describe('For grafana_query relative time: how many minutes before now the window ends (default 0)').optional(), from: z.string().trim().max(64).describe('For grafana_query absolute time: ISO-8601 start with explicit timezone, e.g. 2026-12-25T10:00:00Z').optional(), to: z.string().trim().max(64).describe('For grafana_query absolute time: ISO-8601 end with explicit timezone; mutually exclusive with offsetMinutes/timeRangeMinutes').optional() }).strict();
+export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(), repoId: z.string().trim().min(1).max(120).describe('Repository id or unique repository name from inventory; omit when only one repository is configured').optional(), argument: z.string().max(2048).optional(), pathGlob: z.string().trim().max(300).describe('Optional path glob filter for repo_search (e.g. relay/**/*.go)').optional(), regex: z.boolean().describe('For repo_search: treat argument as an extended regular expression').optional(), contextLines: z.number().int().min(0).max(3).describe('For repo_search: context lines around each match (0-3, default 0)').optional(), direction: z.enum(['inbound', 'outbound', 'both']).describe('For repo_trace: call graph direction (default both)').optional(), depth: z.number().int().min(1).max(5).describe('For repo_trace: call chain depth 1-5 (default 2)').optional(), listDepth: z.number().int().min(1).max(3).describe('For repo_list: directory tree depth 1-3 (default 1)').optional(), aspect: z.enum(['overview', 'structure', 'file_tree', 'routes', 'hotspots', 'clusters']).describe('For repo_architecture: focused view (default overview)').optional(), method: z.enum(HTTP_METHODS).describe('For http_call: HTTP method; must be listed in the http resource allowedMethods').optional(), path: z.string().trim().max(1024).describe('For http_call: request path starting with / without query string; must match allowedPaths when configured').optional(), query: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number(), z.boolean()]))])).describe('For http_call: query parameters; array values repeat the key').optional(), body: z.record(z.string(), z.unknown()).describe('For http_call: JSON body (POST only)').optional(), dashboardUid: z.string().trim().max(120).describe('For grafana_read/grafana_query: dashboard uid from grafana_status').optional(), panelId: z.number().int().min(0).max(1_000_000).describe('For grafana_query: panel id from grafana_read; reuses that panel\'s configured query').optional(), datasourceUid: z.string().trim().max(120).describe('For grafana_query custom expression: concrete datasource uid').optional(), expr: z.string().trim().max(2048).describe('For grafana_query custom expression: PromQL expression; must not contain dashboard template variables').optional(), timeRangeMinutes: z.number().int().min(1).max(10_080).describe('For grafana_query relative time: window length in minutes (default 60, max 10080)').optional(), offsetMinutes: z.number().int().min(0).max(10_080).describe('For grafana_query relative time: how many minutes before now the window ends (default 0)').optional(), from: z.string().trim().max(64).describe('For grafana_query absolute time: ISO-8601 start with explicit timezone, e.g. 2026-12-25T10:00:00Z').optional(), to: z.string().trim().max(64).describe('For grafana_query absolute time: ISO-8601 end with explicit timezone; mutually exclusive with offsetMinutes/timeRangeMinutes').optional(), evidenceId: z.string().trim().min(1).max(120).describe('For evidence_read: evidence id returned by a previous collect or analyze call').optional(), offset: z.number().int().min(0).max(1_000_000).describe('For evidence_read: row offset (default 0); page size is 200').optional(), columns: z.array(z.string().trim().min(1).max(200)).max(64).describe('For evidence_read: optional column selection by name').optional() }).strict();
 /** 结构化输出的字段定义（zod 单一源），reportSchema 与其严格版输出契约共用。 */
 const findingFields = { title: z.string().max(200), cause: z.string().max(1800), confidence: z.enum(['low', 'medium', 'high']), evidenceIds: z.array(z.uuid()).max(24) };
 const findingOutputSchema = z.object(findingFields);
@@ -206,10 +249,13 @@ const jsonSchemaOf = (schema: z.ZodType) => {
 };
 /** 由 zod 契约导出的模型工具入参 JSON Schema（CodeAI 引擎使用）。 */
 export const TOOL_INPUT_JSON_SCHEMA = jsonSchemaOf(toolInput);
+/** 由 analyzeInput 导出的分析工具入参 JSON Schema（CodeAI 引擎使用）。 */
+export const ANALYZE_INPUT_JSON_SCHEMA = jsonSchemaOf(analyzeInput);
 /** 由 reportOutputSchema 导出的 StructuredOutput JSON Schema（CodeAI 引擎使用）。 */
 export const REPORT_OUTPUT_JSON_SCHEMA = jsonSchemaOf(reportOutputSchema);
 export type ChangeDraft = z.infer<typeof changeDraftSchema>;
 export const TOOL_NAME = 'mcp__ops_diagnostic__collect';
+export const ANALYZE_TOOL_NAME = 'mcp__ops_diagnostic__analyze';
 export type ToolInput = z.infer<typeof toolInput>;
 export type Resource = z.infer<typeof resourceInput> & { id: string; enabled?: boolean };
 export type Repository = z.infer<typeof repositoryInput> & { id: string; enabled?: boolean };
@@ -227,13 +273,13 @@ export type UsageSnapshot = { inputTokens: number; outputTokens: number; cacheRe
 export type UsageTotals = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 export type TurnStatus = 'pending' | 'completed' | 'failed' | 'cancelled';
 export type ConversationTurn = { id: string; role: 'user' | 'assistant'; content: string; at: string; status?: TurnStatus; error?: string; report?: Report };
-export type Evidence = { id: string; resourceId?: string; operation: ToolInput['operation']; at: string; excerpt: string };
+export type Evidence = { id: string; resourceId?: string; operation: EvidenceOperation; at: string; excerpt: string; table?: ResultTable };
 export type RunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 export const ERROR_CATEGORIES = ['auth', 'network', 'timeout', 'parse', 'engine', 'unknown'] as const;
 export type ErrorCategory = typeof ERROR_CATEGORIES[number];
 export type DiagnosticEvent = { seq: number; at: string } & (
   { type: 'state'; status: RunStatus } |
-  { type: 'tool_start'; callId: string; operation: ToolInput['operation']; resourceId?: string; argument?: string } |
+  { type: 'tool_start'; callId: string; operation: EvidenceOperation; resourceId?: string; argument?: string } |
   { type: 'evidence'; callId?: string; evidence: Evidence } |
   { type: 'text'; text: string } | { type: 'error'; message: string; category?: ErrorCategory } |
   { type: 'tool_error'; callId?: string; operation: string; resourceId?: string; message: string } |

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ToolInput } from '../../shared/contracts.js';
-import { findTemplateVariables, normalizeFrames, resolveRange } from './grafana.js';
+import { findTemplateVariables, normalizeFrames, resolveRange, seriesToTable } from './grafana.js';
 
 test('normalizeFrames maps a time+value frame into named points', () => {
   const result = normalizeFrames({
@@ -95,4 +95,21 @@ test('resolveRange rejects mixing absolute and relative time parameters', () => 
     () => resolveRange({ operation: 'grafana_query', from: '2026-12-01T00:00:00Z', to: '2026-12-01T01:00:00Z', timeRangeMinutes: 30 } as ToolInput),
     /不能同时使用/,
   );
+});
+
+test('seriesToTable aligns series on a shared time column and fills gaps with null', () => {
+  const table = seriesToTable([
+    { name: 'p99', points: [[1, 10], [3, 30]] },
+    { name: 'errors', points: [[1, 1], [2, 2]] },
+  ], true, 'range test');
+  assert.deepEqual(table.columns, [{ name: 'time', type: 'time' }, { name: 'p99', type: 'number' }, { name: 'errors', type: 'number' }]);
+  assert.deepEqual(table.rows, [[1, 10, 1], [2, null, 2], [3, 30, null]]);
+  assert.equal(table.truncated, true);
+  assert.equal(table.note, 'range test');
+});
+
+test('seriesToTable marks string-valued series and produces an empty-but-valid table for no series', () => {
+  const table = seriesToTable([{ name: 'version', points: [[1, 'v1']] }], false);
+  assert.deepEqual(table.columns[1], { name: 'version', type: 'string' });
+  assert.deepEqual(seriesToTable([], false), { columns: [{ name: 'time', type: 'time' }], rows: [], truncated: false });
 });

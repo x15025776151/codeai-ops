@@ -1,4 +1,4 @@
-import type { Project, Resource, ToolInput } from '../../shared/contracts.js';
+import type { EvidenceOperation, Project, Resource, ToolInput } from '../../shared/contracts.js';
 import { redisCollector } from './redis.js';
 import { repoCollector } from './repo.js';
 import { runtimeCollector } from './runtime.js';
@@ -19,9 +19,10 @@ export function findRemoteCollector(resource: Resource, operation: ToolInput['op
   return REMOTE_COLLECTORS.find(collector => collector.supports(resource) && collector.operations.includes(operation));
 }
 
-/** 采集器声明的证据字节预算；未声明返回 undefined，由调用方按默认值裁剪。 */
-export function evidenceLimitFor(operation: ToolInput['operation']): number | undefined {
-  return COLLECTORS.find(collector => collector.operations.includes(operation))?.evidenceMaxBytes;
+/** 采集器声明的证据字节预算；未声明返回 undefined（含 analyze 等非采集器操作），由调用方按默认值裁剪。 */
+export function evidenceLimitFor(operation: EvidenceOperation): number | undefined {
+  const collector = COLLECTORS.find(entry => entry.operations.includes(operation as ToolInput['operation']));
+  return collector?.evidenceMaxBytes;
 }
 
 export type ResourceResolution =

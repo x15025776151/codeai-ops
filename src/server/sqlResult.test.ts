@@ -10,29 +10,48 @@ test('boundedQuerySql pushes the row limit down only for PostgreSQL row queries'
   assert.equal(boundedQuerySql('mysql', 'SELECT * FROM orders'), 'SELECT * FROM orders');
 });
 
-test('boundSqlResult marks row overflow as truncated instead of dropping rows silently', () => {
+test('boundSqlResult returns a result table with inferred columns and matrix rows', () => {
+  const table = boundSqlResult([{ id: 1, name: 'a', ok: true, meta: null }]);
+  assert.deepEqual(table.columns, [
+    { name: 'id', type: 'number' },
+    { name: 'name', type: 'string' },
+    { name: 'ok', type: 'boolean' },
+    { name: 'meta', type: 'null' },
+  ]);
+  assert.deepEqual(table.rows, [[1, 'a', true, null]]);
+  assert.equal(table.truncated, false);
+  assert.match(table.note!, /15s per statement/);
+});
+
+test('boundSqlResult marks row overflow as truncated and records omittedRows in the note', () => {
   const rows = Array.from({ length: MAX_ROWS + 120 }, (_, index) => ({ id: index }));
-  const parsed = JSON.parse(boundSqlResult(rows)) as { rows: unknown[]; returned: number; truncated: boolean; omittedRows?: number; note: string };
-  assert.equal(parsed.returned, MAX_ROWS);
-  assert.equal(parsed.rows.length, MAX_ROWS);
-  assert.equal(parsed.truncated, true);
-  assert.equal(parsed.omittedRows, 120);
-  assert.match(parsed.note, /aggregation/i);
+  const table = boundSqlResult(rows);
+  assert.equal(table.rows.length, MAX_ROWS);
+  assert.equal(table.truncated, true);
+  assert.match(table.note!, /omittedRows=120/);
+  assert.match(table.note!, /aggregation/i);
 });
 
 test('boundSqlResult keeps small results intact and not flagged as truncated', () => {
-  const parsed = JSON.parse(boundSqlResult([{ count: 3 }])) as { rows: unknown[]; returned: number; truncated: boolean; omittedRows?: number };
-  assert.deepEqual(parsed.rows, [{ count: 3 }]);
-  assert.equal(parsed.truncated, false);
-  assert.equal(parsed.omittedRows, undefined);
+  const table = boundSqlResult([{ count: 3 }]);
+  assert.deepEqual(table.rows, [[3]]);
+  assert.equal(table.truncated, false);
+  assert.doesNotMatch(table.note!, /omittedRows/);
 });
 
-test('boundSqlResult trims rows to stay within the byte budget and keeps the JSON valid', () => {
-  const rows = Array.from({ length: MAX_ROWS }, (_, index) => ({ id: index, payload: 'x'.repeat(80) }));
-  const text = boundSqlResult(rows);
-  assert.ok(Buffer.byteLength(text) <= SQL_RESULT_MAX_BYTES, `result is ${Buffer.byteLength(text)} bytes`);
-  const parsed = JSON.parse(text) as { rows: unknown[]; returned: number; truncated: boolean; omittedRows?: number };
-  assert.equal(parsed.truncated, true);
-  assert.ok(parsed.rows.length > 0 && parsed.rows.length < rows.length);
-  assert.equal(parsed.omittedRows, rows.length - parsed.rows.length);
+test('boundSqlResult trims rows to stay within the byte budget and stays a valid table', () => {
+  // 500 行 × ~300 字节 ≈ 150KB，超过 48000 预算，必须触发按行二分。
+  const rows = Array.from({ length: MAX_ROWS }, (_, index) => ({ id: index, payload: 'x'.repeat(300) }));
+  const table = boundSqlResult(rows);
+  assert.ok(Buffer.byteLength(JSON.stringify(table)) <= SQL_RESULT_MAX_BYTES, `table is ${Buffer.byteLength(JSON.stringify(table))} bytes`);
+  assert.equal(table.truncated, true);
+  assert.ok(table.rows.length > 0 && table.rows.length < rows.length);
+  const omitted = Number(/omittedRows=(\d+)/.exec(table.note ?? '')?.[1]);
+  assert.equal(omitted, rows.length - table.rows.length);
+});
+
+test('boundSqlResult keeps one row when a single row exceeds the byte budget', () => {
+  const table = boundSqlResult([{ blob: 'z'.repeat(2000) }], 10);
+  assert.equal(table.rows.length, 1);
+  assert.equal(table.truncated, true);
 });
