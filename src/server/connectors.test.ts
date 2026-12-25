@@ -81,6 +81,17 @@ test('log guard hints at list_logs when path is not a regular file', () => {
   assert.match(command('log_tail', '/var/log/nginx/access.log'), /Use host_read list_logs to see configured log files that exist/);
 });
 
+test('host_read suggests recipes when given a path', () => {
+  assert.throws(() => command('host_read', '/data04/newapi/'), /takes a recipe name, not a path.*host_read list_logs.*log_tail/);
+});
+
+test('log_tail lists files when given a configured directory, grep_log still rejects it', () => {
+  const tail = command('log_tail', '/var/log/nginx');
+  assert.match(tail, /if \[ -d "\$r" \]; then echo 'directory listing; retry log_tail with a concrete file path/);
+  assert.match(tail, /find "\$r" -maxdepth 1 -type f/);
+  assert.doesNotMatch(command('host_read', 'grep_log /var/log/nginx error'), /\[ -d "\$r" \]/);
+});
+
 test('log configuration accepts files, directories and globs only', () => {
   const config = { kind: 'ssh', name: 'host', host: 'example.com', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}` };
   assert.ok(resourceInput.parse({ ...config, logs: ['/var/log/nginx/*.log', '/var/log/app/'] }));

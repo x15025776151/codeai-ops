@@ -3,6 +3,7 @@ import { openSsh, readCommand, SSH_COLLECTION_TIMEOUT_MS, type Host } from './co
 import type { Collector } from './types.js';
 
 const GLOB = /[*?]/;
+const PATH_LIKE = /^(?:\/|~\/|\.\.?\/)/;
 const UNIT_NAME = /^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,199}$/;
 const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const CONCRETE_LOG_PATH = /^\/[A-Za-z0-9_./-]+$/;
@@ -45,19 +46,24 @@ function requireLogEntry(host: Host, candidate: string) {
   return entry;
 }
 const LOG_NOT_REGULAR_FILE_HINT = '. Use host_read list_logs to see configured log files that exist, then retry with a concrete existing file path';
-function logFilePrelude(entry: string, candidate: string) {
+const LOG_DIR_LISTING_HINT = 'directory listing; retry log_tail with a concrete file path from this list (or host_read list_logs for all configured entries):';
+function logFilePrelude(entry: string, candidate: string, mode: 'tail' | 'grep' = 'grep') {
   const file = shellQuote(candidate);
+  const missing = `[ -f "$r" ] || { echo "not a regular file: $f${LOG_NOT_REGULAR_FILE_HINT}" >&2; exit 3; }; `;
+  const listing = mode === 'tail'
+    ? `if [ -d "$r" ]; then echo ${shellQuote(LOG_DIR_LISTING_HINT)}; find "$r" -maxdepth 1 -type f -print 2>/dev/null | sort -u | head -n 80 | cut -c 1-400; exit 0; fi; `
+    : '';
   if (!GLOB.test(entry) && entry === candidate) {
-    return `f=${file}; [ -f "$f" ] || { echo "not a regular file: $f${LOG_NOT_REGULAR_FILE_HINT}" >&2; exit 3; }; r="$f"; `;
+    return `f=${file}; r="$f"; ${listing}${missing}`;
   }
   const root = logStaticRoot(entry);
   const guard = root === '/'
     ? 'case "$r" in /*) ;; *) echo "log path outside configured root /" >&2; exit 4;; esac'
     : `case "$r" in ${shellQuote(root)}|${shellQuote(root)}/*) ;; *) echo "log path outside configured root ${root}" >&2; exit 4;; esac`;
-  return `f=${file}; r=$(readlink -f -- "$f" 2>/dev/null || printf '%s' "$f"); ${guard}; [ -f "$r" ] || { echo "not a regular file: $f${LOG_NOT_REGULAR_FILE_HINT}" >&2; exit 3; }; `;
+  return `f=${file}; r=$(readlink -f -- "$f" 2>/dev/null || printf '%s' "$f"); ${guard}; ${listing}${missing}`;
 }
 function tailCommand(entry: string, candidate: string) {
-  return `${logFilePrelude(entry, candidate)}tail -c 8192 -- "$r"`;
+  return `${logFilePrelude(entry, candidate, 'tail')}tail -c 8192 -- "$r"`;
 }
 function grepCommand(entry: string, candidate: string, pattern: string) {
   return `${logFilePrelude(entry, candidate)}LC_ALL=C grep -F -n -i -m 50 -- ${shellQuote(pattern)} "$r"; c=$?; [ "$c" -le 1 ] || exit "$c"`;
@@ -123,7 +129,11 @@ function hostReadCommand(host: Host, argument: string) {
       return `docker logs --tail 2000 --timestamps ${shellQuote(requireContainer(container))} 2>&1 | LC_ALL=C grep -F -i -- ${shellQuote(pattern)} | tail -n 50`;
     }
     case 'npu_smi': noTarget(); return "command -v npu-smi >/dev/null 2>&1 || { echo 'npu-smi not found on this host' >&2; exit 127; }; npu-smi info 2>&1 | head -n 200";
-    default: throw new Error(`Unknown host_read recipe "${recipe}". Recipes: ${HOST_READ_RECIPES.join(', ')}`);
+    default:
+      if (PATH_LIKE.test(recipe)) {
+        throw new Error(`host_read takes a recipe name, not a path: "${recipe}". To list existing log files use host_read list_logs; to read a configured log file use log_tail <path>; to inspect the host use host_status. Recipes: ${HOST_READ_RECIPES.join(', ')}`);
+      }
+      throw new Error(`Unknown host_read recipe "${recipe}". Recipes: ${HOST_READ_RECIPES.join(', ')}`);
   }
 }
 export function hostCommand(host: Host, input: ToolInput) {
@@ -145,7 +155,7 @@ export const sshCollector: Collector = {
   operations: ['host_status', 'log_tail', 'journal_tail', 'host_read'],
   supports: resource => resource.kind === 'ssh' || (resource.kind === 'docker' && Boolean(resource.ssh)),
   describe: () => 'On SSH hosts use host_read recipes for read-only inspection; log_tail only accepts concrete paths covered by configured log entries (use host_read list_logs to discover files). Use host_read grep_log <path> <pattern> to search a configured log file (literal, case-insensitive, max 50 matches), journal_grep <unit> <pattern> to search recent systemd journal lines, and docker_grep_logs <container> <pattern> to search recent container stdout/stderr lines. On an Ascend NPU host, host_read npu_smi reports NPU health, temperature, HBM usage and processes. A Docker resource with sshConfigured=true is the same machine as that SSH host: host_status and host_read on its resourceId inspect the Docker host itself (OS, memory, OOM killer, processes), while docker_read inspects its containers.',
-  describeTool: () => `host_status (resourceId=<SSH resource id from inventory>); host_read (resourceId=<SSH resource id from inventory>, argument="<recipe> [target]"); log_tail (resourceId=<SSH resource id from inventory>, argument=concrete path covered by a configured log entry); journal_tail (resourceId=<SSH resource id from inventory>, argument=configured systemd unit). host_read recipes: ${HOST_READ_RECIPES.join(', ')}. systemd_status/journal take a unit, docker_logs takes a container name, http_probe takes port[/path], tail_log takes a concrete log path, grep_log takes "<path> <literal pattern>", journal_grep takes "<unit> <literal pattern>", docker_grep_logs takes "<container> <literal pattern>", npu_smi takes no argument. grep recipes are literal, case-insensitive and return at most 50 matching lines. Configured log entries may be exact files, directories, or globs using * and ?; call host_read list_logs to discover concrete files. argument is plain tokens: no quotes, pipes, redirection, or writes. A failed collection returns the real exit code and stderr; correct the argument and retry.`,
+  describeTool: () => `host_status (resourceId=<SSH resource id from inventory>); host_read (resourceId=<SSH resource id from inventory>, argument="<recipe> [target]"); log_tail (resourceId=<SSH resource id from inventory>, argument=concrete path covered by a configured log entry); journal_tail (resourceId=<SSH resource id from inventory>, argument=configured systemd unit). host_read recipes: ${HOST_READ_RECIPES.join(', ')}. systemd_status/journal take a unit, docker_logs takes a container name, http_probe takes port[/path], tail_log takes a concrete log path, grep_log takes "<path> <literal pattern>", journal_grep takes "<unit> <literal pattern>", docker_grep_logs takes "<container> <literal pattern>", npu_smi takes no argument. grep recipes are literal, case-insensitive and return at most 50 matching lines. Configured log entries may be exact files, directories, or globs using * and ?; call host_read list_logs to discover concrete files. argument is plain tokens: no quotes, pipes, redirection, or writes; host_read argument starts with a recipe name and is never a file path. A failed collection returns the real exit code and stderr; correct the argument and retry.`,
   async collect(project, input, secrets, parent) {
     const resource = project.resources.find(entry => entry.id === input.resourceId);
     const host = !resource ? undefined : resource.kind === 'ssh' ? resource : resource.kind === 'docker' && resource.ssh

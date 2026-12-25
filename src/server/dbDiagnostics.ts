@@ -127,3 +127,16 @@ export function databaseSectionSql(section: string | undefined, dialect: SqlDial
   }
   return SQL[dialect][normalized as DatabaseSection];
 }
+
+export const SQL_TIMEOUT_NOTE = 'Statement exceeded the 15s read-only timeout. Narrow it: aggregate in SQL (COUNT/SUM/GROUP BY), narrow the time range, add ORDER BY ... LIMIT/OFFSET, or start with a COUNT(*) to size the dataset.';
+
+/** 把语句超时包装成带缩放指引的错误；其它数据库错误原样返回。 */
+export function formatSqlFailure(dialect: SqlDialect, error: unknown) {
+  const failure = error as { code?: string; errno?: number; message?: string } | undefined;
+  const message = failure?.message ?? String(error);
+  const timedOut = dialect === 'mysql'
+    ? failure?.errno === 3024 || /maximum statement execution time/i.test(message)
+    : failure?.code === '57014' || /statement timeout|canceling statement/i.test(message);
+  if (!timedOut) return error instanceof Error ? error : new Error(message);
+  return new Error(`SQL query timed out: ${message}. ${SQL_TIMEOUT_NOTE}`);
+}

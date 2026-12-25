@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DATABASE_READ_SECTIONS } from '../shared/contracts.js';
-import { databaseSectionSql, PG_SLOW_QUERIES_FALLBACK_SQL, PG_STAT_STATEMENTS_AVAILABLE_SQL } from './dbDiagnostics.js';
+import { databaseSectionSql, formatSqlFailure, PG_SLOW_QUERIES_FALLBACK_SQL, PG_STAT_STATEMENTS_AVAILABLE_SQL } from './dbDiagnostics.js';
 
 test('maps every database section for both dialects to read-only queries', () => {
   const expected = {
@@ -32,4 +32,13 @@ test('rejects unknown or missing sections', () => {
   assert.throws(() => databaseSectionSql(undefined, 'mysql'), /requires one section/);
   assert.throws(() => databaseSectionSql('schema', 'postgresql'), /requires one section/);
   assert.equal(databaseSectionSql(' SLOW_QUERIES ', 'mysql'), databaseSectionSql('slow_queries', 'mysql'));
+});
+
+test('formats SQL statement timeouts with an actionable hint and passes other errors through', () => {
+  const mysql = formatSqlFailure('mysql', Object.assign(new Error('Query execution was interrupted, maximum statement execution time exceeded'), { errno: 3024 }));
+  assert.match(mysql.message, /SQL query timed out: .*maximum statement execution time.*15s.*aggregate in SQL/i);
+  const pg = formatSqlFailure('postgresql', Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }));
+  assert.match(pg.message, /SQL query timed out: .*statement timeout.*15s.*aggregate in SQL/i);
+  const other = formatSqlFailure('mysql', new Error('Unknown column'));
+  assert.equal(other.message, 'Unknown column');
 });

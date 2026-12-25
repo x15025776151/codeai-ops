@@ -139,7 +139,12 @@ test('repository list browses directories and hides sensitive entries', async ()
     assert.ok(!rootListing.entries.some(entry => entry.includes('hidden') || entry.includes('node_modules') || entry.includes('secrets')));
     const srcListing = JSON.parse(await listSource(root, 'src/', signal)) as { entries: string[] };
     assert.deepEqual(srcListing.entries, ['app.ts']);
-    await assert.rejects(listSource(root, '../', signal), /目录路径不可读取/);
+    for (const rootAlias of ['.', './', './src/']) {
+      const listing = JSON.parse(await listSource(root, rootAlias, signal)) as { entries: string[] };
+      assert.deepEqual(listing.entries, rootAlias === './src/' ? ['app.ts'] : rootListing.entries);
+    }
+    assert.match(await searchSource(root, 'hi', signal, { pathGlob: './*.md' }), /README\.md/);
+    await assert.rejects(listSource(root, '../', signal), /目录路径不可读取.*相对仓库根目录/);
     await assert.rejects(listSource(root, 'missing', signal), /目录不存在/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

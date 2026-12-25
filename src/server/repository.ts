@@ -122,6 +122,11 @@ function pathIssue(relative: string) {
   if (relative.split('/').some(part => part === '..' || part === '' || part === '.' || SECRET_PART.test(part))) return '不能包含 .. 或命中敏感规则';
   return undefined;
 }
+/** 归一化仓库路径参数：去掉开头的 "./" 与末尾的 "/"，单独的 "." 视为仓库根（空串）。 */
+export function normalizeRepoArgument(raw: string) {
+  const trimmed = raw.trim().replace(/\/+$/, '').replace(/^(\.\/)+/, '').replace(/\/+$/, '');
+  return trimmed === '.' ? '' : trimmed;
+}
 function directoryIssue(relative: string) {
   const issue = pathIssue(relative);
   if (issue) return issue;
@@ -199,14 +204,16 @@ async function readLines(resolved: string, range: { start: number; end: number }
   } finally { await file.close(); }
 }
 export async function readSource(root: string, argument: string, _signal: AbortSignal) {
-  const { relative, range } = parseSourceArgument(argument);
+  const parsed = parseSourceArgument(argument);
+  const relative = normalizeRepoArgument(parsed.relative);
+  const range = parsed.range;
   const resolved = await resolveSource(root, relative);
   if (range) return `${relative} (lines ${range.start}-${range.end})\n${await readLines(resolved, range)}`;
   return `${relative}\n${await readBounded(resolved, SOURCE_LIMIT)}`;
 }
 export async function diffSource(root: string, productionCommit: string, signal: AbortSignal, pathFilter?: string) {
   if (!/^[0-9a-fA-F]{7,40}$/.test(productionCommit)) throw new Error('生产 commit 必须是 7–40 位十六进制 SHA');
-  const filter = pathFilter?.trim().replace(/\/+$/, '') || undefined;
+  const filter = normalizeRepoArgument(pathFilter ?? '') || undefined;
   if (filter) {
     const issue = directoryIssue(filter);
     if (issue) throw new Error(`diff 路径不在可读取的仓库源码范围内: ${filter}（${issue}）`);
@@ -225,10 +232,10 @@ export async function diffSource(root: string, productionCommit: string, signal:
 }
 export async function listSource(root: string, argument: string, signal: AbortSignal): Promise<string> {
   signal.throwIfAborted();
-  const relative = argument.trim().replace(/\/+$/, '');
+  const relative = normalizeRepoArgument(argument);
   if (relative) {
     const issue = directoryIssue(relative);
-    if (issue) throw new Error(`目录路径不可读取: ${relative}（${issue}）`);
+    if (issue) throw new Error(`目录路径不可读取: ${relative}（${issue}）；请传相对仓库根目录的路径（如 src/server），省略参数即可列出仓库根目录`);
   }
   const canonicalRoot = await realpath(root);
   let resolved: string;
@@ -312,7 +319,7 @@ async function grepOutput(root: string, args: string[], signal: AbortSignal, opt
 }
 export async function searchSource(root: string, pattern: string, signal: AbortSignal, options: { pathGlob?: string; regex?: boolean; contextLines?: number } = {}): Promise<string> {
   if (!pattern.trim() || pattern.length > 200 || /[\r\n]/.test(pattern)) throw new Error('请输入单行搜索词');
-  const pathGlob = options.pathGlob?.trim() || undefined;
+  const pathGlob = normalizeRepoArgument(options.pathGlob ?? '') || undefined;
   if (pathGlob) {
     const issue = directoryIssue(pathGlob);
     if (issue) throw new Error(`路径过滤不可读取: ${pathGlob}（${issue}）`);
@@ -354,7 +361,7 @@ export async function searchSource(root: string, pattern: string, signal: AbortS
   return truncateText(lines.join('\n'), SEARCH_LIMIT, '[OUTPUT TRUNCATED: narrow the pattern or set pathGlob]');
 }
 export async function logSource(root: string, argument: string, signal: AbortSignal): Promise<string> {
-  const relative = argument.trim().replace(/\/+$/, '');
+  const relative = normalizeRepoArgument(argument);
   if (relative) {
     const issue = pathIssue(relative);
     if (issue) throw new Error(`路径过滤不可读取: ${relative}（${issue}）`);
@@ -385,7 +392,9 @@ export async function showSource(root: string, argument: string, signal: AbortSi
   return truncateText(output);
 }
 export async function blameSource(root: string, argument: string, signal: AbortSignal): Promise<string> {
-  const { relative, range } = parseSourceArgument(argument.trim());
+  const parsed = parseSourceArgument(argument.trim());
+  const relative = normalizeRepoArgument(parsed.relative);
+  const range = parsed.range;
   await resolveSource(root, relative);
   const args = ['blame'];
   if (range) args.push('-L', `${range.start},${range.end}`);

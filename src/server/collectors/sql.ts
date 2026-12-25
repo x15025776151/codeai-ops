@@ -1,7 +1,7 @@
 import { createConnection } from 'mysql2/promise';
 import pg from 'pg';
 import { DATABASE_READ_SECTIONS } from '../../shared/contracts.js';
-import { databaseSectionSql, PG_SLOW_QUERIES_FALLBACK_SQL, PG_STAT_STATEMENTS_AVAILABLE_SQL } from '../dbDiagnostics.js';
+import { databaseSectionSql, formatSqlFailure, PG_SLOW_QUERIES_FALLBACK_SQL, PG_STAT_STATEMENTS_AVAILABLE_SQL } from '../dbDiagnostics.js';
 import { guardReadOnlySql, type SqlDialect } from '../sqlGuard.js';
 import { openResourceConnection } from './connection.js';
 import type { Collector } from './types.js';
@@ -60,11 +60,13 @@ export const sqlCollector: Collector = {
       if (resource.kind === 'mysql') {
         const db = await createConnection({ host: connection.host, port: connection.port, user: resource.username, password, database: resource.database, connectTimeout: 5000, multipleStatements: false });
         try {
-          await db.query('SET SESSION MAX_EXECUTION_TIME = 15000');
-          await db.query(`SET SESSION sql_select_limit = ${MAX_ROWS + 1}`);
-          await db.query('START TRANSACTION READ ONLY');
-          const [rows] = await db.query({ sql: query ?? "SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected','Threads_running','Slow_queries','Connections','Aborted_connects','Uptime','Max_used_connections','Innodb_row_lock_current_waits','Innodb_row_lock_waits','Innodb_row_lock_time_avg','Innodb_row_lock_time_max')", timeout: 16000 });
-          return boundSqlResult(rows);
+          try {
+            await db.query('SET SESSION MAX_EXECUTION_TIME = 15000');
+            await db.query(`SET SESSION sql_select_limit = ${MAX_ROWS + 1}`);
+            await db.query('START TRANSACTION READ ONLY');
+            const [rows] = await db.query({ sql: query ?? "SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected','Threads_running','Slow_queries','Connections','Aborted_connects','Uptime','Max_used_connections','Innodb_row_lock_current_waits','Innodb_row_lock_waits','Innodb_row_lock_time_avg','Innodb_row_lock_time_max')", timeout: 16000 });
+            return boundSqlResult(rows);
+          } catch (error) { throw formatSqlFailure('mysql', error); }
         } finally { db.destroy(); }
       }
       const db = new pg.Client({ host: connection.host, port: connection.port, user: resource.username, password, database: resource.database, connectionTimeoutMillis: 5000, statement_timeout: 15000, lock_timeout: 1000, query_timeout: 16000 });
@@ -78,7 +80,7 @@ export const sqlCollector: Collector = {
           if (available.rows[0]?.available !== true) sql = PG_SLOW_QUERIES_FALLBACK_SQL;
         }
         return boundSqlResult((await db.query(boundedQuerySql('postgresql', sql))).rows);
-      } finally { await db.end().catch(() => undefined); }
+      } catch (error) { throw formatSqlFailure('postgresql', error); } finally { await db.end().catch(() => undefined); }
     } finally { connection.close(); }
   },
 };
