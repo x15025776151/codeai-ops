@@ -3,7 +3,7 @@ import type { K8sApiType } from './kubernetes.js';
 import type { RuntimeProviderId } from './runtime.js';
 
 /** 环境管理表单支持的资源类型顺序。 */
-export const RESOURCE_KINDS = ['ssh', 'mysql', 'postgresql', 'redis', 'runtime', 'kubernetes', 'docker', 'http'] as const satisfies readonly Resource['kind'][];
+export const RESOURCE_KINDS = ['ssh', 'mysql', 'postgresql', 'redis', 'runtime', 'kubernetes', 'docker', 'http', 'grafana'] as const satisfies readonly Resource['kind'][];
 
 /** 各资源类型在环境管理表单中的默认端口。 */
 export const RESOURCE_DEFAULT_PORTS: Record<Resource['kind'], number> = {
@@ -15,6 +15,8 @@ export const RESOURCE_DEFAULT_PORTS: Record<Resource['kind'], number> = {
   kubernetes: 443,
   docker: 2375,
   http: 443,
+  /** grafana 用 baseUrl 连接，表单不显示端口输入；此值只为满足类型完整性。 */
+  grafana: 3000,
 };
 
 export const DOCKER_DEFAULT_SOCKET_PATH = '/var/run/docker.sock';

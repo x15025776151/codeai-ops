@@ -66,12 +66,34 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [httpDocs, setHttpDocs] = useState('');
   const [httpInsecureTls, setHttpInsecureTls] = useState(false);
   const [httpCaCert, setHttpCaCert] = useState('');
+  const [grafanaBaseUrl, setGrafanaBaseUrl] = useState('');
+  const [grafanaAuth, setGrafanaAuth] = useState<'none' | 'bearer' | 'basic'>('bearer');
+  const [grafanaOrgId, setGrafanaOrgId] = useState('');
+  const [grafanaAllowedDashboards, setGrafanaAllowedDashboards] = useState('');
+  const [grafanaAllowedDatasources, setGrafanaAllowedDatasources] = useState('');
+  const [grafanaInsecureTls, setGrafanaInsecureTls] = useState(false);
+  const [grafanaCaCert, setGrafanaCaCert] = useState('');
   const [resourceValidation, setResourceValidation] = useState('');
   const [environmentFormProject, setEnvironmentFormProject] = useState('');
   const [editingResource, setEditingResource] = useState<Resource>();
   const [resourceGroup, setResourceGroup] = useState('');
 
   function buildConfig() {
+    if (resourceKind === 'grafana') {
+      const orgId = Number(grafanaOrgId.trim());
+      return {
+        kind: 'grafana' as const,
+        name: resourceName,
+        environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT,
+        baseUrl: grafanaBaseUrl.trim(),
+        auth: grafanaAuth,
+        ...(grafanaOrgId.trim() && Number.isInteger(orgId) && orgId > 0 ? { orgId } : {}),
+        allowedDashboards: grafanaAllowedDashboards.split('\n').map(item => item.trim()).filter(Boolean),
+        allowedDatasources: grafanaAllowedDatasources.split('\n').map(item => item.trim()).filter(Boolean),
+        ...(grafanaInsecureTls ? { insecureTls: true } : {}),
+        ...(grafanaCaCert.trim() ? { caCert: grafanaCaCert.trim() } : {}),
+      };
+    }
     if (resourceKind === 'http') {
       let headers: Record<string, string> | undefined;
       if (httpHeaders.trim()) {
@@ -180,6 +202,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     setResourceDockerTransport(RESOURCE_FORM_DEFAULTS.dockerTransport); setResourceSocketPath(DOCKER_DEFAULT_SOCKET_PATH); setResourceContainers('');
     setDockerSshEnabled(false); setDockerSshHost(''); setDockerSshPort(RESOURCE_DEFAULT_PORTS.ssh); setDockerSshUser(''); setDockerSshSecret(''); setDockerSshFingerprint('');
     setHttpBaseUrl(''); setHttpAuth('none'); setHttpHeaders(''); setHttpAllowedMethods(['GET', 'POST']); setHttpAllowedPaths(''); setHttpDocs(''); setHttpInsecureTls(false); setHttpCaCert('');
+    setGrafanaBaseUrl(''); setGrafanaAuth('bearer'); setGrafanaOrgId(''); setGrafanaAllowedDashboards(''); setGrafanaAllowedDatasources(''); setGrafanaInsecureTls(false); setGrafanaCaCert('');
     setResourceGroup('');
   }
   function editResource(resource: Resource) {
@@ -189,7 +212,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     if ('host' in resource) { setResourceHost(resource.host); setResourcePort(resource.port); }
     setResourceGroup(resource.environment ?? DEFAULT_ENVIRONMENT);
     setResourceUser('username' in resource ? resource.username ?? '' : '');
-    setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' || resource.kind === 'docker' || resource.kind === 'http' ? '' : resource.via ?? '');
+    setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' || resource.kind === 'docker' || resource.kind === 'http' || resource.kind === 'grafana' ? '' : resource.via ?? '');
     if (resource.kind === 'ssh') { setFingerprint(resource.fingerprint); setLogs(resource.logs.join('\n')); setUnits(resource.units.join(', ')); }
     if (resource.kind === 'mysql' || resource.kind === 'postgresql') setDatabase(resource.database);
     if (resource.kind === 'redis') {
@@ -232,6 +255,15 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       setHttpDocs(resource.docs);
       setHttpInsecureTls(resource.insecureTls === true);
       setHttpCaCert(resource.caCert ?? '');
+    }
+    if (resource.kind === 'grafana') {
+      setGrafanaBaseUrl(resource.baseUrl);
+      setGrafanaAuth(resource.auth);
+      setGrafanaOrgId(resource.orgId ? String(resource.orgId) : '');
+      setGrafanaAllowedDashboards(resource.allowedDashboards.join('\n'));
+      setGrafanaAllowedDatasources(resource.allowedDatasources.join('\n'));
+      setGrafanaInsecureTls(resource.insecureTls === true);
+      setGrafanaCaCert(resource.caCert ?? '');
     }
     setResourceSecret(''); setDockerSshSecret(''); setResourceValidation('');
   }
@@ -295,6 +327,9 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     resourceRedisMode, setResourceRedisMode, resourceRedisSeeds, setResourceRedisSeeds,
     httpBaseUrl, setHttpBaseUrl, httpAuth, setHttpAuth, httpHeaders, setHttpHeaders, httpAllowedMethods, setHttpAllowedMethods,
     httpAllowedPaths, setHttpAllowedPaths, httpDocs, setHttpDocs, httpInsecureTls, setHttpInsecureTls, httpCaCert, setHttpCaCert,
+    grafanaBaseUrl, setGrafanaBaseUrl, grafanaAuth, setGrafanaAuth, grafanaOrgId, setGrafanaOrgId,
+    grafanaAllowedDashboards, setGrafanaAllowedDashboards, grafanaAllowedDatasources, setGrafanaAllowedDatasources,
+    grafanaInsecureTls, setGrafanaInsecureTls, grafanaCaCert, setGrafanaCaCert,
     resourceValidation, setResourceValidation,
     environmentFormProject, setEnvironmentFormProject,
     editingResource,

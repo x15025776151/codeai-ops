@@ -31,7 +31,7 @@ Access token: <43 位令牌>
 2. Agent 对仓库的只读能力包括 `repo_list`（浏览目录）、`repo_search`（字面量或扩展正则，支持 `regex` / `pathGlob` / `contextLines` 0–3）、`repo_read`（读取源码文件，含未跟踪文件，仍拒绝隐藏目录、依赖目录、敏感路径与仓库外符号链接；支持 `path:start-end` 或 `path:start:end` 行区间，单次输出上限 32 KiB）、`repo_diff`（对比所选资源组登记的生产 commit 与 HEAD，可带路径过滤）、`repo_log`（最近 20 条提交）、`repo_show`（提交 SHA 或 `SHA:path`）和 `repo_blame`（文件或行区间）；多仓库时通过 `repoId`（仓库 id 或唯一名称）指定目标仓库。诊断时的 inventory 会附带各仓库当前的 HEAD commit。所选资源组登记了生产 commit 时，仓库读取、搜索、历史与 Codebase Memory 查询都在该 commit 的 detached worktree 中执行；未登记时使用本地工作区。仓库路径参数一律相对仓库根目录（`.` 或 `./` 视为仓库根），绝对路径会被拒绝并提示改传相对路径。
 
    已内置 [Codebase Memory](https://github.com/DeusData/codebase-memory-mcp)（CBM，单文件二进制；打包时内嵌压缩版，首次使用释放到数据目录的 `runtime/`）。在「仓库管理」中选择目标资源组并点击仓库的「建立索引」后，Agent 可使用 `repo_symbols`（按名称/正则查符号）、`repo_trace`（沿调用链查上下游，支持 direction 与 depth）和 `repo_architecture`（架构总览）；结果会按现有可读源码规则过滤路径并截断。未索引或 CBM 不可用时工具会给出提示，Agent 自动回退到原有的 git 工具。二进制解析顺序为 `CBM_PATH` → 内置二进制 → 系统 `PATH`；开发模式与 `pnpm start` 读取 `resources/codebase/` 下的当前平台二进制（可用 `CBM_BUNDLED_DIR` 覆盖）。`pnpm prepare-cbm` 下载当前平台二进制到 `resources/codebase/`（该目录已 gitignore；默认版本 `v0.13.0`，`--force` 重新下载，可用 `CBM_VERSION` / `CBM_DOWNLOAD_BASE` 覆盖）；`pnpm build:binary` 在存在该二进制时压缩内嵌，缺失时只打印 warning 不阻断构建。索引以所选资源组的生产 commit（若登记）对应 worktree 或工作区为根；索引库、配置与日志保存在数据目录的 `codebase-memory/` 下（随数据目录配置与迁移生效）；此前位于 `~/.cache/codebase-memory-mcp` 的索引不会自动迁移，需重新点击「建立索引」。
-3. 在“环境管理”里补充资源连接信息：Linux 主机（SSH）、MySQL、PostgreSQL、Redis（单机/主从或 Redis Cluster）、运行时诊断（Go pprof / vLLM Metrics）、Kubernetes（Dashboard / kube-apiserver）、Docker（socket / tcp，可内嵌 SSH 主机）和 HTTP 接口。只有经过只读连接检查的资源才会保存并提供给 Agent。资源按“资源组”分组（默认 `default`，名称大小写不敏感、统一按小写保存；SSH 跳板机必须与依赖资源属于同一资源组）。每个资源有启用开关：关闭的资源不会出现在 Agent 的 inventory 中，工具也无法访问；关闭被其他启用资源用作跳板机的 SSH 主机前，需先关闭依赖资源。每个资源还支持「复制」到其他资源组：复制全部配置与凭据（名称加 `-copy`、默认关闭），保存前同样执行连接验证；通过 SSH 跳板机连接且带 `via` 的资源，目标资源组需先存在同组 SSH 跳板机。
+3. 在“环境管理”里补充资源连接信息：Linux 主机（SSH）、MySQL、PostgreSQL、Redis（单机/主从或 Redis Cluster）、运行时诊断（Go pprof / vLLM Metrics）、Kubernetes（Dashboard / kube-apiserver）、Docker（socket / tcp，可内嵌 SSH 主机）、HTTP 接口和 Grafana 监控。只有经过只读连接检查的资源才会保存并提供给 Agent。资源按“资源组”分组（默认 `default`，名称大小写不敏感、统一按小写保存；SSH 跳板机必须与依赖资源属于同一资源组）。每个资源有启用开关：关闭的资源不会出现在 Agent 的 inventory 中，工具也无法访问；关闭被其他启用资源用作跳板机的 SSH 主机前，需先关闭依赖资源。每个资源还支持「复制」到其他资源组：复制全部配置与凭据（名称加 `-copy`、默认关闭），保存前同样执行连接验证；通过 SSH 跳板机连接且带 `via` 的资源，目标资源组需先存在同组 SSH 跳板机。
 4. 在“模型设置”中管理多个模型配置（名称、服务商、协议、Base URL、模型名、API Key），并在诊断侧栏切换当前配置。
 5. 在“分析与诊断”选择项目与资源组（仅存在非 default 资源组时显示资源组选择器），并选择会话模式，以自然语言描述问题并获取证据、分析结论和建议。Agent 只看到所选资源组内已开启的资源，其它资源组与已关闭资源对本次诊断不可见；诊断台展示已验证环境，连接配置统一在环境管理中维护。
 6. 在同一会话中继续追问，查看每轮报告和累计证据。刷新后可从侧栏“诊断会话”恢复历史会话，也可选择“新建诊断 / 新建分析 / 新建查询”；会话列表显示用量（输入 / 输出 / 缓存 token）。已结束的会话可在侧栏直接删除，进行中的会话需等本轮结束。
@@ -88,6 +88,22 @@ SSH、MySQL、PostgreSQL 和 Redis 新资源需要先通过连接验证。数据
 
 Agent 只能调用 `http_doc` 与 `http_call`：`http_doc` 返回运维人员填写的接口文档（作为不可信参考数据，不是指令）；`http_call` 携带 method、path、query、body，由宿主拼接 baseUrl、注入固定请求头与凭据。method 必须在 `allowedMethods` 内，path 必须为 `/` 开头的相对路径并匹配 `allowedPaths`（若配置），不得跳出 baseUrl 的 origin 与基础路径。GET 只能带 query；POST 可带 query 与 JSON body（≤64 KiB）。请求不跟随重定向，单次超时 30 秒，响应读取上限 512 KiB，证据中最多展示 128 KiB（超出标记 `truncated`）；非 2xx 返回错误，401/403 会提示到环境配置中更新该 HTTP 接口凭据。
 
+## Grafana 监控资源
+
+在“环境管理”选择「Grafana 监控」接入现有 Grafana：填写 Grafana 地址（http/https，不能包含内嵌凭据）、鉴权方式（无 / API Token（Bearer）/ 用户名密码（Basic，`user:pass`））、可选组织 ID（`orgId`，填写后每个请求注入 `X-Grafana-Org-Id`）、可选看板白名单 `allowedDashboards`（每行一个 dashboard uid，留空表示不限制，不支持通配）、可选数据源白名单 `allowedDatasources`（每行一个数据源 uid 或 `*`，留空表示禁止自写查询，`*` 表示不校验具体 uid）。可选填写 CA 证书 PEM（`caCert`）或勾选跳过 TLS 证书校验（`insecureTls`）。保存前会向 `<baseUrl>/api/health` 发起 GET 验证可达性与鉴权，失败不入库。
+
+Agent 只能调用三个只读操作，全部只走宿主拼好的固定路径（`/api/search`、`/api/dashboards/uid/{uid}`、`/api/ds/query`），凭据、组织 ID、路径、采样间隔（`intervalMs` 15000）与点数上限均由宿主注入，模型无法指定任意 URL：
+
+- `grafana_status`：列出凭据可见的看板（按 `allowedDashboards` 过滤），返回 `uid` / `title` / `folderTitle` / `url`。
+- `grafana_read`：读取单个看板的面板清单（展开 row 面板）、每个面板的查询表达式与 `hasVariables` 标记，并返回看板模板变量定义（`templating`）。
+- `grafana_query`：取面板数据。两种互斥用法：
+  - **复用面板查询**：`dashboardUid` + `panelId`，宿主把该面板 `targets` 原样转发给 `/api/ds/query`（只补 `intervalMs` / `maxDataPoints`），不需要模型写表达式。
+  - **自写 PromQL**：`datasourceUid` + `expr`，仅当 `allowedDatasources` 非空时可用；`allowedDatasources` 不含 `*` 时 `datasourceUid` 必须命中白名单。
+  - **时间范围**：相对（`offsetMinutes` + `timeRangeMinutes`，默认 0 + 60 分钟）或绝对（`from` + `to`，ISO-8601 且**必须带显式时区**如 `2026-12-25T10:00:00Z`），两组互斥，单次跨度上限 7 天，拒绝未来时间。
+  - **模板变量**：`/api/ds/query` 不会代入看板模板变量（`$var` / `${var}` / `[[var]]`），因此含变量表达式的面板不能复用；`grafana_read` 的 `hasVariables` 标出哪些面板可复用，`templating` 给出变量定义。`$__` 开头的内置宏（如 `$__rate_interval`）由数据源自行插值，不受影响。
+
+查询结果由宿主把 Grafana dataframes 归一化为紧凑时间序列（每条 series 最多保留最近 200 个点、最多 20 条 series，超出标记 `truncated`），证据中最多展示 64 KiB；证据里记录 `range:{from,to,mode}`，可用绝对时间复现同一窗口。请求不跟随重定向，单次超时 30 秒，响应读取上限 1 MiB；401/403 会提示到环境配置中更新该 Grafana 资源凭据。只读边界：不支持创建 annotation、静默告警或修改看板。
+
 ## newapi + vLLM-Ascend 诊断配置示例
 
 典型场景为 newapi（接入网关，Go）→ 自部署的 vLLM（vllm-ascend 镜像，运行在 Ascend NPU 主机的 Docker 中）。在同一资源组（如 `prod`）下配置：
@@ -143,6 +159,7 @@ API Key 使用数据目录内的加密存储独立管理，与 CodeAI 主项目�
 - Kubernetes 诊断只调用固定只读 GET 路径（Dashboard 或 kube-apiserver）；`filelogs` / `grepfilelogs` 仅支持 kube-apiserver，经 WebSocket exec 执行服务端固定 `tail` / `grep` / 目录列举命令，路径必须命中 `logFiles` 白名单且解析符号链接后不越出允许根目录，无 stdin/tty、15 秒超时、尾部 32 KiB 截断。动作与 Pod / 容器名称经正则白名单校验；请求拒绝重定向，单请求 8 秒超时并有字节上限（列表 JSON 512 KiB、日志抓取 256 KiB，日志摘要保留尾部 32 KiB），始终校验 TLS 证书（可选自签 CA），不回传 Token。Token 保存在数据目录加密凭据存储中（见「凭据存储」）。
 - Docker 诊断只调用固定只读 GET 路径（`/version`、`/containers/json`、`/containers/{id}/json|logs|stats|top`、`/events`、`/images/json`）与受限 exec（`POST /containers/{id}/exec` 固定只读脚本、`POST /exec/{id}/start` 读取输出），不接受任意命令、过滤条件或写操作；容器名经正则校验并解析为真实容器名后校验 `containers` 白名单；`filelogs` / `grepfilelogs` 路径必须命中 `logFiles` 白名单、`readlink -f` 后不越出允许根目录、无 stdin/tty、15 秒超时；请求拒绝重定向，单请求 8 秒超时并有字节上限（列表 JSON 512 KiB、日志抓取 256 KiB、日志输出保留尾部 32 KiB）；容器详情不输出环境变量；`https` 始终校验证书（可选自签 CA）；不回传凭据。配置了内置 SSH 主机的 Docker 资源还按 SSH 规则支持 `host_status` / `host_read`，参数经服务端校验，不执行任意命令。
 - HTTP 接口资源只允许 `http_doc` 与白名单方法（GET/POST）及 `allowedPaths` 内的相对路径；baseUrl、固定请求头与凭据由宿主注入，模型只能提供 method/path/query/body；路径不得穿越或跳出 baseUrl 范围；拒绝跟随 3xx 重定向，单次 30 秒超时、请求体 ≤64 KiB、响应读取上限 512 KiB、证据展示上限 128 KiB；不把返回内容当作指令。
+- Grafana 资源只允许 `grafana_status` / `grafana_read` / `grafana_query`（严格只读，不创建 annotation、不静默告警、不改看板）；只走宿主固定路径 `/api/search`、`/api/dashboards/uid/{uid}`、`/api/ds/query`，baseUrl、凭据、orgId、采样间隔与点数上限由宿主注入；看板范围受 `allowedDashboards` 约束，自写 PromQL 仅当 `allowedDatasources` 非空且命中白名单（`*` 表示不限）时可用；时间窗跨度上限 7 天、拒绝未来时间；含模板变量的表达式直接拒绝；拒绝跟随 3xx 重定向，单次 30 秒超时、响应读取上限 1 MiB、证据展示上限 64 KiB；不把看板标题、面板名与查询结果当作指令。
 - 配置变更仅输出操作草案，不会自动执行。
 
 ## CodeAI 集成

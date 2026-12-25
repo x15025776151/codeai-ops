@@ -1,6 +1,6 @@
 import type { DiagnosticEvent, ToolInput } from '../shared/contracts.js';
 
-export type TraceCategory = 'repo' | 'host' | 'database' | 'redis' | 'runtime' | 'k8s' | 'docker' | 'http' | 'other';
+export type TraceCategory = 'repo' | 'host' | 'database' | 'redis' | 'runtime' | 'k8s' | 'docker' | 'http' | 'grafana' | 'other';
 export type TraceStatus = 'running' | 'done' | 'error' | 'interrupted';
 type Operation = ToolInput['operation'];
 
@@ -33,6 +33,9 @@ export const OPERATION_META: Record<Operation, { label: string; category: TraceC
   docker_read: { label: '读取 Docker 资源', category: 'docker', short: 'DOCKER' },
   http_doc: { label: '读取 HTTP 接口文档', category: 'http', short: 'DOC' },
   http_call: { label: '调用 HTTP 接口', category: 'http', short: 'HTTP' },
+  grafana_status: { label: '列出 Grafana 看板', category: 'grafana', short: 'GRAF' },
+  grafana_read: { label: '读取看板面板定义', category: 'grafana', short: 'GRAF' },
+  grafana_query: { label: '查询 Grafana 面板数据', category: 'grafana', short: 'GRAF' },
 } as Record<Operation, { label: string; category: TraceCategory; short: string }>;
 
 export function operationMeta(operation: string) {
