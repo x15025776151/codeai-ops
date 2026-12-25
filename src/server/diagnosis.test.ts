@@ -107,6 +107,33 @@ test('diagnosis prompt and inventory expose the production revision', async () =
   } finally { await rm(repo, { recursive: true, force: true }); }
 });
 
+test('inventory includes repository layout and CBM availability', async () => {
+  const repo = await mkdtemp(path.join(os.tmpdir(), 'ops-inventory-layout-'));
+  const git = (...args: string[]) => new Promise<void>((resolve, reject) => {
+    const child = spawn('git', ['-C', repo, ...args], { stdio: 'ignore' });
+    child.once('error', reject); child.once('close', code => code === 0 ? resolve() : reject(new Error('git failed')));
+  });
+  try {
+    await mkdir(path.join(repo, 'src'), { recursive: true });
+    await mkdir(path.join(repo, 'docs'), { recursive: true });
+    await mkdir(path.join(repo, '.hidden'), { recursive: true });
+    await writeFile(path.join(repo, 'README.md'), '# hi\n');
+    await git('init'); await git('add', '.');
+    await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
+    const run = createRun();
+    const withRepo: Project = { ...project, repositories: [{ id: 'repo-1', name: 'repo', path: repo }] };
+    let inventory = '';
+    const agent: DiagnosticAgentPort = { engine: 'test', async run({ collect }) { inventory = await collect({ operation: 'inventory' }); return JSON.stringify(report); } };
+    await diagnose(run, withRepo, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+    const value = JSON.parse(JSON.parse(inventory).excerpt) as { repositories: Array<{ layout?: { top?: string[]; truncated?: boolean }; cbm?: { indexed?: boolean; hint?: string } }> };
+    const entry = value.repositories[0];
+    assert.deepEqual(entry.layout?.top, ['docs/', 'src/', 'README.md']);
+    assert.equal(entry.layout?.truncated, false);
+    assert.equal(typeof entry.cbm?.indexed, 'boolean');
+    assert.ok(!(entry.layout?.top ?? []).some(item => item.includes('.hidden')));
+  } finally { await rm(repo, { recursive: true, force: true }); }
+});
+
 test('repo_diff collects the diff between the production commit and HEAD', async () => {
   const repo = await mkdtemp(path.join(os.tmpdir(), 'ops-repodiff-'));
   const git = (...args: string[]) => new Promise<void>((resolve, reject) => {

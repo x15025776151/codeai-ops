@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { architectureOverview, cbmStatus, configureCbmDataDir, findCbmProject, parseCbmJson, resolveCbmCommand, sanitizeCbmResult, searchSymbols, startCbmIndex, traceFunction } from './codebaseMemory.js';
+import { architectureOverview, cbmStatus, compactArchitecture, configureCbmDataDir, findCbmProject, formatTraceSummary, parseCbmJson, resolveCbmCommand, sanitizeCbmResult, searchSymbols, startCbmIndex, traceFunction } from './codebaseMemory.js';
 
 test('parseCbmJson handles raw JSON, MCP envelopes and log noise', () => {
   assert.deepEqual(parseCbmJson('{"projects":[]}'), { projects: [] });
@@ -33,6 +33,88 @@ test('sanitizeCbmResult drops entries outside readable source scope', () => {
   assert.deepEqual(cleaned.results?.map(item => item.name), ['pay']);
   assert.deepEqual(cleaned.entry_points?.rows, [['p.main', 'src/main.ts']]);
   assert.deepEqual(cleaned.groups?.map(item => item.file), ['src/ok.ts']);
+});
+
+test('compactArchitecture strips project qn prefixes and caps large tables', () => {
+  const hotspots = Array.from({ length: 30 }, (_, index) => [`proj-a.server.src.n${index}`, index]);
+  const entryPoints = Array.from({ length: 40 }, (_, index) => [`proj-a.client.m${index}`, `client/src/f${index}.ts`]);
+  const fileTree = Array.from({ length: 500 }, (_, index) => [`a/b/c/d/f${index}.ts`, 'file', 0]);
+  const compacted = compactArchitecture({
+    project: 'proj-a',
+    aspects_hint: 'Summary view',
+    hotspots: { cols: ['qn', 'fan_in'], rows: hotspots },
+    entry_points: { cols: ['qn', 'file'], rows: entryPoints },
+    file_tree: { cols: ['path', 'type', 'children'], rows: fileTree },
+  }) as {
+    aspects_hint?: string;
+    hotspots?: { rows: unknown[][] };
+    entry_points?: { rows: unknown[][] };
+    file_tree?: { rows: unknown[][] };
+    truncated_note?: string;
+  };
+  assert.equal(compacted.aspects_hint, undefined);
+  assert.equal(compacted.hotspots?.rows.length, 20);
+  assert.equal(compacted.hotspots?.rows[0][0], 'server.src.n0');
+  assert.equal(compacted.hotspots?.rows[0][1], 0);
+  assert.equal(compacted.entry_points?.rows.length, 30);
+  assert.equal(compacted.entry_points?.rows[0][0], 'client.m0');
+  assert.equal(compacted.file_tree?.rows.length, 0);
+  assert.match(compacted.truncated_note ?? '', /hotspots<=20/);
+});
+
+test('formatTraceSummary groups callees by module and caps symbol count', () => {
+  const groups = Array.from({ length: 80 }, (_, index) => ({
+    qn_prefix: `proj-a.server.src.mod${String(index).padStart(2, '0')}`,
+    rows: [[`sym${index}`, 1]],
+  }));
+  const summary = JSON.parse(formatTraceSummary({
+    function: 'handler', direction: 'outbound', callees_total: 80,
+    callees: { cols: ['name', 'hop'], groups },
+  }, 'proj-a.')) as { callees: Array<{ module: string; symbols: string[] }>; callees_total: number; omitted: number; note: string; next: string };
+  const symbols = summary.callees.flatMap(group => group.symbols);
+  assert.equal(symbols.length, 60);
+  assert.equal(summary.callees[0].module, 'server.src.mod00');
+  assert.equal(summary.callees_total, 80);
+  assert.equal(summary.omitted, 20);
+  assert.match(summary.note, /narrow direction or depth/);
+  assert.match(summary.next, /repo_symbols/);
+});
+
+test('architectureOverview passes aspect and path flags and rejects unsafe paths', { skip: process.platform === 'win32' }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-arch-'));
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-arch-data-'));
+  const bin = path.join(root, 'codebase-memory-mcp');
+  const previous = { CBM_PATH: process.env.CBM_PATH, FAKE_ROOT: process.env.FAKE_ROOT };
+  try {
+    await writeFile(bin, [
+      '#!/bin/sh',
+      'for a in "$@"; do',
+      '  case "$a" in',
+      '    list_projects) printf \'{"projects":[{"name":"proj-a","root_path":"%s"}]}\\n\' "$FAKE_ROOT"; exit 0 ;;',
+      '    get_architecture) printf \'{"project":"proj-a","args":"%s"}\\n\' "$*"; exit 0 ;;',
+      '  esac',
+      'done',
+    ].join('\n'));
+    await chmod(bin, 0o755);
+    process.env.CBM_PATH = bin;
+    process.env.FAKE_ROOT = root;
+    configureCbmDataDir(() => dataDir);
+    const signal = new AbortController().signal;
+    const scoped = JSON.parse(await architectureOverview(root, signal, { aspect: 'hotspots', path: 'server/src' })) as { args: string };
+    assert.match(scoped.args, /--aspects=hotspots/);
+    assert.match(scoped.args, /--path=server\/src/);
+    const overview = JSON.parse(await architectureOverview(root, signal)) as { args: string };
+    assert.doesNotMatch(overview.args, /--aspects|--path/);
+    await assert.rejects(architectureOverview(root, signal, { path: '../secret' }), /相对目录前缀/);
+  } finally {
+    configureCbmDataDir(() => path.join(os.homedir(), '.codeai-ops'));
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+    await rm(dataDir, { recursive: true, force: true });
+  }
 });
 
 test('CBM integration calls fake CLI and filters results', { skip: process.platform === 'win32' }, async () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blameSource, diffSource, isSource, listSource, logSource, readSource, repoHead, resolveCommit, resolveRepositoryCommits, searchSource, showSource } from './repository.js';
+import { blameSource, diffSource, isSource, listSource, logSource, readSource, repoHead, repoLayout, resolveCommit, resolveRepositoryCommits, searchSource, showSource } from './repository.js';
 import { configureWorktreeDir, removeWorktrees, worktreeForCommit } from './repoWorktree.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -118,6 +118,46 @@ test('repository read accepts path:start:end, explains rejections and suggests n
     await assert.rejects(readSource(root, 'src/missing/lines.txt', signal), /文件不存在.*相近路径: src\/lines\.txt/);
     await assert.rejects(readSource(root, 'src/notes.md', signal), /路径是目录.*repo_list/);
     await assert.rejects(readSource(root, '.env', signal), /不在可读取的源码范围.*（.+）/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('repository list expands multiple levels with listDepth and keeps depth 1 output unchanged', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-list-depth-'));
+  try {
+    await mkdir(path.join(root, 'src', 'server', 'routes'), { recursive: true });
+    await mkdir(path.join(root, '.hidden'), { recursive: true });
+    await mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true });
+    await writeFile(path.join(root, 'src', 'app.ts'), 'export const a = 1;\n');
+    await writeFile(path.join(root, 'src', 'server', 'main.ts'), 'export const b = 2;\n');
+    await writeFile(path.join(root, 'README.md'), '# hi\n');
+    const signal = new AbortController().signal;
+    const flat = JSON.parse(await listSource(root, '', signal, { depth: 1 })) as { entries: unknown[] };
+    assert.deepEqual(flat.entries, JSON.parse(await listSource(root, '', signal)).entries);
+    assert.ok(flat.entries.every(entry => typeof entry === 'string'));
+    const tree = JSON.parse(await listSource(root, '', signal, { depth: 2 })) as { depth: number; entries: Array<{ name: string; type: string; children?: Array<{ name: string; type: string }> }> };
+    assert.equal(tree.depth, 2);
+    assert.deepEqual(tree.entries.map(entry => entry.name), ['src/', 'README.md']);
+    const src = tree.entries.find(entry => entry.name === 'src/');
+    assert.equal(src?.type, 'dir');
+    assert.deepEqual(src?.children?.map(child => child.name), ['server/', 'app.ts']);
+    assert.equal(tree.entries[1].type, 'file');
+    assert.equal(tree.entries[1].children, undefined);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('repository list caps directory entries and repoLayout summarizes the root', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-list-cap-'));
+  try {
+    await mkdir(path.join(root, 'many'), { recursive: true });
+    for (let index = 0; index < 301; index++) await writeFile(path.join(root, 'many', `f${String(index).padStart(3, '0')}.txt`), 'x\n');
+    const signal = new AbortController().signal;
+    const capped = JSON.parse(await listSource(root, 'many', signal, { depth: 2 })) as { truncated: boolean; entries: unknown[]; note?: string };
+    assert.equal(capped.truncated, true);
+    assert.equal(capped.entries.length, 300);
+    assert.match(capped.note ?? '', /truncated/i);
+    const layout = await repoLayout(root, signal);
+    assert.deepEqual(layout.top, ['many/']);
+    assert.equal(layout.truncated, false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

@@ -1,3 +1,4 @@
+import type { Dirent } from 'node:fs';
 import { lstat, open, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -102,6 +103,9 @@ const SCAN_LIMIT = 4 * 1024 * 1024;
 const DIFF_LIMIT = 32 * 1024;
 const SEARCH_LIMIT = 16 * 1024;
 const LIST_LIMIT = 300;
+const LIST_DEPTH_MAX = 3;
+const LIST_TOTAL_LIMIT = 1200;
+const LAYOUT_LIMIT = 40;
 /** 解析 repo_read 参数：`path`、`path:start-end` 或 `path:start:end`（start 起、end 止，均为 1 起始行号）。 */
 export function parseSourceArgument(argument: string) {
   const match = /^([^:]+):(\d+)(?:[-:](\d+))?$/.exec(argument);
@@ -230,7 +234,35 @@ export async function diffSource(root: string, productionCommit: string, signal:
   });
   return truncateText(`${stat}\n\n${diff}`, DIFF_LIMIT);
 }
-export async function listSource(root: string, argument: string, signal: AbortSignal): Promise<string> {
+function visibleEntries(entries: Dirent[]) {
+  // 目录列举的可见性规则：跳过符号链接、隐藏项、依赖与 vendor、敏感名；目录排在文件前。
+  return entries
+    .filter(entry => !entry.isSymbolicLink() && !entry.name.startsWith('.') && entry.name !== 'node_modules' && entry.name !== 'vendor' && !SECRET_PART.test(entry.name))
+    .sort((a, b) => (Number(b.isDirectory()) - Number(a.isDirectory())) || a.name.localeCompare(b.name));
+}
+
+type ListTreeNode = { name: string; type: 'dir' | 'file'; children?: ListTreeNode[]; truncated?: boolean };
+
+/** 递归展开目录树：每层 capped at LIST_LIMIT，全局节点预算在 budget.left 里扣减。 */
+async function listTree(resolved: string, depth: number, budget: { left: number }): Promise<{ entries: ListTreeNode[]; truncated: boolean }> {
+  const visible = visibleEntries(await readdir(resolved, { withFileTypes: true }));
+  let truncated = visible.length > LIST_LIMIT;
+  const nodes: ListTreeNode[] = [];
+  for (const entry of visible.slice(0, LIST_LIMIT)) {
+    if (budget.left <= 0) { truncated = true; break; }
+    budget.left--;
+    const isDir = entry.isDirectory();
+    if (isDir && depth > 1) {
+      const children = await listTree(path.join(resolved, entry.name), depth - 1, budget);
+      nodes.push({ name: `${entry.name}/`, type: 'dir', children: children.entries, ...(children.truncated ? { truncated: true } : {}) });
+    } else {
+      nodes.push({ name: isDir ? `${entry.name}/` : entry.name, type: isDir ? 'dir' : 'file' });
+    }
+  }
+  return { entries: nodes, truncated };
+}
+
+export async function listSource(root: string, argument: string, signal: AbortSignal, options: { depth?: number } = {}): Promise<string> {
   signal.throwIfAborted();
   const relative = normalizeRepoArgument(argument);
   if (relative) {
@@ -243,11 +275,24 @@ export async function listSource(root: string, argument: string, signal: AbortSi
   catch { throw new Error(`目录不存在: ${relative || '.'}`); }
   if (path.relative(canonicalRoot, resolved).split(path.sep).join('/') !== relative) throw new Error('目录不在仓库读取范围内');
   if (!(await lstat(resolved)).isDirectory()) throw new Error(`不是目录: ${relative}`);
-  const entries = await readdir(resolved, { withFileTypes: true });
-  const visible = entries.filter(entry => !entry.isSymbolicLink() && !entry.name.startsWith('.') && entry.name !== 'node_modules' && entry.name !== 'vendor' && !SECRET_PART.test(entry.name));
-  visible.sort((a, b) => (Number(b.isDirectory()) - Number(a.isDirectory())) || a.name.localeCompare(b.name));
-  const names = visible.map(entry => entry.isDirectory() ? `${entry.name}/` : entry.name);
-  return JSON.stringify({ path: relative || '.', total: names.length, truncated: names.length > LIST_LIMIT, entries: names.slice(0, LIST_LIMIT) });
+  const depth = Math.min(LIST_DEPTH_MAX, Math.max(1, Math.trunc(options.depth ?? 1)));
+  if (depth === 1) {
+    const visible = visibleEntries(await readdir(resolved, { withFileTypes: true }));
+    const names = visible.map(entry => entry.isDirectory() ? `${entry.name}/` : entry.name);
+    return JSON.stringify({ path: relative || '.', total: names.length, truncated: names.length > LIST_LIMIT, entries: names.slice(0, LIST_LIMIT) });
+  }
+  const tree = await listTree(resolved, depth, { left: LIST_TOTAL_LIMIT });
+  return JSON.stringify({
+    path: relative || '.', depth, total: tree.entries.length, truncated: tree.truncated, entries: tree.entries,
+    ...(tree.truncated ? { note: 'Output truncated; use listDepth 1 on a subdirectory or repo_search to narrow.' } : {}),
+  });
+}
+
+/** inventory 的仓库布局摘要：根目录顶层条目（过滤规则与 repo_list 一致），超过 40 项截断。 */
+export async function repoLayout(root: string, signal: AbortSignal): Promise<{ top: string[]; truncated: boolean }> {
+  const listing = JSON.parse(await listSource(root, '', signal)) as { entries?: unknown };
+  const names = Array.isArray(listing.entries) ? listing.entries.filter((item): item is string => typeof item === 'string') : [];
+  return { top: names.slice(0, LAYOUT_LIMIT), truncated: names.length > LAYOUT_LIMIT };
 }
 function globToRegExp(glob: string) {
   const normalized = glob.replace(/^\.?\//, '').replace(/\/+$/, '');

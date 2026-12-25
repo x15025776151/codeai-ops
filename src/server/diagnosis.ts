@@ -10,7 +10,8 @@ import { excerpt } from './redaction.js';
 import { agentSystemPrompt, buildPrompt } from './prompts.js';
 import { scenarioFor } from './scenarios.js';
 import { parseReportJson } from './reportJson.js';
-import { repoHead } from './repository.js';
+import { repoHead, repoLayout } from './repository.js';
+import { cbmStatus } from './codebaseMemory.js';
 import { inventoryEntry } from './resourceKinds/index.js';
 
 /** 把诊断异常归类给前端展示；只按错误文案与异常名判断，不依赖具体 SDK 类型。 */
@@ -149,10 +150,16 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
         switch (input.operation) {
           case 'inventory': value = { resources: inventory, repositories: await Promise.all(enabledRepositories.map(async repository => {
             const summary = { id: repository.id, name: repository.name, ...(repository.description ? { description: repository.description } : {}), productionCommit: repositoryCommit(repository, environment) ?? null };
-            try { return { ...summary, head: await repoHead(repository.path, signal) }; }
+            // 仓库地图：首轮即给顶层布局与 CBM 可用性，避免模型从逐层 repo_list 起步。探测失败按空布局/未索引处理。
+            const [layout, cbm] = await Promise.all([
+              repoLayout(repository.path, signal).catch(() => ({ top: [] as string[], truncated: false })),
+              cbmStatus(repository.path, signal).catch(() => ({ available: false, indexed: false })),
+            ]);
+            const cbmInfo = { indexed: cbm.indexed, ...(cbm.indexed ? { hint: 'CBM index available: prefer repo_architecture (aspect=structure, optional argument directory prefix) / repo_symbols / repo_trace over manual browsing.' } : {}) };
+            try { return { ...summary, head: await repoHead(repository.path, signal), layout, cbm: cbmInfo }; }
             catch (error) {
               signal.throwIfAborted();
-              return { ...summary, head: null, error: excerpt(error instanceof Error ? error.message : String(error), 500) };
+              return { ...summary, head: null, error: excerpt(error instanceof Error ? error.message : String(error), 500), layout, cbm: cbmInfo };
             }
           })) }; break;
           case 'repo_list':
