@@ -19,7 +19,7 @@
     "docker:verify:linux": "bash scripts/verify-linux-docker.sh",
     "docker:build:centos7": "bash scripts/build-centos7.sh",
     "docker:verify:centos7": "bash scripts/verify-centos7.sh",
-    "test": "tsx --test src/server/*.test.ts src/client/*.test.ts",
+    "test": "tsx --test \"src/server/**/*.test.ts\" \"src/client/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "arch:guard": "node scripts/arch-guard.mjs",
     "arch:report": "node scripts/arch-guard.mjs --report",
