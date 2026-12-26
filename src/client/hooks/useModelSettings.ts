@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AgentEngineId, RunMode } from '../../shared/contracts.js';
 import type { ModelProtocol, PublicModelConfig, PublicModelSettings } from '../../shared/modelConfig.js';
+import { preferredProfileIdForEngine } from '../../shared/modelConfig.js';
 import { request } from '../api.js';
 
 export type ModelProfileDraft = { name: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string };
@@ -22,8 +23,22 @@ export function useModelSettings(setError: (error: string) => void) {
   const [modelBusy, setModelBusy] = useState(false);
   const [modelMessage, setModelMessage] = useState('');
 
-  useEffect(() => { void request<PublicModelSettings>('/api/v1/model-config').then(setModelSettings).catch(reason => setError(reason.message)); }, []);
-  useEffect(() => { void request<{ default: AgentEngineId }>('/api/v1/agent-engine').then(result => { setEngineDefault(result.default); setEngine(result.default); }).catch(reason => setError(reason.message)); }, []);
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [settings, engineInfo] = await Promise.all([
+          request<PublicModelSettings>('/api/v1/model-config'),
+          request<{ default: AgentEngineId }>('/api/v1/agent-engine'),
+        ]);
+        let resolved = settings;
+        const targetId = preferredProfileIdForEngine(settings.profiles, settings.activeId, engineInfo.default);
+        if (targetId) resolved = await request<PublicModelSettings>(`/api/v1/model-config/profiles/${targetId}/activate`, { method: 'POST' });
+        setModelSettings(resolved);
+        setEngineDefault(engineInfo.default);
+        setEngine(engineInfo.default);
+      } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    })();
+  }, []);
 
   function resetDraft() {
     setModelDraft(EMPTY_DRAFT);
@@ -87,6 +102,12 @@ export function useModelSettings(setError: (error: string) => void) {
     catch (reason) { setModelMessage(String(reason)); }
     finally { setModelBusy(false); }
   }
+  /** 切换引擎时自动激活该引擎偏好协议的模型配置（有则切，无则保持现状）。 */
+  function selectEngine(next: AgentEngineId) {
+    setEngine(next);
+    const targetId = preferredProfileIdForEngine(modelSettings.profiles, modelSettings.activeId, next);
+    if (targetId) void activateModelProfile(targetId);
+  }
   async function deleteModelProfile(id: string) {
     setModelBusy(true);
     try {
@@ -100,7 +121,7 @@ export function useModelSettings(setError: (error: string) => void) {
   return {
     modelConfig: modelSettings.active, modelProfiles: modelSettings.profiles, activeModelProfileId: modelSettings.activeId,
     modelDraft, setModelDraft, editingProfileId, modelFormOpen,
-    engineDefault, engine, setEngine, mode, setMode,
+    engineDefault, engine, setEngine: selectEngine, mode, setMode,
     modelApiKey, setModelApiKey, modelBusy, modelMessage, setModelMessage,
     startNewModelProfile, editModelProfile, cancelModelEdit, saveModelProfile, testModelConfig, activateModelProfile, deleteModelProfile,
   };

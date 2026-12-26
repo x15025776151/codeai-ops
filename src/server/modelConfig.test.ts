@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { SecretStore } from './connectors.js';
 import { ModelConfigService } from './modelConfig.js';
 import { MODEL_SECRET_ID } from '../shared/envTransfer.js';
-import { modelTestInput } from '../shared/modelConfig.js';
+import { modelTestInput, preferredProfileIdForEngine } from '../shared/modelConfig.js';
 
 function memorySecrets(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -378,4 +378,36 @@ test('read() has no keyError when the key was never configured', async () => {
     assert.equal(config.keyConfigured, false);
     assert.equal(config.keyError, undefined);
   });
+});
+
+const profileOf = (id: string, protocol: 'anthropic-messages' | 'openai-chat') => ({
+  id, name: id, provider: 'p', protocol, baseUrl: 'https://example.test', model: 'm', keyConfigured: true,
+});
+
+test('preferredProfileIdForEngine keeps an active anthropic profile for claude and picks openai for codeai', () => {
+  const profiles = [profileOf('a1', 'anthropic-messages'), profileOf('o1', 'openai-chat'), profileOf('o2', 'openai-chat')];
+  assert.equal(preferredProfileIdForEngine(profiles, 'a1', 'claude'), undefined);
+  assert.equal(preferredProfileIdForEngine(profiles, 'a1', 'codeai'), 'o1');
+});
+
+test('preferredProfileIdForEngine keeps an active openai profile for codeai and picks anthropic for claude', () => {
+  const profiles = [profileOf('o1', 'openai-chat'), profileOf('a1', 'anthropic-messages'), profileOf('a2', 'anthropic-messages')];
+  assert.equal(preferredProfileIdForEngine(profiles, 'o1', 'codeai'), undefined);
+  assert.equal(preferredProfileIdForEngine(profiles, 'o1', 'claude'), 'a1');
+});
+
+test('preferredProfileIdForEngine returns undefined when no profile matches the engine protocol or the list is empty', () => {
+  assert.equal(preferredProfileIdForEngine([profileOf('o1', 'openai-chat')], 'o1', 'claude'), undefined);
+  assert.equal(preferredProfileIdForEngine([profileOf('a1', 'anthropic-messages')], 'a1', 'codeai'), undefined);
+  assert.equal(preferredProfileIdForEngine([], '', 'claude'), undefined);
+  assert.equal(preferredProfileIdForEngine([], '', 'codeai'), undefined);
+});
+
+test('preferredProfileIdForEngine falls back to the first profile when activeId is unknown', () => {
+  const profiles = [profileOf('a1', 'anthropic-messages'), profileOf('o1', 'openai-chat')];
+  assert.equal(preferredProfileIdForEngine(profiles, 'ghost', 'claude'), undefined);
+  assert.equal(preferredProfileIdForEngine(profiles, 'ghost', 'codeai'), 'o1');
+  const openaiFirst = [profileOf('o1', 'openai-chat'), profileOf('a1', 'anthropic-messages')];
+  assert.equal(preferredProfileIdForEngine(openaiFirst, 'ghost', 'codeai'), undefined);
+  assert.equal(preferredProfileIdForEngine(openaiFirst, 'ghost', 'claude'), 'a1');
 });

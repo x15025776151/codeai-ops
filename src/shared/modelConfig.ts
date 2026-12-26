@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AgentEngineId } from './contracts.js';
 
 export const modelProtocol = z.enum(['anthropic-messages', 'openai-chat']);
 export type ModelProtocol = z.infer<typeof modelProtocol>;
@@ -33,3 +34,21 @@ export type PublicModelProfile = {
 export type PublicModelConfig = { id?: string; name?: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string; keyConfigured: boolean; keyError?: string; source: 'prototype' | 'claude-settings' | 'missing' };
 
 export type PublicModelSettings = { profiles: PublicModelProfile[]; activeId: string; active: PublicModelConfig };
+
+/** 各引擎偏好的模型协议：Claude 引擎用 Anthropic Messages，CodeAI 引擎优先 OpenAI Chat。 */
+export const ENGINE_PREFERRED_PROTOCOL: Record<AgentEngineId, ModelProtocol> = {
+  claude: 'anthropic-messages',
+  codeai: 'openai-chat',
+};
+
+/**
+ * 引擎切换时应自动切到的模型配置 id：
+ * 当前激活配置协议不符合该引擎偏好协议时，返回列表中第一个符合该协议的配置 id；
+ * 已符合或不存在符合协议的配置时返回 undefined（不切换）。
+ */
+export function preferredProfileIdForEngine(profiles: PublicModelProfile[], activeId: string, engine: AgentEngineId): string | undefined {
+  const protocol = ENGINE_PREFERRED_PROTOCOL[engine];
+  const active = profiles.find(profile => profile.id === activeId) ?? profiles[0];
+  if (active?.protocol === protocol) return undefined;
+  return profiles.find(profile => profile.protocol === protocol)?.id;
+}
