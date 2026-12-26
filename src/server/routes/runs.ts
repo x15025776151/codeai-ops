@@ -18,7 +18,6 @@ const EVIDENCE_PERSIST_INTERVAL_MS = 2000;
 export function registerRunRoutes(deps: RouteDeps) {
   const { app, store, persist, secrets, controllers, projectLock, runEvents } = deps;
   const { projects, runs, evaluations } = store;
-  const projectIsBusy = (projectId: string) => projectLock.isBusy(projectId);
 
   function modelProblem(engine: string) {
     if (deps.configuredAgent()) return Promise.resolve(undefined);
@@ -95,7 +94,7 @@ export function registerRunRoutes(deps: RouteDeps) {
       const project = projects.get(input.projectId);
       if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
       if (projectLock.isEditing(project.id)) { res.status(409).json({ error: 'An environment is being updated. Retry after verification finishes.' }); return; }
-      if ([...controllers.keys()].some(id => runs.get(id)?.projectId === project.id)) { res.status(409).json({ error: 'A diagnostic is running for this project. Retry after it completes.' }); return; }
+      if (input.scenarioId && [...controllers.keys()].some(id => runs.get(id)?.scenarioId)) { res.status(409).json({ error: 'A scenario evaluation is already running for this project. Retry after it completes.' }); return; }
       if (input.scenarioId && input.projectId !== deps.environment().projectId) { res.status(403).json({ error: 'Scenarios can only be attached to the isolated test project' }); return; }
       const engine = input.engine ?? deps.defaultEngine;
       const mode = input.mode ?? 'incident';
@@ -131,7 +130,6 @@ export function registerRunRoutes(deps: RouteDeps) {
     const project = projects.get(run.projectId);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     if (projectLock.isEditing(project.id)) { res.status(409).json({ error: 'An environment is being updated. Retry after verification finishes.' }); return; }
-    if (projectIsBusy(project.id)) { res.status(409).json({ error: '此项目有正在进行的诊断或环境修改' }); return; }
     const modelError = await modelProblem(run.engine);
     if (modelError) { res.status(400).json({ error: modelError }); return; }
     restoreConversation(run);

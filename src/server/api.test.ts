@@ -14,7 +14,8 @@ let url: string;
 let root: string;
 let repo: string;
 let repo2: string;
-let releaseAgent: (() => void) | undefined;
+const releaseAgentWaiters: Array<() => void> = [];
+const releaseAgent = () => { while (releaseAgentWaiters.length) releaseAgentWaiters.pop()!(); };
 let holdAgent = false;
 let failOnce = false;
 /** 让 agent 采集一条证据后再阻塞，用于验证证据落盘节流。 */
@@ -23,7 +24,7 @@ const agent: DiagnosticAgentPort = {
   engine: 'test',
   async run({ prompt, collect, callbacks }) {
     if (collectThenHold) await collect({ operation: 'inventory' });
-    if (holdAgent) await new Promise<void>(resolve => { releaseAgent = resolve; });
+    if (holdAgent) await new Promise<void>(resolve => { releaseAgentWaiters.push(resolve); });
     if (failOnce) { failOnce = false; throw new Error('model unavailable'); }
     callbacks?.onUsage?.({ inputTokens: 1200, cacheReadTokens: 800, outputTokens: 90 });
     return JSON.stringify({ findings: [{ cause: prompt.includes('Continue the existing') ? '结合上一轮继续排查' : '首轮诊断', confidence: 'low', evidenceIds: [] }], gaps: [], nextSteps: [], changeDrafts: [] });
@@ -659,4 +660,64 @@ test('invalid repository path reports the underlying git reason', async () => {
   const body = await response.json() as { error: string };
   assert.ok(body.error.startsWith('Select a readable local Git repository: '));
   assert.ok(body.error.length > 'Select a readable local Git repository: '.length);
+});
+
+async function createParallelProject(headers: { 'Content-Type': string }, name: string): Promise<Project> {
+  const created = await fetch(`${url}/api/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ name, repositories: [{ name: 'repo', path: repo }] }) });
+  assert.equal(created.status, 201);
+  return (await created.json() as { data: Project }).data;
+}
+
+async function waitForHold(count: number) {
+  for (let attempt = 0; attempt < 100 && releaseAgentWaiters.length < count; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.ok(releaseAgentWaiters.length >= count, 'agent did not hold');
+}
+
+async function waitForSettled(runId: string, headers: { 'Content-Type': string }): Promise<Run> {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const saved = (await (await fetch(`${url}/api/v1/runs/${runId}`, { headers })).json() as { data: Run }).data;
+    if (saved.status !== 'running') return saved;
+  }
+  throw new Error(`run ${runId} did not settle`);
+}
+
+test('a project can run multiple diagnoses in parallel', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const project = await createParallelProject(headers, 'parallel-diagnosis');
+  holdAgent = true;
+  const first = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '并行诊断 A', modelConsent: true }) });
+  assert.equal(first.status, 202);
+  await waitForHold(1);
+  const second = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '并行诊断 B', modelConsent: true }) });
+  assert.equal(second.status, 202);
+  await waitForHold(2);
+  const runA = (await first.json() as { data: Run }).data;
+  const runB = (await second.json() as { data: Run }).data;
+  holdAgent = false; releaseAgent();
+  assert.equal((await waitForSettled(runA.id, headers)).status, 'completed');
+  assert.equal((await waitForSettled(runB.id, headers)).status, 'completed');
+});
+
+test('a completed session accepts follow-ups while another diagnosis is running', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const project = await createParallelProject(headers, 'parallel-followup');
+  const done = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '已完成会话', modelConsent: true }) });
+  assert.equal(done.status, 202);
+  const doneRun = (await done.json() as { data: Run }).data;
+  assert.equal((await waitForSettled(doneRun.id, headers)).status, 'completed');
+  holdAgent = true;
+  const blocking = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '阻塞中的会话', modelConsent: true }) });
+  assert.equal(blocking.status, 202);
+  const blockingRun = (await blocking.json() as { data: Run }).data;
+  await waitForHold(1);
+  const followup = await fetch(`${url}/api/v1/runs/${doneRun.id}/followups`, { method: 'POST', headers, body: JSON.stringify({ message: '并行追问' }) });
+  assert.equal(followup.status, 202);
+  const sameRun = await fetch(`${url}/api/v1/runs/${blockingRun.id}/followups`, { method: 'POST', headers, body: JSON.stringify({ message: '同会话并发追问' }) });
+  assert.equal(sameRun.status, 409);
+  holdAgent = false; releaseAgent();
+  assert.equal((await waitForSettled(doneRun.id, headers)).status, 'completed');
+  assert.equal((await waitForSettled(blockingRun.id, headers)).status, 'completed');
 });

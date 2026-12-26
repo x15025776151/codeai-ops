@@ -22,18 +22,19 @@ export interface DiagnosisRunOptions {
   setSelected: (projectId: string) => void;
   setEngine: (engine: AgentEngineId) => void;
   setMode: (mode: RunMode) => void;
-  setBusy: (busy: boolean) => void;
   setError: (error: string) => void;
 }
 
 /** 诊断会话状态：新建/追问/重试/取消、SSE 事件流、会话列表与导出。 */
-export function useDiagnosisRun({ selected, project, engine, mode, setSelected, setEngine, setMode, setBusy, setError }: DiagnosisRunOptions) {
+export function useDiagnosisRun({ selected, project, engine, mode, setSelected, setEngine, setMode, setError }: DiagnosisRunOptions) {
   const [symptom, setSymptom] = useState('');
   const [modelConsent, setModelConsent] = useState(false);
   const [events, setEvents] = useState<DiagnosticEvent[]>([]);
   const [run, setRun] = useState<Run>();
   const [followup, setFollowup] = useState('');
   const [sessions, setSessions] = useState<RunSummary[]>([]);
+  const [starting, setStarting] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [environment, setEnvironment] = useState(DEFAULT_ENVIRONMENT);
   const [sessionPage, setSessionPage] = useState(1);
   const projectEnvironments = project ? projectEnvironmentNames(project).filter(group => group !== DEFAULT_ENVIRONMENT) : [];
@@ -42,6 +43,15 @@ export function useDiagnosisRun({ selected, project, engine, mode, setSelected, 
   useEffect(() => { setSessionPage(1); }, [selected]);
   useEffect(() => { if (!projectEnvironments.includes(environment)) setEnvironment(projectEnvironments[0] ?? DEFAULT_ENVIRONMENT); }, [project, environment]);
   useEffect(() => { void request<RunSummary[]>('/api/v1/runs').then(setSessions).catch(reason => setError(reason.message)); }, [run?.id, run?.status]);
+  /** 有后台运行中的会话时轮询刷新列表状态（切换到新会话后当前 SSE 已断开，列表仍需反映完成）。 */
+  const anyRunning = sessions.some(item => item.status === 'running');
+  useEffect(() => {
+    if (!anyRunning) return;
+    const timer = setInterval(() => {
+      void request<RunSummary[]>('/api/v1/runs').then(setSessions).catch(() => undefined);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [anyRunning]);
   useEffect(() => {
     if (!run || run.status !== 'running') return;
     const controller = new AbortController();
@@ -78,9 +88,6 @@ export function useDiagnosisRun({ selected, project, engine, mode, setSelected, 
               if (event.type === 'error') setError(event.message);
               if (event.type === 'state') {
                 setRun(previous => previous ? { ...previous, status: event.status } : previous);
-                if (event.status !== 'running') {
-                  setBusy(false);
-                }
                 finished = event.status !== 'running';
               }
             }
@@ -98,22 +105,24 @@ export function useDiagnosisRun({ selected, project, engine, mode, setSelected, 
   }, [run?.id, run?.status]);
 
   async function startDiagnosis(event: React.FormEvent) {
-    event.preventDefault(); setBusy(true); setError(''); setEvents([]);
+    event.preventDefault(); setStarting(true); setError(''); setEvents([]);
     try {
       const input = runInput.parse({ projectId: selected, symptom, modelConsent, engine, mode, environment: effectiveEnvironment });
       const created = await request<Run>('/api/v1/runs', { method: 'POST', body: JSON.stringify(input) });
       setRun(created); setSymptom(''); setModelConsent(false); setEvents(created.events); setFollowup('');
-    } catch (reason) { setError(String(reason)); setBusy(false); }
+    } catch (reason) { setError(String(reason)); }
+    finally { setStarting(false); }
   }
   async function cancel() { if (run) await request(`/api/v1/runs/${run.id}/cancel`, { method: 'POST' }); }
   async function submitTurn(body: Record<string, unknown>): Promise<boolean> {
     if (!run) return false;
-    setBusy(true); setError('');
+    setSubmitting(true); setError('');
     try {
       const updated = await request<Run>(`/api/v1/runs/${run.id}/followups`, { method: 'POST', body: JSON.stringify(body) });
       setRun(updated); setEvents(updated.events);
       return true;
-    } catch (reason) { setError(String(reason)); setBusy(false); return false; }
+    } catch (reason) { setError(String(reason)); return false; }
+    finally { setSubmitting(false); }
   }
   async function sendFollowup(event: React.FormEvent) {
     event.preventDefault();
@@ -131,7 +140,6 @@ export function useDiagnosisRun({ selected, project, engine, mode, setSelected, 
       setMode(saved.mode ?? 'incident');
       setEnvironment(saved.environment ?? DEFAULT_ENVIRONMENT);
       setRun(saved); setEvents(saved.events); setFollowup(''); setError('');
-      setBusy(saved.status === 'running');
     } catch (reason) { setError(String(reason)); }
   }
   function newConversation() {
@@ -167,7 +175,7 @@ export function useDiagnosisRun({ selected, project, engine, mode, setSelected, 
   return {
     symptom, setSymptom, modelConsent, setModelConsent, events, setEvents, run, setRun,
     followup, setFollowup, sessions, setSessions, environment: effectiveEnvironment, setEnvironment, sessionPage, setSessionPage,
-    projectEnvironments,
+    projectEnvironments, starting, submitting,
     startDiagnosis, cancel, sendFollowup, retryTurn, openConversation, newConversation, removeSession, exportMarkdown, clearRun,
   };
 }

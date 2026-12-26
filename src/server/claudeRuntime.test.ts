@@ -105,3 +105,17 @@ test('JS 版 CLI 缺少内嵌内容时返回 undefined', async () => {
   const result = await ensureExtractedClaudeJsCli(dataDir, 'digest-js', async () => undefined, async () => gzipSync(Buffer.from('c')));
   assert.equal(result, undefined);
 });
+
+test('并发释放同一摘要只执行一次', async () => {
+  const dataDir = await makeDataDir();
+  let loads = 0;
+  const load = async () => { loads++; return Buffer.from('v1'); };
+  const [first, second] = await Promise.all([
+    ensureExtractedClaudeCli(dataDir, 'digest-shared', load),
+    ensureExtractedClaudeCli(dataDir, 'digest-shared', load),
+  ]);
+  assert.equal(first, targetOf(dataDir));
+  assert.equal(second, first);
+  assert.equal(loads, 1);
+  assert.equal(await readFile(first!, 'utf8'), 'v1');
+});

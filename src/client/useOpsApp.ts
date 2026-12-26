@@ -34,9 +34,11 @@ export function useOpsApp() {
   const project = proj.projects.find(item => item.id === proj.selected);
   const diagnosis = useDiagnosisRun({
     selected: proj.selected, project, engine: model.engine, mode: model.mode,
-    setSelected: proj.setSelected, setEngine: model.setEngine, setMode: model.setMode, setBusy, setError,
+    setSelected: proj.setSelected, setEngine: model.setEngine, setMode: model.setMode, setError,
   });
   const form = useResourceForm({ projects: proj.projects, request, refresh: proj.refresh, setBusy, setError });
+  /** 任一会话运行中（含后台运行、未在当前视图的会话）都视为项目忙，用于禁用环境/仓库/资源写操作。 */
+  const anyRunActive = diagnosis.run?.status === 'running' || diagnosis.sessions.some(item => item.status === 'running');
 
   const activeEnvironment = diagnosis.run?.environment ?? diagnosis.environment;
   const environmentResources = (project?.resources ?? []).filter(resource => (resource.environment ?? DEFAULT_ENVIRONMENT) === activeEnvironment && resource.enabled !== false);
@@ -65,7 +67,7 @@ export function useOpsApp() {
     knowledgeEditor: proj.knowledgeEditor, setKnowledgeEditor: proj.setKnowledgeEditor, updateProjectKnowledge: proj.updateProjectKnowledge,
     symptom: diagnosis.symptom, setSymptom: diagnosis.setSymptom, modelConsent: diagnosis.modelConsent, setModelConsent: diagnosis.setModelConsent,
     events: diagnosis.events, setEvents: diagnosis.setEvents, run: diagnosis.run, setRun: diagnosis.setRun,
-    busy, error, clearError,
+    busy: busy || anyRunActive, error, clearError,
     ...form, followup: diagnosis.followup, setFollowup: diagnosis.setFollowup,
     sessions: diagnosis.sessions, showModelSettings: nav.showModelSettings, setShowModelSettings: nav.setShowModelSettings,
     section: nav.section, setSection: nav.setSection, modelConfig: model.modelConfig,
@@ -84,6 +86,7 @@ export function useOpsApp() {
     duplicatingResource: proj.duplicatingResource, setDuplicatingResource: proj.setDuplicatingResource, duplicateResource: proj.duplicateResource,
     removeRepository: proj.removeRepository, updateRepository: proj.updateRepository, toggleRepository: proj.toggleRepository, toggleResource: proj.toggleResource, cancel: diagnosis.cancel,
     sendFollowup: diagnosis.sendFollowup, retryTurn: diagnosis.retryTurn, openConversation: diagnosis.openConversation, newConversation: diagnosis.newConversation,
+    starting: diagnosis.starting, submitting: diagnosis.submitting,
     removeSession: diagnosis.removeSession, saveModelProfile: model.saveModelProfile, testModelConfig: model.testModelConfig, exportMarkdown: diagnosis.exportMarkdown,
   };
 }

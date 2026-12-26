@@ -125,7 +125,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                   })}
                 </span>
               </label>
-              <button className={`${btnPrimary} h-9 shrink-0`} disabled={!ops.project || !ops.modelConsent || ops.busy}>
+              <button className={`${btnPrimary} h-9 shrink-0`} disabled={!ops.project || !ops.modelConsent || ops.starting}>
                 <Play size={13} />
                 {t(`ops.diagnosis.start${variant}`)}
               </button>
@@ -231,7 +231,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                       {retryTarget && (
                         <button
                           type="button"
-                          disabled={ops.busy || running}
+                          disabled={ops.submitting || running}
                           onClick={() => void ops.retryTurn(retryTarget.id)}
                           className="inline-flex items-center gap-1 rounded-md border border-red-300 px-2 py-0.5 text-[10px] text-red-600 transition-colors hover:bg-red-100 disabled:opacity-50 dark:border-red-500/40 dark:text-red-400 dark:hover:bg-red-500/20"
                         >
@@ -333,7 +333,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                   maxLength={4000}
                   required
                 />
-                <button className={`${btnPrimary} h-8 self-end`} disabled={ops.busy || !ops.followup.trim()}>{t('ops.diagnosis.followup')}</button>
+                <button className={`${btnPrimary} h-8 self-end`} disabled={ops.submitting || !ops.followup.trim()}>{t('ops.diagnosis.followup')}</button>
               </form>
             )}
           </section>

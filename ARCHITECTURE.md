@@ -58,7 +58,7 @@ CLIENT --> SH
 | `src/server/routes/*` | HTTP 适配层：`system.ts` / `projects.ts` / `runs.ts` / `lab.ts`，依赖经 `routes/deps.ts` 注入 |
 | `src/server/store.ts` | 项目/诊断/评估状态 + `state.json` 持久化/恢复/迁移 |
 | `src/server/runEvents.ts` | 诊断事件发布与 SSE 订阅（`RunEventBus`） |
-| `src/server/projectLock.ts` | 项目级互斥（诊断 / 资源编辑） |
+| `src/server/projectLock.ts` | 项目级互斥（诊断 ↔ 环境/资源修改；诊断之间不互斥） |
 | `src/server/main.ts` | 仅装配：状态初始化、鉴权中间件、注册路由、静态资源、启动与关停 |
 | `src/client/useOpsApp.ts` | 组合域 hooks（`useNavigation` / `useModelSettings` / `useProjectsState` / `useDiagnosisRun` / `useResourceForm`）并派生跨域数据 |
 | `src/client/api.ts` | `request` 封装（鉴权头、401 重登） |

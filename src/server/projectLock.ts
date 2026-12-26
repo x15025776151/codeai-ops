@@ -1,4 +1,4 @@
-/** 项目级互斥：诊断、环境修改与资源/仓库开关在一个项目内互斥。 */
+/** 项目级互斥：诊断之间不互斥；仅「诊断 ↔ 环境/资源修改」互斥，同一会话内轮次互斥由路由保证。 */
 export function createProjectLock(hasActiveRun: (projectId: string) => boolean) {
   const edits = new Set<string>();
   return {

@@ -131,7 +131,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
       <section className={`${card} p-4`}>
         <div className="flex items-center justify-between gap-2">
           <h2 className={sectionTitle}>{t(`ops.context.sessions${variant}`)}</h2>
-          <button type="button" className={`${btnSecondary} px-2 py-1`} disabled={running} onClick={ops.newConversation}>
+          <button type="button" className={`${btnSecondary} px-2 py-1`} onClick={ops.newConversation}>
             <Plus size={11} />
             {t(`ops.context.newSession${variant}`)}
           </button>
@@ -150,7 +150,6 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
               <button
                 type="button"
                 className="block w-full pr-5 text-left"
-                disabled={running && ops.run?.id !== item.id}
                 onClick={() => void ops.openConversation(item.id)}
               >
                 <b className="block truncate text-xs font-medium text-slate-700 dark:text-slate-200">{item.symptom}</b>
