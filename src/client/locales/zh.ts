@@ -198,6 +198,7 @@ const zh = {
       nextSteps: '建议下一步',
       drafts: '操作草案 · 需人工执行',
       draftsGeneral: '方案草案 · 需人工执行',
+      remediation: '修复建议',
       draftsData: '变更草案 · 需人工执行',
       continuing: '正在结合已有结论继续分析…',
       followupPlaceholder: '继续追问，例如：能否进一步确认影响范围？',

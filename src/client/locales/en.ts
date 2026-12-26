@@ -198,6 +198,7 @@ const en = {
       nextSteps: 'Suggested next steps',
       drafts: 'Operation drafts · run manually',
       draftsGeneral: 'Proposal drafts · run manually',
+      remediation: 'Remediation suggestions',
       draftsData: 'Change drafts · run manually',
       continuing: 'Analyzing further with the conclusions so far…',
       followupPlaceholder: 'Follow up, e.g. can you further confirm the impact scope?',

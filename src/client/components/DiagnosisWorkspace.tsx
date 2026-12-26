@@ -17,9 +17,45 @@ const CONFIDENCE_STYLE: Record<Report['findings'][number]['confidence'], string>
 const envSelect =
   'h-7 w-auto cursor-pointer appearance-none rounded-lg border border-slate-200 bg-white pl-2.5 pr-7 text-[11px] font-medium text-slate-700 outline-none transition-colors hover:border-slate-300 focus:border-blue-400 dark:border-slate-700/50 dark:bg-obsidian-800 dark:text-slate-200 dark:hover:border-slate-600 dark:focus:border-blue-500';
 
+function DraftList({ drafts, labels }: {
+  drafts: Report['changeDrafts'];
+  labels: { target: string; impact: string; verification: string; rollback: string };
+}) {
+  return (
+    <>
+      {drafts.map((item, index) => typeof item === 'string' ? (
+        <pre key={index} className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-white p-2 font-mono text-[10px] leading-relaxed text-slate-600 dark:border-slate-700/40 dark:bg-obsidian-800 dark:text-slate-300">{item}</pre>
+      ) : (
+        <div key={index} className="mt-1 space-y-1 rounded-lg border border-slate-200 bg-white p-2 text-[10px] leading-relaxed text-slate-600 dark:border-slate-700/40 dark:bg-obsidian-800 dark:text-slate-300">
+          <b className="block text-slate-700 dark:text-slate-200">{item.title}</b>
+          <p><b className="text-slate-700 dark:text-slate-200">{labels.target}: </b>{item.target}</p>
+          <pre className="whitespace-pre-wrap break-words rounded border border-slate-200 bg-slate-50 p-1.5 font-mono dark:border-slate-700/40 dark:bg-obsidian-900">{item.proposal}</pre>
+          <p><b className="text-slate-700 dark:text-slate-200">{labels.impact}: </b>{item.impact}</p>
+          <p><b className="text-slate-700 dark:text-slate-200">{labels.verification}: </b>{item.verification}</p>
+          <p><b className="text-slate-700 dark:text-slate-200">{labels.rollback}: </b>{item.rollback}</p>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function NextStepList({ steps }: { steps: string[] }) {
+  return (
+    <>
+      {steps.map((item, index) => (
+        <p key={index} className="mt-1 flex gap-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+          <b className="font-mono text-[10px] text-blue-600 dark:text-blue-400">{String(index + 1).padStart(2, '0')}</b>
+          <span>{item}</span>
+        </p>
+      ))}
+    </>
+  );
+}
+
 export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
   const variant = modeVariant(ops.activeMode);
+  const isIncident = ops.activeMode === 'incident';
   const modeLabel = modeName(ops.activeMode);
   const running = ops.run?.status === 'running';
   const usage = contextUsage(ops.events);
@@ -247,6 +283,31 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                       <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-700 dark:text-slate-200">{turn.report.summary}</p>
                     </div>
                   )}
+                  {turn.report && isIncident && (turn.report.changeDrafts.length > 0 || turn.report.nextSteps.length > 0) && (
+                    <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2 dark:border-emerald-500/30 dark:bg-emerald-500/10">
+                      <span className="text-[10px] font-semibold tracking-wide text-emerald-700 dark:text-emerald-400">{t('ops.diagnosis.remediation')}</span>
+                      {turn.report.changeDrafts.length > 0 && (
+                        <div className="mt-1.5">
+                          <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t('ops.diagnosis.drafts')}</h3>
+                          <DraftList
+                            drafts={turn.report.changeDrafts}
+                            labels={{
+                              target: t('ops.diagnosis.draftTarget'),
+                              impact: t('ops.diagnosis.draftImpact'),
+                              verification: t('ops.diagnosis.draftVerification'),
+                              rollback: t('ops.diagnosis.draftRollback'),
+                            }}
+                          />
+                        </div>
+                      )}
+                      {turn.report.nextSteps.length > 0 && (
+                        <div className="mt-2">
+                          <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t('ops.diagnosis.nextSteps')}</h3>
+                          <NextStepList steps={turn.report.nextSteps} />
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {turn.report && (
                     <details className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
                       <summary className="cursor-pointer text-blue-600 dark:text-blue-400">{t('ops.diagnosis.viewTurnReport')}</summary>
@@ -285,30 +346,24 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                           {turn.report.gaps.map((text, index) => <p key={index} className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">{text}</p>)}
                         </div>
                       )}
-                      <div className={`${cardMuted} mt-2 p-3`}>
-                        <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t('ops.diagnosis.nextSteps')}</h3>
-                        {turn.report.nextSteps.map((item, index) => (
-                          <p key={index} className="mt-1 flex gap-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                            <b className="font-mono text-[10px] text-blue-600 dark:text-blue-400">{String(index + 1).padStart(2, '0')}</b>
-                            <span>{item}</span>
-                          </p>
-                        ))}
-                      </div>
-                      {turn.report.changeDrafts.length > 0 && (
+                      {!isIncident && (
+                        <div className={`${cardMuted} mt-2 p-3`}>
+                          <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t('ops.diagnosis.nextSteps')}</h3>
+                          <NextStepList steps={turn.report.nextSteps} />
+                        </div>
+                      )}
+                      {!isIncident && turn.report.changeDrafts.length > 0 && (
                         <div className={`${cardMuted} mt-2 p-3`}>
                           <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t(`ops.diagnosis.drafts${variant}`)}</h3>
-                          {turn.report.changeDrafts.map((item, index) => typeof item === 'string' ? (
-                            <pre key={index} className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-white p-2 font-mono text-[10px] leading-relaxed text-slate-600 dark:border-slate-700/40 dark:bg-obsidian-800 dark:text-slate-300">{item}</pre>
-                          ) : (
-                            <div key={index} className="mt-1 space-y-1 rounded-lg border border-slate-200 bg-white p-2 text-[10px] leading-relaxed text-slate-600 dark:border-slate-700/40 dark:bg-obsidian-800 dark:text-slate-300">
-                              <b className="block text-slate-700 dark:text-slate-200">{item.title}</b>
-                              <p><b className="text-slate-700 dark:text-slate-200">{t('ops.diagnosis.draftTarget')}: </b>{item.target}</p>
-                              <pre className="whitespace-pre-wrap break-words rounded border border-slate-200 bg-slate-50 p-1.5 font-mono dark:border-slate-700/40 dark:bg-obsidian-900">{item.proposal}</pre>
-                              <p><b className="text-slate-700 dark:text-slate-200">{t('ops.diagnosis.draftImpact')}: </b>{item.impact}</p>
-                              <p><b className="text-slate-700 dark:text-slate-200">{t('ops.diagnosis.draftVerification')}: </b>{item.verification}</p>
-                              <p><b className="text-slate-700 dark:text-slate-200">{t('ops.diagnosis.draftRollback')}: </b>{item.rollback}</p>
-                            </div>
-                          ))}
+                          <DraftList
+                            drafts={turn.report.changeDrafts}
+                            labels={{
+                              target: t('ops.diagnosis.draftTarget'),
+                              impact: t('ops.diagnosis.draftImpact'),
+                              verification: t('ops.diagnosis.draftVerification'),
+                              rollback: t('ops.diagnosis.draftRollback'),
+                            }}
+                          />
                         </div>
                       )}
                     </details>
