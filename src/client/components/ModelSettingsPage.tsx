@@ -1,6 +1,7 @@
 import { Check, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { OpsState } from '../useOpsApp.js';
+import { formatContextWindow } from '../../shared/modelConfig.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label } from '../styles.js';
 
 const MESSAGE_KEYS: Record<string, string> = {
@@ -8,6 +9,7 @@ const MESSAGE_KEYS: Record<string, string> = {
   saved: 'ops.model.saved',
   testing: 'ops.model.testing',
   removed: 'ops.model.removed',
+  contextWindowInvalid: 'ops.model.contextWindowInvalid',
 };
 
 export function ModelSettingsPage({ ops }: { ops: OpsState }) {
@@ -75,7 +77,7 @@ export function ModelSettingsPage({ ops }: { ops: OpsState }) {
                     </span>
                   </div>
                   <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
-                    {profile.provider} · {protocolLabel(profile.protocol)} · {profile.model}
+                    {profile.provider} · {protocolLabel(profile.protocol)} · {profile.model} · {formatContextWindow(profile.contextWindow)}
                   </p>
                   <p className="mt-0.5 break-all font-mono text-[10px] text-slate-400 dark:text-slate-500">{profile.baseUrl}</p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
@@ -150,6 +152,16 @@ export function ModelSettingsPage({ ops }: { ops: OpsState }) {
         <label className="grid gap-1.5">
           <span className={label}>{t('ops.model.model')}</span>
           <input className={input} value={ops.modelDraft.model} placeholder={t('ops.model.modelPlaceholder')} required onChange={event => ops.setModelDraft({ ...ops.modelDraft, model: event.target.value })} />
+        </label>
+        <label className="grid gap-1.5">
+          <span className={label}>{t('ops.model.contextWindow')}</span>
+          <input
+            className={input}
+            value={ops.modelDraft.contextWindow}
+            placeholder={t('ops.model.contextWindowPlaceholder')}
+            onChange={event => ops.setModelDraft({ ...ops.modelDraft, contextWindow: event.target.value })}
+          />
+          <small className={hint}>{t('ops.model.contextWindowHelp')}</small>
         </label>
         <label className="grid gap-1.5">
           <span className={label}>{t('ops.model.apiKey')}</span>

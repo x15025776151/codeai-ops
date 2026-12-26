@@ -59,7 +59,8 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
   const modeLabel = modeName(ops.activeMode);
   const running = ops.run?.status === 'running';
   const usage = contextUsage(ops.events);
-  const usagePct = Math.min(100, Math.round((usage.contextTokens / CONTEXT_WINDOW_TOKENS) * 100));
+  const contextWindow = ops.modelConfig.contextWindow || CONTEXT_WINDOW_TOKENS;
+  const usagePct = Math.min(100, Math.round((usage.contextTokens / contextWindow) * 100));
   const usageStyle = usagePct >= 85
     ? 'border-rose-200 text-rose-600 dark:border-rose-500/30 dark:text-rose-400'
     : usagePct >= 60
@@ -221,7 +222,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                     className={`ml-2 rounded-md border px-2 py-1 font-mono text-[10px] ${usageStyle}`}
                     title={t('ops.diagnosis.contextUsageTitle', { total: formatTokens(usage.contextTokens + usage.outputTokens) })}
                   >
-                    {t('ops.diagnosis.contextUsage', { used: formatTokens(usage.contextTokens), max: formatTokens(CONTEXT_WINDOW_TOKENS), pct: usagePct })}
+                    {t('ops.diagnosis.contextUsage', { used: formatTokens(usage.contextTokens), max: formatTokens(contextWindow), pct: usagePct })}
                   </span>
                 )}
                 {ops.run?.id && (

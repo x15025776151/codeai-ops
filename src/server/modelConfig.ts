@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { DEFAULT_CONTEXT_WINDOW_TOKENS, parseContextWindow } from '../shared/modelConfig.js';
 import type { ModelProfileInput, ModelProtocol, ModelTestInput, PublicModelConfig, PublicModelProfile, PublicModelSettings } from '../shared/modelConfig.js';
 import type { SecretStore } from './connectors.js';
 import { MODEL_SECRET_ID } from '../shared/envTransfer.js';
@@ -10,8 +11,10 @@ const LEGACY_PROFILE_ID = 'default';
 const secretIdOf = (profileId: string) => profileId === LEGACY_PROFILE_ID ? MODEL_SECRET_ID : `${MODEL_SECRET_ID}:${profileId}`;
 const allowedHosts = new Set(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_REASONING_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'API_TIMEOUT_MS', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY']);
 
-export type StoredModelProfile = { id: string; name: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string };
+export type StoredModelProfile = { id: string; name: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string; contextWindow?: number };
 type StoredModelConfigFile = { version: 2; activeId: string; profiles: StoredModelProfile[] };
+
+const effectiveContextWindow = (profile?: StoredModelProfile) => profile?.contextWindow ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
 
 /** 与 agent-core 适配器的 endpoint() 规则一致：baseUrl 以 /v\d+ 结尾时不再重复拼 /v1。 */
 function messagesUrl(baseUrl: string) {
@@ -73,6 +76,7 @@ function parseProfile(raw: unknown): StoredModelProfile | undefined {
     protocol: value.protocol === 'openai-chat' ? 'openai-chat' : 'anthropic-messages',
     baseUrl: value.baseUrl,
     model: value.model,
+    ...(typeof value.contextWindow === 'number' && parseContextWindow(value.contextWindow) ? { contextWindow: value.contextWindow } : {}),
   };
 }
 
@@ -140,7 +144,7 @@ export class ModelConfigService {
         // 未配置过密钥属正常状态；其余失败（密钥缺失、无法解密）要原样透出，不能当作“未填写”。
         if (message !== 'Secret not found') secretError = message;
       }
-      const config: PublicModelConfig = { ...profile, keyConfigured: !!apiKey, source: 'prototype', ...(secretError ? { keyError: secretError } : {}) };
+      const config: PublicModelConfig = { ...profile, contextWindow: effectiveContextWindow(profile), keyConfigured: !!apiKey, source: 'prototype', ...(secretError ? { keyError: secretError } : {}) };
       return { config, stored: profile, apiKey, secretError };
     }
     const env = await this.claudeSettingsEnv();
@@ -149,7 +153,7 @@ export class ModelConfigService {
     const source = apiKey && env.ANTHROPIC_BASE_URL && model ? 'claude-settings' : 'missing';
     const config: PublicModelConfig = {
       provider: source === 'claude-settings' ? 'Claude settings' : '', protocol: 'anthropic-messages', baseUrl: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com', model,
-      keyConfigured: !!apiKey, source,
+      contextWindow: DEFAULT_CONTEXT_WINDOW_TOKENS, keyConfigured: !!apiKey, source,
     };
     return { config, apiKey };
   }
@@ -159,7 +163,7 @@ export class ModelConfigService {
     const profiles: PublicModelProfile[] = [];
     for (const profile of file.profiles) {
       const apiKey = await this.secrets.get(secretIdOf(profile.id)).catch(() => '');
-      profiles.push({ id: profile.id, name: profile.name, provider: profile.provider, protocol: profile.protocol, baseUrl: profile.baseUrl, model: profile.model, keyConfigured: !!apiKey });
+      profiles.push({ id: profile.id, name: profile.name, provider: profile.provider, protocol: profile.protocol, baseUrl: profile.baseUrl, model: profile.model, contextWindow: effectiveContextWindow(profile), keyConfigured: !!apiKey });
     }
     return { profiles, activeId: this.activeProfile(file)?.id ?? '', active: (await this.read()).config };
   }
@@ -171,6 +175,7 @@ export class ModelConfigService {
     const profile: StoredModelProfile = {
       id, name: input.name, provider: input.provider,
       protocol: input.protocol ?? 'anthropic-messages', baseUrl: input.baseUrl, model: input.model,
+      contextWindow: input.contextWindow ?? DEFAULT_CONTEXT_WINDOW_TOKENS,
     };
     file.profiles.push(profile);
     if (!file.activeId || !file.profiles.some(item => item.id === file.activeId)) file.activeId = id;
@@ -187,6 +192,7 @@ export class ModelConfigService {
     file.profiles[index] = {
       id, name: input.name, provider: input.provider,
       protocol: input.protocol ?? existing.protocol, baseUrl: input.baseUrl, model: input.model,
+      contextWindow: input.contextWindow ?? effectiveContextWindow(existing),
     };
     if (input.apiKey) await this.secrets.set(secretIdOf(id), input.apiKey);
     await this.persist(file);
@@ -212,7 +218,7 @@ export class ModelConfigService {
   }
 
   /** 环境导入兼容入口：更新当前激活配置；没有任何配置时新建一份并设为当前。 */
-  async save(stored: { provider: string; name?: string; protocol?: ModelProtocol; baseUrl: string; model: string }, apiKey?: string) {
+  async save(stored: { provider: string; name?: string; protocol?: ModelProtocol; baseUrl: string; model: string; contextWindow?: number }, apiKey?: string) {
     const file = await this.load();
     const active = this.activeProfile(file);
     if (active) {
@@ -224,6 +230,7 @@ export class ModelConfigService {
         protocol: stored.protocol ?? active.protocol,
         baseUrl: stored.baseUrl,
         model: stored.model,
+        contextWindow: stored.contextWindow ?? effectiveContextWindow(active),
       };
       if (apiKey) await this.secrets.set(secretIdOf(active.id), apiKey);
     } else {
@@ -231,6 +238,7 @@ export class ModelConfigService {
       file.profiles.push({
         id, name: stored.name ?? (stored.provider || stored.model), provider: stored.provider,
         protocol: stored.protocol ?? 'anthropic-messages', baseUrl: stored.baseUrl, model: stored.model,
+        contextWindow: stored.contextWindow ?? DEFAULT_CONTEXT_WINDOW_TOKENS,
       });
       file.activeId = id;
       if (apiKey) await this.secrets.set(secretIdOf(id), apiKey);
@@ -258,11 +266,11 @@ export class ModelConfigService {
   }
 
   /** CodeAI 引擎用：把「模型设置」页（没有时回退 Claude settings）解析成一次请求所需的连接信息。 */
-  async resolveModel(profileId?: string): Promise<{ protocol: ModelProtocol; baseUrl: string; model: string; apiKey: string }> {
+  async resolveModel(profileId?: string): Promise<{ protocol: ModelProtocol; baseUrl: string; model: string; apiKey: string; contextWindow: number }> {
     const { config, apiKey, secretError } = await this.read(profileId);
     if (!apiKey) throw new Error(secretError ? `模型 API Key 读取失败：${secretError}` : '模型 API Key 尚未配置');
     if (!config.model) throw new Error('模型名称尚未配置');
-    return { protocol: config.protocol, baseUrl: config.baseUrl.replace(/\/+$/, ''), model: config.model, apiKey };
+    return { protocol: config.protocol, baseUrl: config.baseUrl.replace(/\/+$/, ''), model: config.model, apiKey, contextWindow: config.contextWindow };
   }
 
   async test(input?: ModelTestInput) {

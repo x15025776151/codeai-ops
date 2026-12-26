@@ -32,7 +32,7 @@ const run = (id: string, projectId: string): Run => ({ id, projectId, symptom: '
 
 const fakeModelConfig = {
   read: async () => ({
-    config: { provider: 'p', protocol: 'anthropic-messages' as const, baseUrl: 'https://example.test', model: 'm', keyConfigured: true, source: 'prototype' as const },
+    config: { provider: 'p', protocol: 'anthropic-messages' as const, baseUrl: 'https://example.test', model: 'm', contextWindow: 200_000, keyConfigured: true, source: 'prototype' as const },
     stored: { id: 'default', name: 'p', provider: 'p', protocol: 'anthropic-messages' as const, baseUrl: 'https://example.test', model: 'm' },
     apiKey: 'model-key',
   }),
@@ -289,6 +289,49 @@ test('env bundle round-trips per-group production commits and accepts legacy bun
     const missingResult = await applyEnvBundle({ bundle: missingBundle, mode: 'merge', repoPaths: {}, existing: missingExisting, secrets: store, modelConfig: { save: async () => undefined }, persist: async () => {}, dataDir, resolveRepo: async input => input });
     assert.equal(missingExisting.projects.get('p-missing')?.repositories[0].productionCommits, undefined);
     assert.ok(missingResult.warnings.some(warning => warning.includes('资源组「prod」') && warning.includes('不存在于仓库历史中')));
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('env bundle carries the model context window and defaults legacy bundles to 200k', async () => {
+  const modelConfig = {
+    read: async () => ({
+      config: { provider: 'p', protocol: 'anthropic-messages' as const, baseUrl: 'https://example.test', model: 'm', contextWindow: 500_000, keyConfigured: true, source: 'prototype' as const },
+      stored: { id: 'default', name: 'p', provider: 'p', protocol: 'anthropic-messages' as const, baseUrl: 'https://example.test', model: 'm', contextWindow: 500_000 },
+      apiKey: 'model-key',
+    }),
+  };
+  const { store } = memoryStore();
+  const bundle = await buildEnvBundle({ projects: [project('p-cw')], secrets: store, modelConfig, includeModelConfig: true, includeSecrets: false });
+  assert.equal(bundle.modelConfig?.contextWindow, 500_000);
+
+  const analyzed = await analyzeEnvBundle(bundle, undefined, async input => input);
+  assert.equal(analyzed.summary.modelConfig?.contextWindow, 500_000);
+
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-env-context-window-'));
+  try {
+    const saved: Array<Record<string, unknown>> = [];
+    const existing = { projects: new Map<string, Project>(), runs: new Map<string, Run>(), evaluations: new Map<string, Run>() };
+    await applyEnvBundle({
+      bundle, mode: 'merge', repoPaths: {}, existing, secrets: store,
+      modelConfig: { save: async stored => { saved.push(stored as unknown as Record<string, unknown>); } },
+      persist: async () => {}, dataDir, resolveRepo: async input => input,
+    });
+    assert.equal(saved[0].contextWindow, 500_000);
+
+    const legacyBundle: EnvBundle = {
+      format: ENV_BUNDLE_FORMAT, version: ENV_BUNDLE_VERSION, exportedAt: '',
+      projects: [],
+      modelConfig: { provider: 'p', baseUrl: 'https://example.test', model: 'm' },
+    };
+    const legacySaved: Array<Record<string, unknown>> = [];
+    await applyEnvBundle({
+      bundle: legacyBundle, mode: 'merge', repoPaths: {}, existing, secrets: store,
+      modelConfig: { save: async stored => { legacySaved.push(stored as unknown as Record<string, unknown>); } },
+      persist: async () => {}, dataDir, resolveRepo: async input => input,
+    });
+    assert.equal(legacySaved[0].contextWindow, undefined);
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }

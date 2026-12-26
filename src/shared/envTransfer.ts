@@ -37,7 +37,7 @@ export type EnvBundle = {
     resources: Array<Record<string, unknown>>;
     knowledge?: string;
   }>;
-  modelConfig?: { provider: string; protocol?: 'anthropic-messages' | 'openai-chat'; baseUrl: string; model: string };
+  modelConfig?: { provider: string; protocol?: 'anthropic-messages' | 'openai-chat'; baseUrl: string; model: string; contextWindow?: number };
   secrets?: { encrypted: true; data: string };
 };
 
@@ -48,7 +48,7 @@ export type EnvImportSummary = {
     repositories: Array<{ id: string; name: string; path: string; exists: boolean }>;
     resourceCount: number;
   }>;
-  modelConfig?: { provider: string; protocol?: 'anthropic-messages' | 'openai-chat'; baseUrl: string; model: string };
+  modelConfig?: { provider: string; protocol?: 'anthropic-messages' | 'openai-chat'; baseUrl: string; model: string; contextWindow?: number };
   secrets: { included: boolean; decryptedOk: boolean };
 };
 

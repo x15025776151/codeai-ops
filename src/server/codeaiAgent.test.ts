@@ -210,6 +210,11 @@ test('model resolver picks the OpenAI Chat provider for openai-chat protocol', a
   assert.equal(resolved.ref.provider.api, 'openai-completions');
 });
 
+test('model resolver uses the configured context window when provided', async () => {
+  const resolved = await opsModelResolver({ resolveModel: async () => ({ protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x', apiKey: 'secret', contextWindow: 500_000 }) }).resolve({});
+  assert.equal(resolved.ref.contextWindow, 500_000);
+});
+
 test('model resolver surfaces a missing API key', async () => {
   await assert.rejects(opsModelResolver({ resolveModel: async () => { throw new Error('模型 API Key 尚未配置'); } }).resolve({}), /API Key/);
 });

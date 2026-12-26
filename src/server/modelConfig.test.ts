@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { SecretStore } from './connectors.js';
 import { ModelConfigService } from './modelConfig.js';
 import { MODEL_SECRET_ID } from '../shared/envTransfer.js';
-import { modelTestInput, preferredProfileIdForEngine } from '../shared/modelConfig.js';
+import { formatContextWindow, modelProfileInput, modelTestInput, parseContextWindow, preferredProfileIdForEngine } from '../shared/modelConfig.js';
 
 function memorySecrets(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -64,13 +64,13 @@ test('create() stores multiple profiles with separate keys and activate() switch
     assert.equal(values.get(`${MODEL_SECRET_ID}:${idA}`), 'key-a');
     assert.equal(values.get(`${MODEL_SECRET_ID}:${idB}`), 'key-b');
 
-    assert.deepEqual(await service.resolveModel(), { protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: 'claude-x', apiKey: 'key-a' });
+    assert.deepEqual(await service.resolveModel(), { protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: 'claude-x', apiKey: 'key-a', contextWindow: 200_000 });
 
     const activated = await service.activate(idB);
     assert.equal(activated.activeId, idB);
     assert.equal(activated.active.provider, 'OpenAI');
     assert.equal(activated.active.model, 'gpt-x');
-    assert.deepEqual(await service.resolveModel(), { protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x', apiKey: 'key-b' });
+    assert.deepEqual(await service.resolveModel(), { protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x', apiKey: 'key-b', contextWindow: 200_000 });
   });
 });
 
@@ -381,7 +381,7 @@ test('read() has no keyError when the key was never configured', async () => {
 });
 
 const profileOf = (id: string, protocol: 'anthropic-messages' | 'openai-chat') => ({
-  id, name: id, provider: 'p', protocol, baseUrl: 'https://example.test', model: 'm', keyConfigured: true,
+  id, name: id, provider: 'p', protocol, baseUrl: 'https://example.test', model: 'm', contextWindow: 200_000, keyConfigured: true,
 });
 
 test('preferredProfileIdForEngine keeps an active anthropic profile for claude and picks openai for codeai', () => {
@@ -410,4 +410,70 @@ test('preferredProfileIdForEngine falls back to the first profile when activeId 
   const openaiFirst = [profileOf('o1', 'openai-chat'), profileOf('a1', 'anthropic-messages')];
   assert.equal(preferredProfileIdForEngine(openaiFirst, 'ghost', 'codeai'), undefined);
   assert.equal(preferredProfileIdForEngine(openaiFirst, 'ghost', 'claude'), 'a1');
+});
+
+test('parseContextWindow accepts k/m shorthand and plain integers', () => {
+  assert.equal(parseContextWindow('200k'), 200_000);
+  assert.equal(parseContextWindow('500k'), 500_000);
+  assert.equal(parseContextWindow('1m'), 1_000_000);
+  assert.equal(parseContextWindow('1.5m'), 1_500_000);
+  assert.equal(parseContextWindow('200K'), 200_000);
+  assert.equal(parseContextWindow('200000'), 200_000);
+  assert.equal(parseContextWindow(200_000), 200_000);
+});
+
+test('parseContextWindow rejects malformed or out-of-range input', () => {
+  assert.equal(parseContextWindow(''), undefined);
+  assert.equal(parseContextWindow('abc'), undefined);
+  assert.equal(parseContextWindow('0.5k'), undefined);
+  assert.equal(parseContextWindow(999), undefined);
+  assert.equal(parseContextWindow('11m'), undefined);
+  assert.equal(parseContextWindow('-200k'), undefined);
+});
+
+test('formatContextWindow renders k/m shorthand', () => {
+  assert.equal(formatContextWindow(200_000), '200k');
+  assert.equal(formatContextWindow(1_000_000), '1m');
+  assert.equal(formatContextWindow(150_000), '150k');
+  assert.equal(formatContextWindow(123_456), '123456');
+});
+
+test('modelProfileInput parses contextWindow and rejects invalid values', () => {
+  const base = { name: 'A', provider: 'p', baseUrl: 'https://example.test', model: 'm', apiKey: 'key' };
+  assert.equal(modelProfileInput.parse({ ...base, contextWindow: '500k' }).contextWindow, 500_000);
+  assert.equal(modelProfileInput.parse({ ...base, contextWindow: '1m' }).contextWindow, 1_000_000);
+  assert.equal(modelProfileInput.parse({ ...base, contextWindow: 300_000 }).contextWindow, 300_000);
+  assert.equal(modelProfileInput.parse(base).contextWindow, undefined);
+  assert.throws(() => modelProfileInput.parse({ ...base, contextWindow: 'abc' }));
+});
+
+test('contextWindow is persisted, defaults to 200k, and survives updates that omit it', async () => {
+  await withService(async (service, dataDir) => {
+    const created = await service.create(profileInput({ contextWindow: 500_000 }));
+    assert.equal(created.profiles[0].contextWindow, 500_000);
+    assert.equal((await service.read()).config.contextWindow, 500_000);
+    assert.equal((await service.resolveModel()).contextWindow, 500_000);
+
+    const id = created.profiles[0].id;
+    const updated = await service.update(id, { name: 'B', provider: 'p', baseUrl: 'https://example.test', model: 'm2' });
+    assert.equal(updated.profiles[0].contextWindow, 500_000);
+
+    const second = await service.create(profileInput({ name: 'Default' }));
+    assert.equal(second.profiles.find(profile => profile.name === 'Default')!.contextWindow, 200_000);
+
+    const raw = JSON.parse(await readFile(path.join(dataDir, 'model-config.json'), 'utf8')) as { profiles: Array<{ contextWindow?: number }> };
+    assert.equal(raw.profiles[0].contextWindow, 500_000);
+  });
+});
+
+test('legacy profile without contextWindow falls back to 200k', async () => {
+  await withService(async (service, dataDir) => {
+    await writeFile(path.join(dataDir, 'model-config.json'), JSON.stringify({
+      version: 2, activeId: 'p1',
+      profiles: [{ id: 'p1', name: 'P1', provider: 'p', protocol: 'anthropic-messages', baseUrl: 'https://example.test', model: 'm' }],
+    }), { mode: 0o600 });
+    const settings = await service.settings();
+    assert.equal(settings.profiles[0].contextWindow, 200_000);
+    assert.equal(settings.active.contextWindow, 200_000);
+  }, { [`${MODEL_SECRET_ID}:p1`]: 'key' });
 });

@@ -21,14 +21,14 @@ const MAX_OUTPUT_TOKENS = 32_000;
 
 /** 「模型设置」页的最小依赖面，`ModelConfigService` 结构上满足它。 */
 export interface OpsModelSettings {
-  resolveModel(): Promise<{ protocol: ModelProtocol; baseUrl: string; model: string; apiKey: string }>;
+  resolveModel(): Promise<{ protocol: ModelProtocol; baseUrl: string; model: string; apiKey: string; contextWindow?: number }>;
 }
 
 /** 「模型设置」页 → 内核 ModelRef。CodeAI 引擎与 Claude 引擎因此共用同一份模型配置。 */
 export function opsModelResolver(settings: OpsModelSettings): ModelProviderResolver {
   return {
     async resolve() {
-      const { protocol, baseUrl, model, apiKey } = await settings.resolveModel();
+      const { protocol, baseUrl, model, apiKey, contextWindow } = await settings.resolveModel();
       // OpenAI Chat 网关由内核适配器做 Anthropic ↔ Chat 双向转换；思考字段不发送（C1）。
       const provider = protocol === 'openai-chat'
         ? new OpenAIChatProvider({ baseUrl, apiKey, thinkingStyle: 'none' })
@@ -40,7 +40,7 @@ export function opsModelResolver(settings: OpsModelSettings): ModelProviderResol
           })();
       return {
         ref: {
-          provider, model, contextWindow: CONTEXT_WINDOW_TOKENS, maxOutputTokens: MAX_OUTPUT_TOKENS,
+          provider, model, contextWindow: contextWindow ?? CONTEXT_WINDOW_TOKENS, maxOutputTokens: MAX_OUTPUT_TOKENS,
         },
         tier: null,
         compactThreshold: 0.95,

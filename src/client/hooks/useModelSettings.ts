@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { AgentEngineId, RunMode } from '../../shared/contracts.js';
 import type { ModelProtocol, PublicModelConfig, PublicModelSettings } from '../../shared/modelConfig.js';
-import { preferredProfileIdForEngine } from '../../shared/modelConfig.js';
+import { DEFAULT_CONTEXT_WINDOW_TOKENS, formatContextWindow, parseContextWindow, preferredProfileIdForEngine } from '../../shared/modelConfig.js';
 import { request } from '../api.js';
 
-export type ModelProfileDraft = { name: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string };
+export type ModelProfileDraft = { name: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string; contextWindow: string };
 
-const EMPTY_CONFIG: PublicModelConfig = { provider: '', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: '', keyConfigured: false, source: 'missing' };
+const EMPTY_CONFIG: PublicModelConfig = { provider: '', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: '', contextWindow: DEFAULT_CONTEXT_WINDOW_TOKENS, keyConfigured: false, source: 'missing' };
 const EMPTY_SETTINGS: PublicModelSettings = { profiles: [], activeId: '', active: EMPTY_CONFIG };
-const EMPTY_DRAFT: ModelProfileDraft = { name: '', provider: '', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: '' };
+const EMPTY_DRAFT: ModelProfileDraft = { name: '', provider: '', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: '', contextWindow: '' };
 
 /** 模型配置（多配置列表 + 当前激活）与诊断默认引擎/模式（新建会话时使用）。 */
 export function useModelSettings(setError: (error: string) => void) {
@@ -54,7 +54,7 @@ export function useModelSettings(setError: (error: string) => void) {
   function editModelProfile(id: string) {
     const profile = modelSettings.profiles.find(item => item.id === id);
     if (!profile) return;
-    setModelDraft({ name: profile.name, provider: profile.provider, protocol: profile.protocol, baseUrl: profile.baseUrl, model: profile.model });
+    setModelDraft({ name: profile.name, provider: profile.provider, protocol: profile.protocol, baseUrl: profile.baseUrl, model: profile.model, contextWindow: formatContextWindow(profile.contextWindow) });
     setEditingProfileId(id);
     setModelApiKey('');
     setModelMessage('');
@@ -67,9 +67,13 @@ export function useModelSettings(setError: (error: string) => void) {
   }
 
   async function saveModelProfile(event: React.FormEvent) {
-    event.preventDefault(); setModelBusy(true); setModelMessage('saving');
+    event.preventDefault();
+    const rawContextWindow = modelDraft.contextWindow.trim();
+    const contextWindow = rawContextWindow ? parseContextWindow(rawContextWindow) : DEFAULT_CONTEXT_WINDOW_TOKENS;
+    if (contextWindow === undefined) { setModelMessage('contextWindowInvalid'); return; }
+    setModelBusy(true); setModelMessage('saving');
     try {
-      const body = JSON.stringify({ ...modelDraft, ...(modelApiKey ? { apiKey: modelApiKey } : {}) });
+      const body = JSON.stringify({ ...modelDraft, contextWindow, ...(modelApiKey ? { apiKey: modelApiKey } : {}) });
       const saved = editingProfileId
         ? await request<PublicModelSettings>(`/api/v1/model-config/profiles/${editingProfileId}`, { method: 'PUT', body })
         : await request<PublicModelSettings>('/api/v1/model-config/profiles', { method: 'POST', body });
