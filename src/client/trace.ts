@@ -1,6 +1,6 @@
 import type { DiagnosticEvent, ToolInput } from '../shared/contracts.js';
 
-export type TraceCategory = 'repo' | 'host' | 'database' | 'redis' | 'runtime' | 'k8s' | 'docker' | 'http' | 'grafana' | 'other';
+export type TraceCategory = 'repo' | 'host' | 'database' | 'redis' | 'runtime' | 'k8s' | 'docker' | 'http' | 'grafana' | 'skywalking' | 'other';
 export type TraceStatus = 'running' | 'done' | 'error' | 'interrupted';
 type Operation = ToolInput['operation'];
 
@@ -36,6 +36,10 @@ export const OPERATION_META: Record<Operation, { label: string; category: TraceC
   grafana_status: { label: '列出 Grafana 看板', category: 'grafana', short: 'GRAF' },
   grafana_read: { label: '读取看板面板定义', category: 'grafana', short: 'GRAF' },
   grafana_query: { label: '查询 Grafana 面板数据', category: 'grafana', short: 'GRAF' },
+  skywalking_status: { label: '列出 SkyWalking 服务', category: 'skywalking', short: 'SWKS' },
+  skywalking_metrics: { label: '查询 SkyWalking 指标', category: 'skywalking', short: 'SWKM' },
+  skywalking_traces: { label: '查询 SkyWalking 链路', category: 'skywalking', short: 'SWKT' },
+  skywalking_trace: { label: '读取 SkyWalking 链路详情', category: 'skywalking', short: 'SWKD' },
 } as Record<Operation, { label: string; category: TraceCategory; short: string }>;
 
 export function operationMeta(operation: string) {

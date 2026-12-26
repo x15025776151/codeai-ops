@@ -3,7 +3,7 @@ import type { K8sApiType } from './kubernetes.js';
 import type { RuntimeProviderId } from './runtime.js';
 
 /** 环境管理表单支持的资源类型顺序。 */
-export const RESOURCE_KINDS = ['ssh', 'mysql', 'postgresql', 'redis', 'runtime', 'kubernetes', 'docker', 'http', 'nginx', 'grafana'] as const satisfies readonly Resource['kind'][];
+export const RESOURCE_KINDS = ['ssh', 'mysql', 'postgresql', 'redis', 'runtime', 'kubernetes', 'docker', 'http', 'nginx', 'grafana', 'skywalking'] as const satisfies readonly Resource['kind'][];
 
 /** 各资源类型在环境管理表单中的默认端口。 */
 export const RESOURCE_DEFAULT_PORTS: Record<Resource['kind'], number> = {
@@ -18,6 +18,8 @@ export const RESOURCE_DEFAULT_PORTS: Record<Resource['kind'], number> = {
   nginx: 22,
   /** grafana 用 baseUrl 连接，表单不显示端口输入；此值只为满足类型完整性。 */
   grafana: 3000,
+  /** skywalking 用 baseUrl 连接 OAP，表单不显示端口输入；此值只为满足类型完整性。 */
+  skywalking: 12800,
 };
 
 export const DOCKER_DEFAULT_SOCKET_PATH = '/var/run/docker.sock';

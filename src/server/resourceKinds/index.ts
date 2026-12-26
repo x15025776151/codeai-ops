@@ -8,6 +8,7 @@ import { kubernetesKind } from './kubernetes.js';
 import { postgresqlKind, mysqlKind } from './sql.js';
 import { redisKind } from './redis.js';
 import { runtimeKind } from './runtime.js';
+import { skywalkingKind } from './skywalking.js';
 import { sshKind } from './ssh.js';
 import type { ResourceKindModule, ResourceOf, ResourceValidation } from './types.js';
 
@@ -23,6 +24,7 @@ export const RESOURCE_KINDS: { [K in Resource['kind']]: ResourceKindModule<K> } 
   http: httpKind,
   grafana: grafanaKind,
   nginx: nginxKind,
+  skywalking: skywalkingKind,
 };
 
 export function resourceKind<K extends Resource['kind']>(kind: K): ResourceKindModule<K> {

@@ -1,4 +1,4 @@
-import { Activity, BarChart3, CircleDot, Database, FolderGit2, Globe, Network, Plus, Server, TerminalSquare, X } from 'lucide-react';
+import { Activity, BarChart3, CircleDot, Database, FolderGit2, Globe, Network, Plus, Server, Share2, TerminalSquare, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { AgentEngineId, Resource, Run } from '../../shared/contracts.js';
 import type { OpsState } from '../useOpsApp.js';
@@ -14,6 +14,7 @@ function resourceIcon(kind: Resource['kind']) {
   if (kind === 'http') return <Globe size={13} />;
   if (kind === 'nginx') return <Network size={13} />;
   if (kind === 'grafana') return <BarChart3 size={13} />;
+  if (kind === 'skywalking') return <Share2 size={13} />;
   return <Database size={13} />;
 }
 

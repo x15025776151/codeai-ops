@@ -11,7 +11,7 @@ import { DockerSshFields } from './DockerSshFields.js';
 import { GrafanaResourceFields } from './GrafanaResourceFields.js';
 import { HttpResourceFields } from './HttpResourceFields.js';
 import { NginxResourceFields } from './NginxResourceFields.js';
-import { RedisResourceFields } from './RedisResourceFields.js';
+import { RedisResourceFields } from './RedisResourceFields.js'; import { SkywalkingResourceFields } from './SkywalkingResourceFields.js';
 
 const KIND_BADGE: Record<Resource['kind'], string> = {
   ssh: 'bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-400',
@@ -23,7 +23,7 @@ const KIND_BADGE: Record<Resource['kind'], string> = {
   docker: 'bg-cyan-50 text-cyan-600 dark:bg-cyan-500/10 dark:text-cyan-400',
   http: 'bg-teal-50 text-teal-600 dark:bg-teal-500/10 dark:text-teal-400',
   nginx: 'bg-lime-50 text-lime-600 dark:bg-lime-500/10 dark:text-lime-400',
-  grafana: 'bg-orange-50 text-orange-600 dark:bg-orange-500/10 dark:text-orange-400',
+  grafana: 'bg-orange-50 text-orange-600 dark:bg-orange-500/10 dark:text-orange-400', skywalking: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400',
 };
 
 const VALIDATION_KEYS: Record<string, string> = {
@@ -94,7 +94,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                                 ? `${t('ops.environments.redisClusterTag')} · ${resource.seeds[0].host}:${resource.seeds[0].port}${resource.seeds.length > 1 ? ` +${resource.seeds.length - 1}` : ''}`
                                 : resource.kind === 'docker' && resource.transport === 'socket'
                                   ? `${resource.socketPath}${resource.ssh ? ` · ${resource.ssh.host}` : ''}`
-                                  : resource.kind === 'http' || resource.kind === 'grafana' ? resource.baseUrl : 'host' in resource ? `${resource.host}:${resource.port}` : ''} · {t('ops.common.connected')}
+                                  : resource.kind === 'http' || resource.kind === 'grafana' || resource.kind === 'skywalking' ? resource.baseUrl : 'host' in resource ? `${resource.host}:${resource.port}` : ''} · {t('ops.common.connected')}
                             </small>
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
@@ -214,7 +214,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       <option value="docker">{t('ops.environments.kindDocker')}</option>
                       <option value="http">{t('ops.environments.kindHttp')}</option>
                       <option value="nginx">{t('ops.environments.kindNginx')}</option>
-                      <option value="grafana">{t('ops.environments.kindGrafana')}</option>
+                      <option value="grafana">{t('ops.environments.kindGrafana')}</option><option value="skywalking">{t('ops.environments.kindSkywalking')}</option>
                     </select>
                     {ops.resourceKind === 'redis' && <RedisResourceFields ops={ops} cluster={redisCluster} />}
                     <div className="md:col-span-2">
@@ -233,8 +233,8 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                     </div>
 
                     <input aria-label={t('ops.environments.name')} className={`${input} ${dockerSocket ? 'md:col-span-2' : ''}`} placeholder={t('ops.environments.name')} value={ops.resourceName} onChange={event => ops.setResourceName(event.target.value)} required />
-                    {!dockerSocket && !redisCluster && ops.resourceKind !== 'http' && ops.resourceKind !== 'grafana' && <input aria-label={t('ops.environments.host')} className={input} placeholder={t('ops.environments.host')} value={ops.resourceHost} onChange={event => ops.setResourceHost(event.target.value)} required />}
-                    {!dockerSocket && ops.resourceKind !== 'http' && ops.resourceKind !== 'grafana' && (
+                    {!dockerSocket && !redisCluster && ops.resourceKind !== 'http' && ops.resourceKind !== 'grafana' && ops.resourceKind !== 'skywalking' && <input aria-label={t('ops.environments.host')} className={input} placeholder={t('ops.environments.host')} value={ops.resourceHost} onChange={event => ops.setResourceHost(event.target.value)} required />}
+                    {!dockerSocket && ops.resourceKind !== 'http' && ops.resourceKind !== 'grafana' && ops.resourceKind !== 'skywalking' && (
                       <div className={`grid gap-2.5 ${ops.resourceKind === 'docker' || redisCluster ? '' : 'grid-cols-[92px_minmax(0,1fr)]'}`}>
                         {!redisCluster && <input aria-label={t('ops.environments.port')} className={input} type="number" min="1" max="65535" value={ops.resourcePort} onChange={event => ops.setResourcePort(Number(event.target.value))} required />}
                         {ops.resourceKind !== 'kubernetes' && ops.resourceKind !== 'docker' && (
@@ -257,7 +257,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       </div>
                     )}
 
-                    {(ops.resourceKind !== 'runtime' || ops.resourceAuth !== 'none') && ops.resourceKind !== 'docker' && ops.resourceKind !== 'http' && ops.resourceKind !== 'grafana' && (
+                    {(ops.resourceKind !== 'runtime' || ops.resourceAuth !== 'none') && ops.resourceKind !== 'docker' && ops.resourceKind !== 'http' && ops.resourceKind !== 'grafana' && ops.resourceKind !== 'skywalking' && (
                       <input
                         aria-label={t('ops.environments.secret')}
                         autoComplete="new-password"
@@ -417,7 +417,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       </>
                     ) : ops.resourceKind === 'http' ? (
                       <HttpResourceFields ops={ops} />
-                    ) : ops.resourceKind === 'grafana' ? <GrafanaResourceFields ops={ops} /> : ops.resourceKind === 'nginx' ? <NginxResourceFields ops={ops} /> : (
+                    ) : ops.resourceKind === 'grafana' ? <GrafanaResourceFields ops={ops} /> : ops.resourceKind === 'nginx' ? <NginxResourceFields ops={ops} /> : ops.resourceKind === 'skywalking' ? <SkywalkingResourceFields ops={ops} /> : (
                       <>
                         <label className={`${label} space-y-1.5 md:col-span-2`}>
                           <span>{t('ops.environments.connectionMode')}</span>

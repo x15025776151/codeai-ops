@@ -74,6 +74,10 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [grafanaAllowedDatasources, setGrafanaAllowedDatasources] = useState('');
   const [grafanaInsecureTls, setGrafanaInsecureTls] = useState(false);
   const [grafanaCaCert, setGrafanaCaCert] = useState('');
+  const [skywalkingBaseUrl, setSkywalkingBaseUrl] = useState('');
+  const [skywalkingAuth, setSkywalkingAuth] = useState<'none' | 'bearer' | 'basic'>('none');
+  const [skywalkingInsecureTls, setSkywalkingInsecureTls] = useState(false);
+  const [skywalkingCaCert, setSkywalkingCaCert] = useState('');
   const [nginxStubPort, setNginxStubPort] = useState('');
   const [nginxStubPath, setNginxStubPath] = useState('');
   const [nginxLogFiles, setNginxLogFiles] = useState('');
@@ -111,6 +115,17 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
         allowedDatasources: grafanaAllowedDatasources.split('\n').map(item => item.trim()).filter(Boolean),
         ...(grafanaInsecureTls ? { insecureTls: true } : {}),
         ...(grafanaCaCert.trim() ? { caCert: grafanaCaCert.trim() } : {}),
+      };
+    }
+    if (resourceKind === 'skywalking') {
+      return {
+        kind: 'skywalking' as const,
+        name: resourceName,
+        environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT,
+        baseUrl: skywalkingBaseUrl.trim(),
+        auth: skywalkingAuth,
+        ...(skywalkingInsecureTls ? { insecureTls: true } : {}),
+        ...(skywalkingCaCert.trim() ? { caCert: skywalkingCaCert.trim() } : {}),
       };
     }
     if (resourceKind === 'http') {
@@ -222,6 +237,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     setDockerSshEnabled(false); setDockerSshHost(''); setDockerSshPort(RESOURCE_DEFAULT_PORTS.ssh); setDockerSshUser(''); setDockerSshSecret(''); setDockerSshFingerprint('');
     setHttpBaseUrl(''); setHttpAuth('none'); setHttpHeaders(''); setHttpAllowedMethods(['GET', 'POST']); setHttpAllowedPaths(''); setHttpDocs(''); setHttpInsecureTls(false); setHttpCaCert('');
     setGrafanaBaseUrl(''); setGrafanaAuth('bearer'); setGrafanaOrgId(''); setGrafanaAllowedDashboards(''); setGrafanaAllowedDatasources(''); setGrafanaInsecureTls(false); setGrafanaCaCert('');
+    setSkywalkingBaseUrl(''); setSkywalkingAuth('none'); setSkywalkingInsecureTls(false); setSkywalkingCaCert('');
     setNginxStubPort(''); setNginxStubPath(''); setNginxLogFiles(''); setNginxBinary('nginx');
     setResourceGroup('');
   }
@@ -232,7 +248,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     if ('host' in resource) { setResourceHost(resource.host); setResourcePort(resource.port); }
     setResourceGroup(resource.environment ?? DEFAULT_ENVIRONMENT);
     setResourceUser('username' in resource ? resource.username ?? '' : '');
-    setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' || resource.kind === 'docker' || resource.kind === 'http' || resource.kind === 'grafana' || resource.kind === 'nginx' ? '' : resource.via ?? '');
+    setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' || resource.kind === 'docker' || resource.kind === 'http' || resource.kind === 'grafana' || resource.kind === 'nginx' || resource.kind === 'skywalking' ? '' : resource.via ?? '');
     if (resource.kind === 'ssh') { setFingerprint(resource.fingerprint); setLogs(resource.logs.join('\n')); setUnits(resource.units.join(', ')); }
     if (resource.kind === 'mysql' || resource.kind === 'postgresql') setDatabase(resource.database);
     if (resource.kind === 'postgresql') setResourceSchema(resource.schema ?? '');
@@ -285,6 +301,12 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       setGrafanaAllowedDatasources(resource.allowedDatasources.join('\n'));
       setGrafanaInsecureTls(resource.insecureTls === true);
       setGrafanaCaCert(resource.caCert ?? '');
+    }
+    if (resource.kind === 'skywalking') {
+      setSkywalkingBaseUrl(resource.baseUrl);
+      setSkywalkingAuth(resource.auth);
+      setSkywalkingInsecureTls(resource.insecureTls === true);
+      setSkywalkingCaCert(resource.caCert ?? '');
     }
     if (resource.kind === 'nginx') {
       setFingerprint(resource.fingerprint);
@@ -358,6 +380,8 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     grafanaBaseUrl, setGrafanaBaseUrl, grafanaAuth, setGrafanaAuth, grafanaOrgId, setGrafanaOrgId,
     grafanaAllowedDashboards, setGrafanaAllowedDashboards, grafanaAllowedDatasources, setGrafanaAllowedDatasources,
     grafanaInsecureTls, setGrafanaInsecureTls, grafanaCaCert, setGrafanaCaCert,
+    skywalkingBaseUrl, setSkywalkingBaseUrl, skywalkingAuth, setSkywalkingAuth,
+    skywalkingInsecureTls, setSkywalkingInsecureTls, skywalkingCaCert, setSkywalkingCaCert,
     nginxStubPort, setNginxStubPort, nginxStubPath, setNginxStubPath, nginxLogFiles, setNginxLogFiles, nginxBinary, setNginxBinary,
     resourceValidation, setResourceValidation,
     environmentFormProject, setEnvironmentFormProject,
