@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { RUN_MODES, type ConversationTurn, type DiagnosticEvent, type Report } from '../../shared/contracts.js';
 import { CollectionTrace } from '../CollectionTrace.js';
 import { modeName, modeVariant } from '../modeCopy.js';
-import { CONTEXT_WINDOW_TOKENS, contextUsage, formatTokens } from '../trace.js';
+import { CONTEXT_WINDOW_TOKENS, contextUsage, currentTruncation, formatTokens } from '../trace.js';
 import { ContextSidebar } from './ContextSidebar.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, card, cardMuted, eyebrow, hint, sectionTitle, textarea } from '../styles.js';
@@ -34,7 +34,13 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
   const evidenceById = new Map(ops.events
     .filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence')
     .map(event => [event.evidence.id, event.evidence]));
-  const truncation = [...ops.events].reverse().find((event): event is Extract<DiagnosticEvent, { type: 'context_truncated' }> => event.type === 'context_truncated');
+  const truncation = currentTruncation(ops.events);
+  const truncationParts = truncation
+    ? [
+        ...(truncation.turns > 0 ? [t('ops.diagnosis.contextTruncatedTurns', { turns: truncation.turns })] : []),
+        ...(truncation.evidence > 0 ? [t('ops.diagnosis.contextTruncatedEvidence', { evidence: truncation.evidence })] : []),
+      ]
+    : [];
   const statusOf = (turn: ConversationTurn) => turn.status ?? 'completed';
   const completedRounds = (ops.run?.turns ?? []).filter(turn => turn.role === 'assistant' && statusOf(turn) === 'completed').length;
 
@@ -141,10 +147,10 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
           </div>
         )}
 
-        {truncation && (
+        {truncationParts.length > 0 && (
           <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
             <span className="min-w-0 break-words">
-              {t('ops.diagnosis.contextTruncated', { turns: truncation.turns, evidence: truncation.evidence })}
+              {t('ops.diagnosis.contextTruncated', { items: truncationParts.join(' / ') })}
             </span>
           </div>
         )}

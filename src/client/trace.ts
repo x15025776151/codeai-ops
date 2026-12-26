@@ -171,6 +171,20 @@ export function contextUsage(events: DiagnosticEvent[]): { contextTokens: number
   return { contextTokens, outputTokens };
 }
 
+/** 当前轮（最后一个 state=running 之后）的上下文裁剪事件；历史轮次的裁剪不再常驻展示。 */
+export function currentTruncation(events: DiagnosticEvent[]) {
+  let turnStart = -1;
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index];
+    if (event.type === 'state' && event.status === 'running') { turnStart = index; break; }
+  }
+  for (let index = events.length - 1; index > turnStart; index--) {
+    const event = events[index];
+    if (event.type === 'context_truncated') return event;
+  }
+  return undefined;
+}
+
 export function formatTokens(value: number): string {
   return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
 }

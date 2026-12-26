@@ -102,6 +102,37 @@ test('evidence over total budget keeps cited evidence and reports dropped eviden
   assert.ok(context.truncated.evidence > 0);
 });
 
+test('evidence table rows are stripped from the prompt and do not count against the budget', () => {
+  const at = new Date(Date.UTC(2026, 0, 1, 0, 0, 1)).toISOString();
+  const events: Run['events'] = [{
+    seq: 1, at, type: 'evidence',
+    evidence: {
+      id: 'e-table', operation: 'sql_query', at, excerpt: '{"columns":["id"],"rows":[[1]]}',
+      table: { columns: [{ name: 'id', type: 'number' }], rows: Array.from({ length: 500 }, () => [1]), truncated: false },
+    },
+  }];
+  const budget: ConversationBudget = { ...CONVERSATION_BUDGET, maxEvidenceTotalChars: 500 };
+  const context = buildConversationContext(createRun([], events), budget);
+  assert.equal(context.previousEvidence.length, 1);
+  assert.equal('table' in context.previousEvidence[0], false);
+  assert.deepEqual(context.truncated, { turns: 0, evidence: 0 });
+});
+
+test('evidence cited by the latest report survives even when its excerpt exceeds the total budget', () => {
+  const at = (i: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString();
+  const events: Run['events'] = [
+    { seq: 1, at: at(1), type: 'evidence', evidence: { id: 'e-cited', at: at(1), operation: 'database_status', excerpt: 'x'.repeat(1000) } },
+    { seq: 2, at: at(2), type: 'evidence', evidence: { id: 'e-other', at: at(2), operation: 'database_status', excerpt: 'y'.repeat(1000) } },
+  ];
+  const latest = report({ findings: [{ title: '引用', cause: '原因', confidence: 'high', evidenceIds: ['e-cited'] }] });
+  const turns = [turn('u1', 'user', at(10), { status: 'completed' }), turn('a1', 'assistant', at(11), { status: 'completed', report: latest })];
+  const budget: ConversationBudget = { ...CONVERSATION_BUDGET, maxEvidenceTotalChars: 200 };
+  const context = buildConversationContext(createRun(turns, events), budget);
+  assert.equal(context.previousEvidence.length, 1);
+  assert.equal(context.previousEvidence[0].id, 'e-cited');
+  assert.equal(context.truncated.evidence, 1);
+});
+
 test('tables list only includes evidence with a result table, newest first, capped at maxTables', () => {
   const table = (rows: number) => ({ columns: [{ name: 'id', type: 'number' as const }], rows: Array.from({ length: rows }, () => [1]), truncated: false });
   const events: Run['events'] = [

@@ -18,7 +18,8 @@ export const CONVERSATION_BUDGET: ConversationBudget = {
   maxEvidenceTotalChars: 64000,
   maxTables: 20,
 };
-export type BudgetedEvidence = Evidence & { excerpt: string };
+/** 追问 prompt 中的证据：只带元信息与 excerpt，结果表行数据由 evidence_read / analyze 按 id 取。 */
+export type BudgetedEvidence = Omit<Evidence, 'table'> & { excerpt: string };
 /** 追问 prompt 里的结果表摘要：只列元信息，不带行数据（行数据由 evidence_read / analyze 按 id 取）。 */
 export type TableSummary = { id: string; operation: string; resourceId?: string; at: string; rows: number; columns: string[]; truncated: boolean };
 export type ConversationContext = {
@@ -79,9 +80,12 @@ export function buildConversationContext(run: Run, budget = CONVERSATION_BUDGET)
   const capped: BudgetedEvidence[] = [];
   let total = 0, droppedEvidence = 0;
   for (const evidence of ordered) {
-    const item = { ...evidence, excerpt: evidence.excerpt.slice(0, budget.maxEvidenceChars) };
-    if (total + JSON.stringify(item).length > budget.maxEvidenceTotalChars) { droppedEvidence++; continue; }
-    capped.push(item); total += JSON.stringify(item).length;
+    const { id, resourceId, operation, at, excerpt } = evidence;
+    const item: BudgetedEvidence = { id, operation, at, ...(resourceId ? { resourceId } : {}), excerpt: excerpt.slice(0, budget.maxEvidenceChars) };
+    const cost = JSON.stringify(item).length;
+    // 最新报告引用的证据无条件保留，避免报告里的 evidenceIds 指向已被裁掉的内容；其余按总字符预算丢弃。
+    if (!cited.has(id) && total + cost > budget.maxEvidenceTotalChars) { droppedEvidence++; continue; }
+    capped.push(item); total += cost;
   }
   capped.sort((a, b) => a.at.localeCompare(b.at));
   const tables: TableSummary[] = allEvidence

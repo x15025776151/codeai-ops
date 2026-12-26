@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DiagnosticEvent } from '../shared/contracts.js';
-import { buildTrace, groupTrace, formatDuration, contextUsage, formatTokens, operationMeta } from './trace.js';
+import { buildTrace, groupTrace, currentTruncation, formatDuration, contextUsage, formatTokens, operationMeta } from './trace.js';
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
 
@@ -104,6 +104,21 @@ test('contextUsage takes the latest snapshot for context and sums output', () =>
   assert.deepEqual(contextUsage([]), { contextTokens: 0, outputTokens: 0 });
   assert.equal(formatTokens(45_200), '45.2k');
   assert.equal(formatTokens(999), '999');
+});
+
+test('currentTruncation ignores an earlier trimmed turn once a newer turn has started', () => {
+  const events: DiagnosticEvent[] = [
+    { seq: 1, at: at(0), type: 'state', status: 'running' },
+    { seq: 2, at: at(1), type: 'context_truncated', turns: 0, evidence: 3 },
+    { seq: 3, at: at(2), type: 'state', status: 'completed' },
+    { seq: 4, at: at(3), type: 'state', status: 'running' },
+    { seq: 5, at: at(4), type: 'state', status: 'completed' },
+  ];
+  assert.equal(currentTruncation(events), undefined);
+  events.push({ seq: 6, at: at(5), type: 'context_truncated', turns: 2, evidence: 1 });
+  assert.equal(currentTruncation(events)?.evidence, 1);
+  // 无 state 事件的历史数据回退为取最后一条裁剪事件
+  assert.equal(currentTruncation([{ seq: 1, at: at(0), type: 'context_truncated', turns: 0, evidence: 4 }])?.evidence, 4);
 });
 
 test('category filter keeps notes and drops rows from other categories', () => {
