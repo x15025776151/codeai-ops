@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
 import type { CbmStatus, CbmTaskSnapshot } from '../shared/contracts.js';
 import { assetBuffer, isSeaMode } from './assets.js';
+import { log } from './log.js';
 import { isSource, truncateText } from './repository.js';
 import { codebaseMemoryDir } from './storage.js';
 
@@ -15,8 +16,8 @@ const exec = promisify(execFile);
 const gunzipAsync = promisify(gunzip);
 const BINARY = process.platform === 'win32' ? 'codebase-memory-mcp.exe' : 'codebase-memory-mcp';
 const BUNDLED_KEY = `resources/codebase/${BINARY}`;
-const LIST_TIMEOUT_MS = 15_000;
-const QUERY_TIMEOUT_MS = 20_000;
+const LIST_TIMEOUT_MS = 60_000;
+const QUERY_TIMEOUT_MS = 120_000;
 const INDEX_TIMEOUT_MS = 30 * 60_000;
 const OUTPUT_LIMIT = 16 * 1024;
 
@@ -34,6 +35,18 @@ export function configureCbmDataDir(getter: () => string) {
 async function executable(file: string) {
   try { await access(file, process.platform === 'win32' ? constants.F_OK : constants.X_OK); return true; }
   catch { return false; }
+}
+
+/** CBM 私有目录必须是当前用户拥有的 0700；mkdir 的 mode 不会修正已存在的目录。 */
+async function ensurePrivateDir(dir: string) {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  if (process.platform === 'win32') return;
+  await chmod(dir, 0o700).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`无法将 Codebase Memory 目录设为 0700：${dir}（${message}）。请确认该目录归当前用户所有：chown -R $(id -u):$(id -g) ${dir}`, { cause: error });
+  });
+  const mode = (await stat(dir)).mode & 0o7777;
+  if (mode !== 0o700) throw new Error(`Codebase Memory 目录权限应为 0700，但 ${dir} 当前为 0${mode.toString(8)}（可能受 ACL 或文件系统限制）`);
 }
 
 /** 内嵌 CBM：单文件二进制从 SEA 资产解压释放到数据目录；开发模式读取 resources/codebase（可用 CBM_BUNDLED_DIR 覆盖）。 */
@@ -58,7 +71,7 @@ async function bundledBinary(): Promise<string | undefined> {
         const compressed = await assetBuffer(`${BUNDLED_KEY}.gz`);
         if (!compressed) return undefined;
         const content = await gunzipAsync(compressed);
-        await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+        await ensurePrivateDir(path.dirname(target));
         await writeFile(target, content, { mode: 0o755 });
         if (process.platform !== 'win32') await chmod(target, 0o755);
         return target;
@@ -97,20 +110,44 @@ function errorMessage(error: unknown) {
 async function cbmEnv(): Promise<NodeJS.ProcessEnv> {
   const cacheDir = codebaseMemoryDir(cbmDataDir());
   const runtimeDir = path.join(cacheDir, 'runtime');
-  await mkdir(cacheDir, { recursive: true, mode: 0o700 });
-  await mkdir(runtimeDir, { recursive: true, mode: 0o700 });
+  await ensurePrivateDir(cacheDir);
+  await ensurePrivateDir(runtimeDir);
   return { ...process.env, CBM_CACHE_DIR: cacheDir, CBM_RUNTIME_DIR: runtimeDir };
 }
 
+type CbmFailure = {
+  stdout?: string; stderr?: string; message?: string;
+  code?: number | string | null; signal?: string | null; killed?: boolean;
+};
+
+/** 把 execFile 失败整理成可诊断文本：超时秒数、退出码/信号、stderr 尾部行。 */
+export function describeCbmFailure(failure: CbmFailure, timeoutMs: number): { timedOut: boolean; detail: string } {
+  const timedOut = failure.killed === true || failure.signal === 'SIGTERM' || failure.code === 'ETIMEDOUT' || /ETIMEDOUT/.test(failure.message ?? '');
+  const lines = [failure.stderr?.trim(), failure.stdout?.trim()].filter(Boolean).join('\n')
+    .split('\n').filter(line => line.trim()).slice(-12).join('\n').slice(-1200);
+  const status = timedOut
+    ? `超时 ${Math.round(timeoutMs / 1000)}s 后被终止${failure.signal ? `（${failure.signal}）` : ''}`
+    : [failure.code !== undefined && failure.code !== null ? `exit code ${failure.code}` : '', failure.signal ? `signal ${failure.signal}` : ''].filter(Boolean).join('，');
+  const body = lines || (timedOut ? '' : (failure.message ?? '').trim());
+  return { timedOut, detail: [status, body].filter(Boolean).join('\n') };
+}
+
 async function runCbm(command: string, args: string[], signal: AbortSignal | undefined, timeoutMs: number): Promise<string> {
+  const env = await cbmEnv();
   try {
-    const { stdout } = await exec(command, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: await cbmEnv(), ...(signal ? { signal } : {}) });
+    const { stdout } = await exec(command, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env, ...(signal ? { signal } : {}) });
     return stdout;
   } catch (error) {
     if (signal?.aborted) throw error;
-    const failure = error as { stdout?: string; stderr?: string; message?: string };
-    const detail = (failure.stderr || failure.stdout || failure.message || '').trim().split('\n').slice(-3).join(' ').slice(0, 300);
-    throw new Error(`Codebase Memory 调用失败${detail ? `：${detail}` : ''}`);
+    const failure = error as CbmFailure;
+    const output = [failure.stderr?.trim(), failure.stdout?.trim()].filter(Boolean).join('\n') || (failure.message ?? '').trim();
+    const { timedOut, detail: base } = describeCbmFailure(failure, timeoutMs);
+    let detail = base;
+    if (/could not load saved runtime settings/.test(detail)) {
+      detail += `\nCodebase Memory 要求 ${env.CBM_CACHE_DIR} 及其上级目录由当前用户或 root 拥有、非 world-writable、无 allow-ACL（符号链接也会被拒绝），且该私有目录为 0700`;
+    }
+    if (output) log('warn', 'cbm.command.failed', { command, args, timeoutMs, timedOut, detail: output.slice(-4000) });
+    throw new Error(timedOut ? `Codebase Memory 调用超时（${Math.round(timeoutMs / 1000)}s）${detail ? `：${detail}` : ''}` : `Codebase Memory 调用失败${detail ? `：${detail}` : ''}`);
   }
 }
 

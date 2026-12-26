@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { architectureOverview, cbmStatus, compactArchitecture, configureCbmDataDir, findCbmProject, formatTraceSummary, parseCbmJson, resolveCbmCommand, sanitizeCbmResult, searchSymbols, startCbmIndex, traceFunction } from './codebaseMemory.js';
+import { architectureOverview, cbmStatus, compactArchitecture, configureCbmDataDir, describeCbmFailure, findCbmProject, formatTraceSummary, parseCbmJson, resolveCbmCommand, sanitizeCbmResult, searchSymbols, startCbmIndex, traceFunction } from './codebaseMemory.js';
 
 test('parseCbmJson handles raw JSON, MCP envelopes and log noise', () => {
   assert.deepEqual(parseCbmJson('{"projects":[]}'), { projects: [] });
@@ -255,4 +255,77 @@ test('CBM reports unavailable when no binary is found', { skip: process.platform
     process.env.PATH = previous.PATH;
     await rm(empty, { recursive: true, force: true });
   }
+});
+
+test('CBM repairs pre-existing cache and runtime dir modes to 0700', { skip: process.platform === 'win32' }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-perm-'));
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-perm-data-'));
+  const bin = path.join(root, 'codebase-memory-mcp');
+  const cacheDir = path.join(dataDir, 'codebase-memory');
+  const runtimeDir = path.join(cacheDir, 'runtime');
+  const previous = { CBM_PATH: process.env.CBM_PATH };
+  try {
+    await mkdir(runtimeDir, { recursive: true });
+    await chmod(cacheDir, 0o775);
+    await chmod(runtimeDir, 0o770);
+    await writeFile(bin, '#!/bin/sh\nprintf \'{"projects":[]}\\n\'\n');
+    await chmod(bin, 0o755);
+    process.env.CBM_PATH = bin;
+    configureCbmDataDir(() => dataDir);
+    await cbmStatus(root);
+    assert.equal((await stat(cacheDir)).mode & 0o7777, 0o700);
+    assert.equal((await stat(runtimeDir)).mode & 0o7777, 0o700);
+  } finally {
+    configureCbmDataDir(() => path.join(os.homedir(), '.codeai-ops'));
+    if (previous.CBM_PATH === undefined) delete process.env.CBM_PATH; else process.env.CBM_PATH = previous.CBM_PATH;
+    await rm(root, { recursive: true, force: true });
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('CBM error detail keeps the diagnostic lines before the final settings error', { skip: process.platform === 'win32' }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-detail-'));
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-detail-data-'));
+  const bin = path.join(root, 'codebase-memory-mcp');
+  const previous = { CBM_PATH: process.env.CBM_PATH };
+  try {
+    await writeFile(bin, [
+      '#!/bin/sh',
+      'echo "level=info msg=daemon.starting" >&2',
+      'echo "level=warn msg=daemon.private_dir_group_writable_ancestor mode=0770" >&2',
+      'echo "\'./data\' is owned by admin (uid 1000), not by you or root" >&2',
+      'echo "level=warn msg=daemon.private_dir_group_writable_ancestor mode=0770" >&2',
+      'echo "level=warn msg=daemon.private_dir_group_writable_ancestor mode=0770" >&2',
+      'echo "codebase-memory-mcp: could not load saved runtime settings" >&2',
+      'exit 1',
+    ].join('\n'));
+    await chmod(bin, 0o755);
+    process.env.CBM_PATH = bin;
+    configureCbmDataDir(() => dataDir);
+    const status = await cbmStatus(root);
+    assert.equal(status.available, true);
+    assert.equal(status.indexed, false);
+    assert.match(status.message ?? '', /owned by admin/);
+    assert.match(status.message ?? '', /could not load saved runtime settings/);
+  } finally {
+    configureCbmDataDir(() => path.join(os.homedir(), '.codeai-ops'));
+    if (previous.CBM_PATH === undefined) delete process.env.CBM_PATH; else process.env.CBM_PATH = previous.CBM_PATH;
+    await rm(root, { recursive: true, force: true });
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('describeCbmFailure reports timeouts instead of a bare Command failed', () => {
+  const { timedOut, detail } = describeCbmFailure({ killed: true, signal: 'SIGTERM', message: 'Command failed: /bin/cbm cli --quiet get_architecture' }, 120_000);
+  assert.equal(timedOut, true);
+  assert.match(detail, /超时 120s 后被终止/);
+  assert.match(detail, /SIGTERM/);
+  assert.doesNotMatch(detail, /Command failed/);
+});
+
+test('describeCbmFailure keeps exit code and stderr lines for ordinary failures', () => {
+  const { timedOut, detail } = describeCbmFailure({ code: 1, stderr: 'boom: index locked\n', message: 'Command failed: /bin/cbm' }, 60_000);
+  assert.equal(timedOut, false);
+  assert.match(detail, /exit code 1/);
+  assert.match(detail, /boom: index locked/);
 });
