@@ -146,6 +146,26 @@ const grafanaResourceInput = z.object({
   insecureTls: z.boolean().optional(),
   caCert: z.string().trim().max(16384).optional(),
 }).strict();
+const nginxLogEntry = z.string().trim().min(1).max(300)
+  .refine(value => value.startsWith('/'), '日志路径必须以 / 开头')
+  .refine(value => !/[\s'"\\]/.test(value), '日志路径不能包含空白、引号或反斜杠')
+  .refine(value => !value.split('/').includes('..'), '日志路径不能包含 ..');
+const nginxPathPattern = z.string().trim().min(1).max(200)
+  .refine(value => value.startsWith('/'), 'stub_status 路径必须以 / 开头')
+  .refine(value => !/[?#\s\\]/.test(value), 'stub_status 路径不能包含 ?、#、空白或反斜杠');
+const nginxResourceInput = z.object({
+  kind: z.literal('nginx'),
+  name,
+  environment: environmentName.default(DEFAULT_ENVIRONMENT),
+  host: z.string().trim().min(1).max(253),
+  port: z.number().int().min(1).max(65535).default(22),
+  username: z.string().trim().min(1).max(64),
+  fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/),
+  stubStatusPort: z.number().int().min(1).max(65535).optional(),
+  stubStatusPath: nginxPathPattern.optional(),
+  logFiles: z.array(nginxLogEntry).max(20).default([]),
+  nginxBinary: z.string().trim().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/, 'nginx 二进制名不合法').default('nginx'),
+}).strict();
 export const resourceInput = z.union([
   z.object({ kind: z.literal('ssh'), ...target, fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/), logs: z.array(logEntry).max(20).default([]), units: z.array(z.string().regex(/^[a-zA-Z0-9_.@:-]+\.service$/)).max(20).default([]) }).strict(),
   z.object({ kind: z.literal('mysql'), ...sqlTarget }),
@@ -159,6 +179,7 @@ export const resourceInput = z.union([
   dockerTcpInput,
   httpResourceInput,
   grafanaResourceInput,
+  nginxResourceInput,
 ]);
 export const resourceRequest = z.object({ config: resourceInput, secret: z.string().min(1).max(8192).optional() }).strict();
 export const resourceValidationRequest = z.object({ config: resourceInput, secret: z.string().max(8192).optional() }).strict();
@@ -177,7 +198,7 @@ export const runFollowupInput = z.object({
   retryTurnId: z.string().trim().min(1).max(120).optional(),
 }).strict().refine(value => value.message !== undefined || value.retryTurnId !== undefined, { message: 'Enter a follow-up message' });
 export const REDIS_READ_COMMANDS = ['SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'GET', 'MGET', 'GETRANGE', 'TYPE', 'TTL', 'PTTL', 'STRLEN', 'EXISTS', 'HGET', 'HMGET', 'HLEN', 'LLEN', 'LRANGE', 'SCARD', 'SISMEMBER', 'ZCARD', 'ZSCORE', 'ZRANGE', 'XLEN', 'XRANGE', 'SLOWLOG', 'DBSIZE', 'MEMORY'] as const;
-export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'repo_symbols', 'repo_trace', 'repo_architecture', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'docker_status', 'docker_read', 'http_doc', 'http_call', 'grafana_status', 'grafana_read', 'grafana_query', 'evidence_read'] as const;
+export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'repo_symbols', 'repo_trace', 'repo_architecture', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'docker_status', 'docker_read', 'http_doc', 'http_call', 'grafana_status', 'grafana_read', 'grafana_query', 'nginx_status', 'nginx_read', 'evidence_read'] as const;
 /** 证据可来自 collect 的任一操作，或宿主侧的分析工具（analyze 不进入 toolInput 校验）。 */
 export const evidenceOperation = z.enum([...TOOL_OPERATIONS, 'analyze']);
 export type EvidenceOperation = z.infer<typeof evidenceOperation>;
@@ -222,6 +243,7 @@ export const analyzeInput = z.object({
 }).strict();
 export type AnalyzeInput = z.input<typeof analyzeInput>;
 export const HOST_READ_RECIPES = ['processes', 'sockets', 'disk', 'memory', 'load', 'sysinfo', 'systemd_status', 'journal', 'docker_ps', 'docker_stats', 'docker_logs', 'http_probe', 'list_logs', 'tail_log', 'grep_log', 'journal_grep', 'docker_grep_logs', 'npu_smi'] as const;
+export const NGINX_READ_RECIPES = ['config', 'stub_status', 'build', 'grep_access', 'grep_error'] as const;
 export const DATABASE_READ_SECTIONS = ['slow_queries', 'locks', 'activity', 'tables', 'indexes', 'transactions'] as const;
 export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(), repoId: z.string().trim().min(1).max(120).describe('Repository id or unique repository name from inventory; omit when only one repository is configured').optional(), argument: z.string().max(2048).optional(), pathGlob: z.string().trim().max(300).describe('Optional path glob filter for repo_search (e.g. relay/**/*.go)').optional(), regex: z.boolean().describe('For repo_search: treat argument as an extended regular expression').optional(), contextLines: z.number().int().min(0).max(3).describe('For repo_search: context lines around each match (0-3, default 0)').optional(), direction: z.enum(['inbound', 'outbound', 'both']).describe('For repo_trace: call graph direction (default both)').optional(), depth: z.number().int().min(1).max(5).describe('For repo_trace: call chain depth 1-5 (default 2)').optional(), listDepth: z.number().int().min(1).max(3).describe('For repo_list: directory tree depth 1-3 (default 1)').optional(), aspect: z.enum(['overview', 'structure', 'file_tree', 'routes', 'hotspots', 'clusters']).describe('For repo_architecture: focused view (default overview)').optional(), method: z.enum(HTTP_METHODS).describe('For http_call: HTTP method; must be listed in the http resource allowedMethods').optional(), path: z.string().trim().max(1024).describe('For http_call: request path starting with / without query string; must match allowedPaths when configured').optional(), query: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number(), z.boolean()]))])).describe('For http_call: query parameters; array values repeat the key').optional(), body: z.record(z.string(), z.unknown()).describe('For http_call: JSON body (POST only)').optional(), dashboardUid: z.string().trim().max(120).describe('For grafana_read/grafana_query: dashboard uid from grafana_status').optional(), panelId: z.number().int().min(0).max(1_000_000).describe('For grafana_query: panel id from grafana_read; reuses that panel\'s configured query').optional(), datasourceUid: z.string().trim().max(120).describe('For grafana_query custom expression: concrete datasource uid').optional(), expr: z.string().trim().max(2048).describe('For grafana_query custom expression: PromQL expression; must not contain dashboard template variables').optional(), timeRangeMinutes: z.number().int().min(1).max(10_080).describe('For grafana_query relative time: window length in minutes (default 60, max 10080)').optional(), offsetMinutes: z.number().int().min(0).max(10_080).describe('For grafana_query relative time: how many minutes before now the window ends (default 0)').optional(), from: z.string().trim().max(64).describe('For grafana_query absolute time: ISO-8601 start with explicit timezone, e.g. 2026-12-25T10:00:00Z').optional(), to: z.string().trim().max(64).describe('For grafana_query absolute time: ISO-8601 end with explicit timezone; mutually exclusive with offsetMinutes/timeRangeMinutes').optional(), evidenceId: z.string().trim().min(1).max(120).describe('For evidence_read: evidence id returned by a previous collect or analyze call').optional(), offset: z.number().int().min(0).max(1_000_000).describe('For evidence_read: row offset (default 0); page size is 200').optional(), columns: z.array(z.string().trim().min(1).max(200)).max(64).describe('For evidence_read: optional column selection by name').optional() }).strict();
 /** 结构化输出的字段定义（zod 单一源），reportSchema 与其严格版输出契约共用。 */

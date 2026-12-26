@@ -3,6 +3,7 @@ import type { SecretStore } from '../collectors/connection.js';
 import { dockerKind } from './docker.js';
 import { grafanaKind } from './grafana.js';
 import { httpKind } from './http.js';
+import { nginxKind } from './nginx.js';
 import { kubernetesKind } from './kubernetes.js';
 import { postgresqlKind, mysqlKind } from './sql.js';
 import { redisKind } from './redis.js';
@@ -21,6 +22,7 @@ export const RESOURCE_KINDS: { [K in Resource['kind']]: ResourceKindModule<K> } 
   docker: dockerKind,
   http: httpKind,
   grafana: grafanaKind,
+  nginx: nginxKind,
 };
 
 export function resourceKind<K extends Resource['kind']>(kind: K): ResourceKindModule<K> {

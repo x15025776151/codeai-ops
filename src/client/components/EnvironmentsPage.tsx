@@ -10,6 +10,7 @@ import { DuplicateResourcePanel } from './DuplicateResourcePanel.js';
 import { DockerSshFields } from './DockerSshFields.js';
 import { GrafanaResourceFields } from './GrafanaResourceFields.js';
 import { HttpResourceFields } from './HttpResourceFields.js';
+import { NginxResourceFields } from './NginxResourceFields.js';
 import { RedisResourceFields } from './RedisResourceFields.js';
 
 const KIND_BADGE: Record<Resource['kind'], string> = {
@@ -21,6 +22,7 @@ const KIND_BADGE: Record<Resource['kind'], string> = {
   kubernetes: 'bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400',
   docker: 'bg-cyan-50 text-cyan-600 dark:bg-cyan-500/10 dark:text-cyan-400',
   http: 'bg-teal-50 text-teal-600 dark:bg-teal-500/10 dark:text-teal-400',
+  nginx: 'bg-lime-50 text-lime-600 dark:bg-lime-500/10 dark:text-lime-400',
   grafana: 'bg-orange-50 text-orange-600 dark:bg-orange-500/10 dark:text-orange-400',
 };
 
@@ -211,6 +213,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       <option value="kubernetes">{t('ops.environments.kindKubernetes')}</option>
                       <option value="docker">{t('ops.environments.kindDocker')}</option>
                       <option value="http">{t('ops.environments.kindHttp')}</option>
+                      <option value="nginx">{t('ops.environments.kindNginx')}</option>
                       <option value="grafana">{t('ops.environments.kindGrafana')}</option>
                     </select>
                     {ops.resourceKind === 'redis' && <RedisResourceFields ops={ops} cluster={redisCluster} />}
@@ -414,9 +417,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       </>
                     ) : ops.resourceKind === 'http' ? (
                       <HttpResourceFields ops={ops} />
-                    ) : ops.resourceKind === 'grafana' ? (
-                      <GrafanaResourceFields ops={ops} />
-                    ) : (
+                    ) : ops.resourceKind === 'grafana' ? <GrafanaResourceFields ops={ops} /> : ops.resourceKind === 'nginx' ? <NginxResourceFields ops={ops} /> : (
                       <>
                         <label className={`${label} space-y-1.5 md:col-span-2`}>
                           <span>{t('ops.environments.connectionMode')}</span>

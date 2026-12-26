@@ -21,6 +21,7 @@ const fixtures: Resource[] = [
   { ...base, kind: 'docker', transport: 'socket', socketPath: '/var/run/docker.sock', containers: [], logFiles: [] },
   { ...base, kind: 'http', baseUrl: 'https://metrics.example/api', auth: 'none', allowedMethods: ['GET', 'POST'], allowedPaths: [], docs: 'doc' },
   { ...base, kind: 'grafana', baseUrl: 'https://grafana.example.com', auth: 'bearer', allowedDashboards: [], allowedDatasources: [] },
+  { ...base, kind: 'nginx', host: '127.0.0.1', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, stubStatusPort: 8090, stubStatusPath: '/stub_status', logFiles: ['/var/log/nginx/error.log'], nginxBinary: 'nginx' },
 ];
 
 function resourceInputKinds(): string[] {
@@ -75,7 +76,7 @@ test('collectors have unique ids and descriptions', () => {
 test('remote collector routing covers each resource kind', () => {
   const expected: Array<[Resource['kind'], (typeof TOOL_OPERATIONS)[number]]> = [
     ['ssh', 'host_status'], ['mysql', 'database_status'], ['postgresql', 'database_status'],
-    ['redis', 'redis_status'], ['runtime', 'runtime_status'], ['kubernetes', 'k8s_status'], ['docker', 'docker_status'], ['http', 'http_doc'], ['grafana', 'grafana_status'],
+    ['redis', 'redis_status'], ['runtime', 'runtime_status'], ['kubernetes', 'k8s_status'], ['docker', 'docker_status'], ['http', 'http_doc'], ['grafana', 'grafana_status'], ['nginx', 'nginx_status'],
   ];
   for (const [kind, operation] of expected) {
     const fixture = fixtures.find(resource => resource.kind === kind)!;

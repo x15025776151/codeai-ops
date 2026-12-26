@@ -7,12 +7,13 @@ import { sshCollector } from './ssh.js';
 import { kubernetesCollector } from './kubernetes.js';
 import { dockerCollector } from './docker.js';
 import { grafanaCollector } from './grafana.js';
+import { nginxCollector } from './nginx.js';
 import { httpCollector } from './http.js';
 import { resolveByIdOrName } from './resolve.js';
 import type { Collector } from './types.js';
 
 /** 已注册的只读采集器：新增诊断源只需实现 Collector 并加入此表。 */
-export const COLLECTORS: readonly Collector[] = [repoCollector, sshCollector, sqlCollector, redisCollector, runtimeCollector, kubernetesCollector, dockerCollector, httpCollector, grafanaCollector];
+export const COLLECTORS: readonly Collector[] = [repoCollector, sshCollector, sqlCollector, redisCollector, runtimeCollector, kubernetesCollector, dockerCollector, httpCollector, grafanaCollector, nginxCollector];
 const REMOTE_COLLECTORS = COLLECTORS.filter(collector => collector.id !== 'repo');
 
 export function findRemoteCollector(resource: Resource, operation: ToolInput['operation']): Collector | undefined {

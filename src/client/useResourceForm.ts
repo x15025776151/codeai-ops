@@ -74,12 +74,30 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [grafanaAllowedDatasources, setGrafanaAllowedDatasources] = useState('');
   const [grafanaInsecureTls, setGrafanaInsecureTls] = useState(false);
   const [grafanaCaCert, setGrafanaCaCert] = useState('');
+  const [nginxStubPort, setNginxStubPort] = useState('');
+  const [nginxStubPath, setNginxStubPath] = useState('');
+  const [nginxLogFiles, setNginxLogFiles] = useState('');
+  const [nginxBinary, setNginxBinary] = useState('nginx');
   const [resourceValidation, setResourceValidation] = useState('');
   const [environmentFormProject, setEnvironmentFormProject] = useState('');
   const [editingResource, setEditingResource] = useState<Resource>();
   const [resourceGroup, setResourceGroup] = useState('');
 
   function buildConfig() {
+    if (resourceKind === 'nginx') {
+      return {
+        kind: 'nginx' as const,
+        name: resourceName,
+        environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT,
+        host: resourceHost,
+        port: resourcePort,
+        username: resourceUser,
+        fingerprint,
+        ...(nginxStubPort.trim() && nginxStubPath.trim() ? { stubStatusPort: Number(nginxStubPort), stubStatusPath: nginxStubPath.trim() } : {}),
+        logFiles: nginxLogFiles.split('\n').map(item => item.trim()).filter(Boolean),
+        nginxBinary: nginxBinary.trim() || 'nginx',
+      };
+    }
     if (resourceKind === 'grafana') {
       const orgId = Number(grafanaOrgId.trim());
       return {
@@ -204,6 +222,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     setDockerSshEnabled(false); setDockerSshHost(''); setDockerSshPort(RESOURCE_DEFAULT_PORTS.ssh); setDockerSshUser(''); setDockerSshSecret(''); setDockerSshFingerprint('');
     setHttpBaseUrl(''); setHttpAuth('none'); setHttpHeaders(''); setHttpAllowedMethods(['GET', 'POST']); setHttpAllowedPaths(''); setHttpDocs(''); setHttpInsecureTls(false); setHttpCaCert('');
     setGrafanaBaseUrl(''); setGrafanaAuth('bearer'); setGrafanaOrgId(''); setGrafanaAllowedDashboards(''); setGrafanaAllowedDatasources(''); setGrafanaInsecureTls(false); setGrafanaCaCert('');
+    setNginxStubPort(''); setNginxStubPath(''); setNginxLogFiles(''); setNginxBinary('nginx');
     setResourceGroup('');
   }
   function editResource(resource: Resource) {
@@ -213,7 +232,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     if ('host' in resource) { setResourceHost(resource.host); setResourcePort(resource.port); }
     setResourceGroup(resource.environment ?? DEFAULT_ENVIRONMENT);
     setResourceUser('username' in resource ? resource.username ?? '' : '');
-    setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' || resource.kind === 'docker' || resource.kind === 'http' || resource.kind === 'grafana' ? '' : resource.via ?? '');
+    setVia(resource.kind === 'ssh' || resource.kind === 'kubernetes' || resource.kind === 'docker' || resource.kind === 'http' || resource.kind === 'grafana' || resource.kind === 'nginx' ? '' : resource.via ?? '');
     if (resource.kind === 'ssh') { setFingerprint(resource.fingerprint); setLogs(resource.logs.join('\n')); setUnits(resource.units.join(', ')); }
     if (resource.kind === 'mysql' || resource.kind === 'postgresql') setDatabase(resource.database);
     if (resource.kind === 'postgresql') setResourceSchema(resource.schema ?? '');
@@ -266,6 +285,13 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       setGrafanaAllowedDatasources(resource.allowedDatasources.join('\n'));
       setGrafanaInsecureTls(resource.insecureTls === true);
       setGrafanaCaCert(resource.caCert ?? '');
+    }
+    if (resource.kind === 'nginx') {
+      setFingerprint(resource.fingerprint);
+      setNginxStubPort(resource.stubStatusPort ? String(resource.stubStatusPort) : '');
+      setNginxStubPath(resource.stubStatusPath ?? '');
+      setNginxLogFiles(resource.logFiles.join('\n'));
+      setNginxBinary(resource.nginxBinary ?? 'nginx');
     }
     setResourceSecret(''); setDockerSshSecret(''); setResourceValidation('');
   }
@@ -332,6 +358,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     grafanaBaseUrl, setGrafanaBaseUrl, grafanaAuth, setGrafanaAuth, grafanaOrgId, setGrafanaOrgId,
     grafanaAllowedDashboards, setGrafanaAllowedDashboards, grafanaAllowedDatasources, setGrafanaAllowedDatasources,
     grafanaInsecureTls, setGrafanaInsecureTls, grafanaCaCert, setGrafanaCaCert,
+    nginxStubPort, setNginxStubPort, nginxStubPath, setNginxStubPath, nginxLogFiles, setNginxLogFiles, nginxBinary, setNginxBinary,
     resourceValidation, setResourceValidation,
     environmentFormProject, setEnvironmentFormProject,
     editingResource,
