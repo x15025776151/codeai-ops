@@ -24,14 +24,14 @@ export function NginxResourceFields({ ops }: { ops: OpsState }) {
           type="number"
           min="1"
           max="65535"
-          placeholder="8090"
+          placeholder={t('ops.environments.nginxStubStatusPortPlaceholder')}
           value={ops.nginxStubPort}
           onChange={event => ops.setNginxStubPort(event.target.value)}
         />
         <input
           aria-label={t('ops.environments.nginxStubStatusPath')}
           className={`${input} font-mono`}
-          placeholder="/stub_status"
+          placeholder={t('ops.environments.nginxStubStatusPathPlaceholder')}
           value={ops.nginxStubPath}
           onChange={event => ops.setNginxStubPath(event.target.value)}
         />
