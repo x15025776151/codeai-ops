@@ -904,3 +904,43 @@ test('analyze callback reports invalid input and unknown evidence without failin
   assert.match(replies[1], /^Invalid analyze input:/);
   assert.equal(run.events.filter(event => event.type === 'tool_error' && event.operation === 'analyze').length, 2);
 });
+
+test('ungrounded findings are degraded to low confidence and the gap is recorded', async () => {
+  const run = createRun();
+  let calls = 0;
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    run: async () => {
+      calls++;
+      return JSON.stringify({ ...report, findings: [{ ...report.findings[0], confidence: 'medium', evidenceIds: [] }] });
+    },
+  };
+  const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
+  assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit), 'completed');
+  const emitted = run.events.find(event => event.type === 'report');
+  assert.ok(emitted?.type === 'report');
+  assert.equal(emitted.report.findings[0].confidence, 'low');
+  assert.ok(emitted.report.gaps.some(gap => /缺少可引用证据/.test(gap)));
+  assert.equal(calls, 1, 'grounding must not trigger extra model calls');
+});
+
+test('grounded findings keep their confidence and add no grounding gap', async () => {
+  const run = createRun();
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run({ collect }) {
+      const evidence = JSON.parse(await collect({ operation: 'inventory' })) as { id: string };
+      return JSON.stringify({
+        ...report,
+        findings: [{ ...report.findings[0], confidence: 'high', evidenceIds: [evidence.id] }],
+        gaps: [],
+      });
+    },
+  };
+  const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
+  assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit), 'completed');
+  const emitted = run.events.find(event => event.type === 'report');
+  assert.ok(emitted?.type === 'report');
+  assert.equal(emitted.report.findings[0].confidence, 'high');
+  assert.ok(!emitted.report.gaps.some(gap => /缺少可引用证据/.test(gap)));
+});

@@ -11,6 +11,7 @@ import { excerpt } from './redaction.js';
 import { agentSystemPrompt, buildPrompt } from './prompts.js';
 import { scenarioFor } from './scenarios.js';
 import { parseReportJson } from './reportJson.js';
+import { groundReport } from './grounding.js';
 import { repoHead, repoLayout } from './repository.js';
 import { cbmStatus } from './codebaseMemory.js';
 import { inventoryEntry } from './resourceKinds/index.js';
@@ -269,11 +270,14 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     flushText();
     signal.throwIfAborted();
     if (result.length > 65_536) throw new Error('Report too large');
-    const report = reportSchema.parse(sanitizeEvidenceIds(parseReportJson(result), evidenceIds));
+    const parsed = reportSchema.parse(sanitizeEvidenceIds(parseReportJson(result), evidenceIds));
+    const grounded = groundReport(parsed, evidenceIds);
+    if (grounded.issues.length) {
+      log('info', 'diagnose.grounding', { runId: run.id, issues: grounded.issues.length, codes: grounded.issues.map(issue => issue.code) });
+    }
+    const report = grounded.report;
     if (report.summary !== undefined) report.summary = excerpt(report.summary);
     for (const finding of report.findings) {
-      finding.evidenceIds = finding.evidenceIds.filter(id => evidenceIds.has(id));
-      if (!finding.evidenceIds.length) finding.confidence = 'low';
       if (finding.title !== undefined) finding.title = excerpt(finding.title);
       finding.cause = excerpt(finding.cause);
     }
