@@ -70,3 +70,10 @@
 - 场景/模式差异只能新增 `src/server/scenarios.ts` 的 ScenarioSpec，不要在 `diagnosis.ts` / `prompts.ts` 写模式分支。
 - 模型工具与报告 schema 只能由 `src/shared/contracts.ts` 的 zod 定义导出，禁止手写 JSON Schema。
 - 新增运行时依赖前先征询用户，并同步 `scripts/arch-allowlist.json`。
+
+## 评测回归（诊断质量改动）
+
+- 改动命中 `src/server/evalTrigger.ts` 的规则表（诊断核心链路 / 排查手册 / 采集器 / 特性夹具）后，先运行 `pnpm eval:suggest` 查看受影响场景与推荐命令。
+- 若推荐 lab 评测：确保以 `CODEAI_OPS_ENABLE_LAB=1` 启动且测试环境 running，再运行推荐命令；跑完把 avgScore 与分场景 delta 汇报出来。
+- 首次建立基线：运行后加 `--save-baseline test-environment/eval-baseline.json` 并把该文件提交。
+- 仅改评分规则或场景夹具：运行 `node --import tsx --test src/server/evaluation.test.ts` 即可，无需跑 lab。

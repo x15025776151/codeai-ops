@@ -7,10 +7,12 @@
  * 流程：读取 lab 场景 → 逐个 inject + 触发 probe → 创建 run → 轮询至结束 → 汇总 evaluation 与指标。
  * 需要服务端开启 CODEAI_OPS_ENABLE_LAB=1 且测试环境已启动。
  */
-import { writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 
 const POLL_INTERVAL_MS = 2000;
 const POLL_TIMEOUT_MS = 20 * 60 * 1000;
+const DEFAULT_BASELINE = 'test-environment/eval-baseline.json';
 
 function usage() {
   console.log([
@@ -21,12 +23,14 @@ function usage() {
     '  --scenarios <a,b>     Comma-separated scenario ids (default all)',
     '  --engine <id>         codeai | claude (default server default engine)',
     '  --out <file>          Write JSON results to file',
+    '  --baseline <file>     Compare avgScore/passRate with a baseline JSON (default: test-environment/eval-baseline.json when present)',
+    '  --save-baseline <file> After the run, write the summary to this baseline file',
     '  --help                Show this help',
   ].join('\n'));
 }
 
 function parseArgs(argv) {
-  const options = { base: 'http://127.0.0.1:38771', iterations: 1, scenarios: [], out: undefined, engine: undefined, token: undefined };
+  const options = { base: 'http://127.0.0.1:38771', iterations: 1, scenarios: [], out: undefined, engine: undefined, token: undefined, baseline: undefined, saveBaseline: undefined };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const next = () => { const value = argv[++i]; if (value === undefined) throw new Error(`Missing value for ${arg}`); return value; };
@@ -37,6 +41,8 @@ function parseArgs(argv) {
     else if (arg === '--scenarios') options.scenarios = next().split(',').map(value => value.trim()).filter(Boolean);
     else if (arg === '--engine') options.engine = next();
     else if (arg === '--out') options.out = next();
+    else if (arg === '--baseline') options.baseline = next();
+    else if (arg === '--save-baseline') options.saveBaseline = next();
     else throw new Error(`Unknown option: ${arg}`);
   }
   return options;
@@ -77,10 +83,12 @@ function formatRow(result) {
     String(result.iteration),
     result.status,
     result.error ? 'ERR' : (e ? (e.passed ? 'PASS' : 'FAIL') : '-'),
+    e && typeof e.score === 'number' ? e.score : '-',
     e ? (e.rootCauseMatched ? 'Y' : 'N') : '-',
     e && e.expectedOutputMatched !== undefined ? (e.expectedOutputMatched ? 'Y' : 'N') : '-',
     e ? (e.evidenceMatched ? 'Y' : 'N') : '-',
     e?.judge?.invoked ? (e.judge.passed ? 'pass' : 'fail') : '-',
+    e?.distractorHits?.length ? e.distractorHits.join(',') : '-',
     m.toolCalls ?? '-',
     m.evidenceCount ?? '-',
     m.durationMs ?? '-',
@@ -99,8 +107,9 @@ function summarize(results) {
   };
   const byScenario = new Map();
   for (const result of results) {
-    const entry = byScenario.get(result.scenarioId) ?? { scenarioId: result.scenarioId, runs: 0, passed: 0 };
+    const entry = byScenario.get(result.scenarioId) ?? { scenarioId: result.scenarioId, runs: 0, passed: 0, scoreSum: 0 };
     entry.runs += 1;
+    entry.scoreSum += result.evaluation?.score ?? 0;
     if (result.evaluation?.passed) entry.passed += 1;
     byScenario.set(result.scenarioId, entry);
   }
@@ -110,15 +119,55 @@ function summarize(results) {
     passed,
     passRate: evaluated.length ? Math.round(passed / evaluated.length * 1000) / 10 : 0,
     judgeInvocations,
+    avgScore: avg(result => result.evaluation.score),
     avgToolCalls: avg(result => result.evaluation.metrics?.toolCalls),
     avgDurationMs: avg(result => result.evaluation.metrics?.durationMs),
     avgInputTokens: avg(result => result.evaluation.metrics?.inputTokens),
     avgOutputTokens: avg(result => result.evaluation.metrics?.outputTokens),
-    byScenario: [...byScenario.values()],
+    byScenario: [...byScenario.values()].map(({ scoreSum, ...entry }) => ({
+      ...entry,
+      avgScore: entry.runs ? Math.round(scoreSum / entry.runs * 10) / 10 : undefined,
+    })),
   };
 }
 
-const HEADER = ['scenario', 'iter', 'status', 'passed', 'rootCause', 'expectedOut', 'evidence', 'judge', 'toolCalls', 'evidenceCount', 'durationMs', 'inputTokens', 'outputTokens'].join(' | ');
+/** 与上次基线对比：avgScore / passRate 总量与分场景分数差。 */
+function compareWithBaseline(baseline, summary) {
+  const round1 = value => Math.round(value * 10) / 10;
+  const delta = (before, after) => typeof before === 'number' && typeof after === 'number' ? round1(after - before) : undefined;
+  const beforeByScenario = new Map((baseline.summary?.byScenario ?? []).map(entry => [entry.scenarioId, entry]));
+  return {
+    avgScoreDelta: delta(baseline.summary?.avgScore, summary.avgScore),
+    passRateDelta: delta(baseline.summary?.passRate, summary.passRate),
+    scenarios: summary.byScenario
+      .map(entry => {
+        const before = beforeByScenario.get(entry.scenarioId)?.avgScore;
+        return { scenarioId: entry.scenarioId, before, after: entry.avgScore, delta: delta(before, entry.avgScore) };
+      })
+      .filter(entry => entry.delta !== undefined),
+  };
+}
+
+/** 读取基线文件；文件不存在或损坏返回 undefined（不阻断评测）。 */
+async function readBaseline(file) {
+  try {
+    return JSON.parse(await readFile(file, 'utf8'));
+  } catch (error) {
+    if (error?.code !== 'ENOENT') console.log(`[warn] 无法读取基线 ${file}: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+}
+
+function printCompare(file, baseline, compare, summary) {
+  const signed = value => value === undefined ? '-' : `${value >= 0 ? '+' : ''}${value}`;
+  console.log(`\n对比基线 ${file}：`);
+  console.log(`  avgScore ${baseline.summary?.avgScore ?? '-'} → ${summary.avgScore ?? '-'} (${signed(compare.avgScoreDelta)}) | passRate ${baseline.summary?.passRate ?? '-'}% → ${summary.passRate}% (${signed(compare.passRateDelta)})`);
+  for (const entry of compare.scenarios) {
+    console.log(`  ${entry.scenarioId}: ${entry.before} → ${entry.after} (${signed(entry.delta)})`);
+  }
+}
+
+const HEADER = ['scenario', 'iter', 'status', 'passed', 'score', 'rootCause', 'expectedOut', 'evidence', 'judge', 'distractors', 'toolCalls', 'evidenceCount', 'durationMs', 'inputTokens', 'outputTokens'].join(' | ');
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
@@ -145,7 +194,7 @@ async function main() {
       try {
         const injected = await api(`/api/v1/test-environment/inject/${encodeURIComponent(scenario.id)}`, { method: 'POST' });
         for (const route of injected.triggers ?? []) {
-          await api(`/api/v1/test-environment/probe/${encodeURIComponent(route)}`, { method: 'POST' });
+          await api('/api/v1/test-environment/probe', { method: 'POST', body: JSON.stringify({ route }) });
         }
         const created = await api('/api/v1/runs', {
           method: 'POST',
@@ -172,12 +221,27 @@ async function main() {
   console.log(HEADER);
   for (const result of results) console.log(formatRow(result));
   console.log('');
-  console.log(`passed ${summary.passed}/${summary.evaluated} (${summary.passRate}%) | judge invoked ${summary.judgeInvocations} | avg toolCalls ${summary.avgToolCalls ?? '-'} | avg durationMs ${summary.avgDurationMs ?? '-'} | avg tokens in/out ${summary.avgInputTokens ?? '-'}/${summary.avgOutputTokens ?? '-'}`);
-  for (const entry of summary.byScenario) console.log(`  ${entry.scenarioId}: ${entry.passed}/${entry.runs}`);
+  console.log(`passed ${summary.passed}/${summary.evaluated} (${summary.passRate}%) | avgScore ${summary.avgScore ?? '-'} | judge invoked ${summary.judgeInvocations} | avg toolCalls ${summary.avgToolCalls ?? '-'} | avg durationMs ${summary.avgDurationMs ?? '-'} | avg tokens in/out ${summary.avgInputTokens ?? '-'}/${summary.avgOutputTokens ?? '-'}`);
+  for (const entry of summary.byScenario) console.log(`  ${entry.scenarioId}: ${entry.passed}/${entry.runs} (avgScore ${entry.avgScore ?? '-'})`);
+
+  const baselineFile = options.baseline ?? DEFAULT_BASELINE;
+  const baseline = await readBaseline(baselineFile);
+  let compare = null;
+  if (baseline?.summary) {
+    compare = compareWithBaseline(baseline, summary);
+    printCompare(baselineFile, baseline, compare, summary);
+  }
+
   if (options.out) {
-    const payload = { generatedAt: new Date().toISOString(), base: options.base, engine: options.engine ?? null, iterations: options.iterations, results, summary };
+    const payload = { generatedAt: new Date().toISOString(), base: options.base, engine: options.engine ?? null, iterations: options.iterations, results, summary, compare };
     await writeFile(options.out, JSON.stringify(payload, null, 2));
     console.log(`\nResults written to ${options.out}`);
+  }
+  if (options.saveBaseline) {
+    const snapshot = { generatedAt: new Date().toISOString(), base: options.base, engine: options.engine ?? null, iterations: options.iterations, summary };
+    await mkdir(path.dirname(options.saveBaseline), { recursive: true });
+    await writeFile(options.saveBaseline, JSON.stringify(snapshot, null, 2));
+    console.log(`\nBaseline written to ${options.saveBaseline}`);
   }
 }
 

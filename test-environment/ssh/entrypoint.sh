@@ -14,4 +14,5 @@ AllowUsers opsdemo
 Subsystem sftp internal-sftp
 CONFIG
 cp /etc/ssh/hostkeys/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ed25519_key.pub
+nginx -g 'daemon on;' || true
 exec /usr/sbin/sshd -D -e

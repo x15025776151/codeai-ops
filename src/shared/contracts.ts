@@ -346,11 +346,20 @@ export type EvalMetrics = {
   cacheWriteTokens?: number;
 };
 export type EvalJudge = { invoked: boolean; passed?: boolean; reasoning?: string; model?: string };
+export type EvalScoreBreakdown = {
+  rootCause: number;
+  evidence: number;
+  expectedOutput: number;
+  distractorPenalty: number;
+};
 export type Evaluation = {
   passed: boolean;
   rootCauseMatched: boolean;
   evidenceMatched: boolean;
   expectedOutputMatched?: boolean;
+  score?: number;
+  scoreBreakdown?: EvalScoreBreakdown;
+  distractorHits?: string[];
   details: string[];
   failureReasons?: string[];
   metrics?: EvalMetrics;
@@ -360,5 +369,11 @@ export type Run = { id: string; projectId: string; symptom: string; engine: stri
 export type RunSummary = Omit<Run, 'events'> & { eventCount: number; usage: UsageTotals };
 export type CbmTaskSnapshot = { state: 'running' | 'success' | 'error'; startedAt: string; finishedAt?: string; message?: string };
 export type CbmStatus = { available: boolean; source?: 'env' | 'bundled' | 'path'; indexed: boolean; nodeCount?: number; edgeCount?: number; task?: CbmTaskSnapshot; message?: string };
-export type DiagnosticScenario = { id: string; title: string; description: string; symptoms: string[]; rootCauseTerms: string[][]; evidence: string[]; rootCause: string; expectedOutput?: string[] };
+export type DiagnosticScenario = {
+  id: string; title: string; description: string; symptoms: string[];
+  rootCauseTerms: string[][]; evidence: string[]; rootCause: string;
+  expectedOutput?: string[];
+  distractors?: string[][];
+  triggers?: string[];
+};
 export type TestEnvironmentStatus = { running: boolean; projectId?: string; resources: string[] };

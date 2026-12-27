@@ -5,7 +5,7 @@ import { claudeAgent } from '../agent.js';
 import { CodeAIDiagnosticAgent } from '../codeaiAgent.js';
 import { appendEvent, diagnose, eventTime, restoreConversation } from '../diagnosis.js';
 import { judgeEvaluation } from '../evalJudge.js';
-import { expectsJudge } from '../evaluation.js';
+import { applyJudgeOutcome, expectsJudge } from '../evaluation.js';
 import { log } from '../log.js';
 import { excerpt } from '../redaction.js';
 import { runToMarkdown } from '../reportMarkdown.js';
@@ -57,9 +57,7 @@ export function registerRunRoutes(deps: RouteDeps) {
         if (expectsJudge(run.evaluation)) {
           const scenario = await deps.environment().scenarioById(run.scenarioId);
           const judge = await judgeEvaluation({ complete: (system, user) => deps.modelConfig().complete(system, user), scenario, run });
-          run.evaluation.judge = judge;
-          run.evaluation.passed = run.evaluation.evidenceMatched
-            && (judge.passed === true || (run.evaluation.rootCauseMatched && run.evaluation.expectedOutputMatched !== false));
+          run.evaluation = applyJudgeOutcome(run.evaluation, judge);
           if (!run.evaluation.passed) (run.evaluation.failureReasons ??= []).push(`judge: ${judge.reasoning ?? ''}`);
         }
       }

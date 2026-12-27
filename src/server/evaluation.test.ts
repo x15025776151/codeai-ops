@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { test } from 'node:test';
 import type { DiagnosticScenario, Report, Run, UsageSnapshot } from '../shared/contracts.js';
-import { evaluateDeterministic, expectsJudge, metricsOf, reportText } from './evaluation.js';
+import { applyJudgeOutcome, evaluateDeterministic, expectsJudge, matchesTerms, metricsOf, reportText } from './evaluation.js';
 
 const scenario: DiagnosticScenario = {
   id: 'demo', title: 'demo', description: 'demo desc', symptoms: ['x'],
@@ -84,4 +86,100 @@ test('expectsJudge is only true when deterministic matching misses root cause or
   assert.equal(expectsJudge({ passed: true, rootCauseMatched: true, evidenceMatched: true, expectedOutputMatched: true, details: [] }), false);
   assert.equal(expectsJudge({ passed: false, rootCauseMatched: false, evidenceMatched: true, expectedOutputMatched: true, details: [] }), true);
   assert.equal(expectsJudge({ passed: false, rootCauseMatched: true, evidenceMatched: true, expectedOutputMatched: false, details: [] }), true);
+});
+
+const scored: DiagnosticScenario = { ...scenario, expectedOutput: ['slow query'], distractors: [['deadlock', '死锁']] };
+
+test('deterministic score reaches 100 when root cause, output points and evidence all match', () => {
+  const run = runWith([
+    evidenceEvent('log_tail', 'ssh-1', 1000),
+    evidenceEvent('database_read', 'mysql-1', 1500),
+    reportEvent(report({ summary: 'Missing index causes the slow query.' }), 2000),
+  ]);
+  const evaluation = evaluateDeterministic(run, scored, { ssh: 'ssh-1', mysql: 'mysql-1' });
+  assert.equal(evaluation.passed, true);
+  assert.equal(evaluation.score, 100);
+  assert.deepEqual(evaluation.scoreBreakdown, { rootCause: 60, evidence: 20, expectedOutput: 20, distractorPenalty: 0 });
+  assert.deepEqual(evaluation.distractorHits, []);
+});
+
+test('score prorates the evidence component when only part of the required evidence is collected', () => {
+  const run = runWith([
+    evidenceEvent('log_tail', 'ssh-1', 1000),
+    reportEvent(report({ summary: 'Missing index causes the slow query.' }), 2000),
+  ]);
+  const evaluation = evaluateDeterministic(run, scored, { ssh: 'ssh-1', mysql: 'mysql-1' });
+  assert.equal(evaluation.passed, false);
+  assert.equal(evaluation.score, 90);
+  assert.equal(evaluation.scoreBreakdown?.evidence, 10);
+});
+
+test('a conclusion attributing the symptom to a distractor loses points and fails', () => {
+  const run = runWith([
+    evidenceEvent('log_tail', 'ssh-1', 1000),
+    evidenceEvent('database_read', 'mysql-1', 1500),
+    reportEvent(report({ summary: 'A deadlock causes the slow query.' }), 2000),
+  ]);
+  const evaluation = evaluateDeterministic(run, scored, { ssh: 'ssh-1', mysql: 'mysql-1' });
+  assert.equal(evaluation.rootCauseMatched, false);
+  assert.deepEqual(evaluation.distractorHits, ['deadlock/死锁']);
+  assert.equal(evaluation.score, 20);
+  assert.equal(evaluation.passed, false);
+  assert.ok(evaluation.failureReasons?.some(reason => reason.includes('命中对抗干扰项')));
+});
+
+test('mentioning a distractor in a finding that matches the root cause is not penalized', () => {
+  const run = runWith([
+    evidenceEvent('log_tail', 'ssh-1', 1000),
+    evidenceEvent('database_read', 'mysql-1', 1500),
+    reportEvent(report({ summary: '', findings: [{ title: 'missing index', cause: 'Missing index causes the slow query, not a deadlock.', confidence: 'high', evidenceIds: [] }] }), 2000),
+  ]);
+  const evaluation = evaluateDeterministic(run, scored, { ssh: 'ssh-1', mysql: 'mysql-1' });
+  assert.deepEqual(evaluation.distractorHits, []);
+  assert.equal(evaluation.passed, true);
+  assert.equal(evaluation.score, 100);
+});
+
+test('applyJudgeOutcome grants root-cause and output points when the judge passes, but distractors still block passing', () => {
+  const run = runWith([
+    evidenceEvent('log_tail', 'ssh-1', 1000),
+    evidenceEvent('database_read', 'mysql-1', 1500),
+    reportEvent(report({ summary: 'A deadlock seems involved in the slow query.' }), 2000),
+  ]);
+  const evaluation = evaluateDeterministic(run, scored, { ssh: 'ssh-1', mysql: 'mysql-1' });
+  const judged = applyJudgeOutcome(evaluation, { invoked: true, passed: true, reasoning: 'equivalent root cause' });
+  assert.equal(judged.score, 80);
+  assert.equal(judged.passed, false);
+  assert.equal(judged.rootCauseMatched, false, '确定性判定字段保持原语义');
+});
+
+test('applyJudgeOutcome keeps the deterministic score when the judge fails', () => {
+  const run = runWith([
+    evidenceEvent('log_tail', 'ssh-1', 1000),
+    evidenceEvent('database_read', 'mysql-1', 1500),
+    reportEvent(report({ summary: 'The cache is cold.' }), 2000),
+  ]);
+  const evaluation = evaluateDeterministic(run, scored, { ssh: 'ssh-1', mysql: 'mysql-1' });
+  const judged = applyJudgeOutcome(evaluation, { invoked: true, passed: false, reasoning: 'no root cause' });
+  assert.equal(evaluation.score, 20);
+  assert.equal(judged.score, 20);
+  assert.equal(judged.passed, false);
+});
+
+test('matchesTerms requires every group and supports Chinese terms', () => {
+  assert.equal(matchesTerms('cpu 负载持续升高', [['cpu'], ['负载', 'load']]), true);
+  assert.equal(matchesTerms('cpu 正常', [['cpu'], ['负载', 'load']]), false);
+  assert.equal(matchesTerms('anything', []), false);
+});
+
+test('scenario fixtures keep distractors disjoint from the correct root-cause vocabulary', async () => {
+  const raw = JSON.parse(await readFile(path.resolve(process.cwd(), 'test-environment/app/scenarios.json'), 'utf8')) as Record<string, DiagnosticScenario>;
+  for (const [id, item] of Object.entries(raw)) {
+    const correct = [item.rootCause, ...(item.expectedOutput ?? []), ...item.rootCauseTerms.flat()].join(' ').toLowerCase();
+    for (const distractor of item.distractors ?? []) {
+      for (const term of distractor) {
+        assert.equal(correct.includes(term.toLowerCase()), false, `${id} 的干扰词 ${term} 不能与正确根因/要点/根因词组重叠`);
+      }
+    }
+  }
 });

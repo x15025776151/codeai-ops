@@ -189,7 +189,9 @@ CodeAI 适配器（`src/server/codeaiAgent.ts`）直接驱动 `@codeai/agent-run
 
 ## 独立故障测试夹具
 
-`test-environment/` 包含隔离的 Docker Compose 样例环境（Node fixture app + SSH 只读探针 + MySQL + PostgreSQL + Redis），供原型开发、故障场景注入与回归测试使用，不显示在产品界面中。测试项目不会出现在项目列表中；只有设置 `CODEAI_OPS_ENABLE_LAB=1` 时才注册 `/api/v1/test-environment/*` 路由（启动/停止、场景列表、注入、触发、探针、重置、评估结果）。Compose 仅将 app 控制与探针端口（`127.0.0.1:18080`）和 SSH 端口（`127.0.0.1:22222`）绑定到本机回环，数据库只在 Compose 内部网络可达；`pnpm test` 与 `pnpm build` 可用于验证代码。
+`test-environment/` 包含隔离的 Docker Compose 样例环境（Node fixture app + SSH 只读探针 + MySQL + PostgreSQL + Redis），供原型开发、故障场景注入与回归测试使用，不显示在产品界面中。测试项目不会出现在项目列表中；只有设置 `CODEAI_OPS_ENABLE_LAB=1` 时才注册 `/api/v1/test-environment/*` 路由（启动/停止、场景列表、注入、触发、探针、重置、评估结果）。Compose 仅将 app 控制与探针端口（`127.0.0.1:18080`，Docker Engine mock `127.0.0.1:18081`）、pprof 夹具端口（`127.0.0.1:18083`）和 SSH 端口（`127.0.0.1:22222`）绑定到本机回环，数据库只在 Compose 内部网络可达；`pnpm test` 与 `pnpm build` 可用于验证代码。
+
+故障场景共 15 个，覆盖 11 种资源清单中的 10 种（`skywalking` 暂未覆盖）：应用配置缺失、应用异常、主机 CPU/磁盘、MySQL 慢查询/认证、PostgreSQL 死锁、Redis 内存上限、HTTP 上游 502、Grafana p99 飙升、vLLM 排队压力、Go pprof goroutine 泄漏、Docker 容器 OOM、Kubernetes Pod CrashLoopBackOff、nginx 上游超时 502。每个场景在 `scenarios.json` 中声明 `triggers`（触发 probe 的路由）、`rootCauseTerms`、`expectedOutput`、`evidence` 与 `distractors`。
 
 评测判定：每个场景在 `scenarios.json` 中声明 `rootCauseTerms`（AND of OR 组）、`expectedOutput`（必须覆盖的要点短语）与 `evidence`（必须收集的 `source:operation` 证据）。确定性判定把最后一次报告的 `summary`、各 `findings` 的 `title` 与 `cause` 合并为文本进行小写子串匹配；当根因或要点未命中时才用「模型设置」当前配置调用一次 LLM 裁判（返回 `{passed, reasoning}` 并写入 `evaluation.judge`，`passed` 仍要求证据覆盖）。每次评测同时记录 `evaluation.metrics`（工具调用次数 `toolCalls`、证据条数 `evidenceCount`、已完成用户轮数 `turns`、耗时 `durationMs`、token 用量合计）。批量回归示例：
 
@@ -198,6 +200,10 @@ CODEAI_OPS_ENABLE_LAB=1 pnpm dev
 # 另开终端（lab 启动后）
 CODEAI_OPS_TOKEN=<启动终端打印的 Access token> node scripts/lab-eval.mjs --scenarios redis-oom --iterations 3 --engine codeai --out eval-result.json
 ```
+
+评分：每次评测给出 0–100 分与分项 `scoreBreakdown`——根因命中 60（`rootCauseTerms` 全部词组命中）、预期要点覆盖 20（按覆盖条数比例）、必需证据覆盖 20（按 `source:operation` 满足比例）；场景可声明 `distractors`（一组组错误根因关键词），报告片段（summary 或单条 finding）不含正确根因词组却命中某干扰项时，该项扣 20 分并计入 `distractorHits`，且 `passed` 为 false。确定性未命中根因/要点时由 LLM 裁判补满根因与要点分并重算总分（证据分与干扰项扣分不受影响）。`scripts/lab-eval.mjs` 输出 `score` 列与 `avgScore`（总览与分场景）。
+
+评测回归怎么触发：`pnpm eval:suggest` 读取 `git diff`（或 `--file <path>`）与 `src/server/evalTrigger.ts` 的规则表，输出受影响的 lab 场景与推荐命令；Claude Code 的 PostToolUse hook 在编辑命中规则的文件时会展示同样的提醒。首次跑完后用 `--save-baseline test-environment/eval-baseline.json` 保存基线，之后每次默认对比基线（`--baseline <file>` 可指定），直接打印 avgScore / passRate 与分场景 delta。仅改评分规则或场景夹具时只跑 `node --import tsx --test src/server/evaluation.test.ts`，无需跑 lab。
 
 ## 局域网访问
 

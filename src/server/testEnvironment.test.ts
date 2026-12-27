@@ -20,7 +20,7 @@ before(async () => {
   temp = await mkdtemp(path.join(os.tmpdir(), 'ops-lab-test-'));
   const source = path.resolve(process.cwd(), 'test-environment/seed-project');
   const fixture = JSON.parse(await (await import('node:fs/promises')).readFile(path.resolve(process.cwd(), 'test-environment/app/scenarios.json'), 'utf8')) as Record<string, { symptoms: string[]; evidence: string[] }>;
-  assert.equal(Object.keys(fixture).length, 8);
+  assert.equal(Object.keys(fixture).length, 15);
   const compose: ComposeRunner = async args => {
     composeCalls.push(args);
     if (args[0] === 'exec' && args.includes('cat')) return publicKey;
@@ -55,7 +55,7 @@ after(async () => { await rm(temp, { recursive: true, force: true }); });
 test('start provisions a dedicated project, resources and redacted credential references', async () => {
   const status = await service.start();
   assert.equal(status.running, true);
-  assert.equal(status.resources.length, 4);
+  assert.equal(status.resources.length, 11);
   assert.equal(projects.get(status.projectId!)?.name, 'Ops Desk Fault Lab');
   assert.ok(secretValues.has('test-environment:control'));
   assert.ok(!JSON.stringify([...projects.values()]).includes(secretValues.get('test-environment:db')!));
@@ -86,6 +86,8 @@ test('evaluation requires root-cause cues and every expected source operation', 
   assert.equal(passed.rootCauseMatched, true);
   assert.equal(passed.evidenceMatched, true);
   assert.equal(passed.passed, true);
+  assert.equal(passed.score, 100);
+  assert.deepEqual(passed.distractorHits, []);
   run.events.pop();
   run.events.pop();
   assert.equal((await service.evaluate(run)).passed, false);
@@ -101,4 +103,12 @@ test('ordinary stop preserves credentials and volumes while removal deletes cred
   await service.stop(true);
   assert.equal(secretValues.has('test-environment:db'), false);
   assert.equal(projects.size, 0);
+});
+
+test('every resource kind is covered by a lab scenario or explicitly listed as uncovered', async () => {
+  const raw = JSON.parse(await readFile(path.resolve(process.cwd(), 'test-environment/app/scenarios.json'), 'utf8')) as Record<string, { evidence: string[] }>;
+  const covered = new Set(Object.values(raw).flatMap(item => item.evidence.map(requirement => requirement.split(':')[0])).filter(source => source !== 'repo'));
+  const { RESOURCE_KINDS } = await import('./resourceKinds/index.js');
+  const uncovered = Object.keys(RESOURCE_KINDS).filter(kind => !covered.has(kind)).sort();
+  assert.deepEqual(uncovered, ['skywalking'], '新增资源类型必须补场景或显式登记在未覆盖清单');
 });

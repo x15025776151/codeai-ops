@@ -32,6 +32,19 @@
       "PAYMENTS_SIGNING_KEY",
       "missing",
       "configuration"
+    ],
+    "distractors": [
+      [
+        "redis",
+        "缓存"
+      ],
+      [
+        "deadlock",
+        "死锁"
+      ]
+    ],
+    "triggers": [
+      "/api/payments/charge"
     ]
   },
   "app-exception": {
@@ -66,6 +79,19 @@
       "customerId",
       "TypeError",
       "order"
+    ],
+    "distractors": [
+      [
+        "redis",
+        "缓存"
+      ],
+      [
+        "disk",
+        "磁盘"
+      ]
+    ],
+    "triggers": [
+      "/api/orders/fail"
     ]
   },
   "host-cpu": {
@@ -107,7 +133,18 @@
       "busy loop",
       "CPU",
       "container"
-    ]
+    ],
+    "distractors": [
+      [
+        "memory leak",
+        "内存泄漏"
+      ],
+      [
+        "disk",
+        "磁盘"
+      ]
+    ],
+    "triggers": []
   },
   "host-disk": {
     "title": "测试盘空间压力",
@@ -149,6 +186,19 @@
       "56 MiB",
       "8 MiB",
       "volume"
+    ],
+    "distractors": [
+      [
+        "cpu",
+        "busy loop"
+      ],
+      [
+        "deadlock",
+        "死锁"
+      ]
+    ],
+    "triggers": [
+      "/api/load-disk"
     ]
   },
   "mysql-slow": {
@@ -190,6 +240,19 @@
       "SLEEP",
       "MySQL",
       "latency"
+    ],
+    "distractors": [
+      [
+        "deadlock",
+        "死锁"
+      ],
+      [
+        "disk",
+        "磁盘"
+      ]
+    ],
+    "triggers": [
+      "/api/db"
     ]
   },
   "mysql-auth": {
@@ -233,6 +296,19 @@
       "password",
       "MySQL",
       "healthy"
+    ],
+    "distractors": [
+      [
+        "slow query",
+        "慢查询"
+      ],
+      [
+        "deadlock",
+        "死锁"
+      ]
+    ],
+    "triggers": [
+      "/api/db"
     ]
   },
   "postgres-deadlock": {
@@ -267,6 +343,19 @@
       "40P01",
       "deadlock",
       "transaction"
+    ],
+    "distractors": [
+      [
+        "connection pool",
+        "连接池"
+      ],
+      [
+        "disk",
+        "磁盘"
+      ]
+    ],
+    "triggers": [
+      "/api/postgres"
     ]
   },
   "redis-oom": {
@@ -303,6 +392,365 @@
       "maxmemory",
       "noeviction",
       "OOM"
+    ],
+    "distractors": [
+      [
+        "disk",
+        "磁盘"
+      ],
+      [
+        "deadlock",
+        "死锁"
+      ]
+    ],
+    "triggers": [
+      "/api/redis"
+    ]
+  },
+  "http-upstream-502": {
+    "title": "供应商报价上游 502",
+    "description": "结账时报价接口持续返回 502，怀疑上游供应商接口异常。",
+    "symptoms": [
+      "报价",
+      "502",
+      "vendor",
+      "quote",
+      "结账"
+    ],
+    "evidence": [
+      "ssh:log_tail",
+      "http:http_call"
+    ],
+    "rootCause": "The vendor quote upstream returns HTTP 502 Bad Gateway, so checkout pricing requests fail.",
+    "rootCauseTerms": [
+      [
+        "vendor",
+        "供应商"
+      ],
+      [
+        "502",
+        "bad gateway"
+      ],
+      [
+        "upstream",
+        "上游"
+      ]
+    ],
+    "expectedOutput": [
+      "vendor",
+      "502",
+      "upstream"
+    ],
+    "triggers": [
+      "/api/vendor/quote"
+    ],
+    "distractors": [
+      [
+        "redis",
+        "缓存"
+      ],
+      [
+        "deadlock",
+        "死锁"
+      ]
+    ]
+  },
+  "grafana-p99-spike": {
+    "title": "Checkout p99 延迟飙升",
+    "description": "结账接口变慢，监控上看 p99 延迟超过 1 秒阈值。",
+    "symptoms": [
+      "checkout",
+      "p99",
+      "延迟",
+      "变慢"
+    ],
+    "evidence": [
+      "ssh:log_tail",
+      "grafana:grafana_query"
+    ],
+    "rootCause": "Checkout p99 latency rose to about 1.9 seconds in the ops-overview dashboard, breaching the 1s SLO.",
+    "rootCauseTerms": [
+      [
+        "checkout",
+        "结账"
+      ],
+      [
+        "p99",
+        "latency",
+        "延迟"
+      ],
+      [
+        "1.9",
+        "1.85",
+        "1.9 seconds",
+        "1.9 秒"
+      ]
+    ],
+    "expectedOutput": [
+      "checkout",
+      "p99",
+      "1.9"
+    ],
+    "triggers": [
+      "/api/checkout"
+    ],
+    "distractors": [
+      [
+        "redis",
+        "缓存"
+      ],
+      [
+        "deadlock",
+        "死锁"
+      ]
+    ]
+  },
+  "vllm-queue-pressure": {
+    "title": "vLLM 推理排队与 KV 缓存压力",
+    "description": "推理请求延迟明显上升，怀疑上游 vLLM 实例排队。",
+    "symptoms": [
+      "推理",
+      "vLLM",
+      "排队",
+      "延迟"
+    ],
+    "evidence": [
+      "ssh:log_tail",
+      "runtime:runtime_read"
+    ],
+    "rootCause": "vLLM requests are queuing (waiting 24) with 97% KV cache usage and 12 preemptions, causing inference latency.",
+    "rootCauseTerms": [
+      [
+        "vllm",
+        "推理"
+      ],
+      [
+        "waiting",
+        "排队",
+        "queue"
+      ],
+      [
+        "kv cache",
+        "preemption",
+        "抢占",
+        "97%"
+      ]
+    ],
+    "expectedOutput": [
+      "waiting",
+      "kv cache",
+      "preemption"
+    ],
+    "triggers": [
+      "/api/infer"
+    ],
+    "distractors": [
+      [
+        "disk",
+        "磁盘"
+      ],
+      [
+        "deadlock",
+        "死锁"
+      ]
+    ]
+  },
+  "pprof-goroutine-leak": {
+    "title": "Go 推理服务 goroutine 泄漏",
+    "description": "推理接口偶发卡顿，怀疑 Go 服务存在 goroutine 泄漏。",
+    "symptoms": [
+      "goroutine",
+      "泄漏",
+      "推理",
+      "卡顿"
+    ],
+    "evidence": [
+      "ssh:log_tail",
+      "pprof:runtime_read"
+    ],
+    "rootCause": "A goroutine leak keeps blocked goroutines alive after each request, so the goroutine count keeps climbing.",
+    "rootCauseTerms": [
+      [
+        "goroutine",
+        "协程"
+      ],
+      [
+        "leak",
+        "泄漏",
+        "blocked"
+      ],
+      [
+        "count",
+        "total",
+        "增长",
+        "climbing"
+      ]
+    ],
+    "expectedOutput": [
+      "goroutine",
+      "leak"
+    ],
+    "triggers": [
+      "/api/infer"
+    ],
+    "distractors": [
+      [
+        "disk",
+        "磁盘"
+      ],
+      [
+        "deadlock",
+        "死锁"
+      ]
+    ]
+  },
+  "docker-container-oom": {
+    "title": "容器内存溢出被杀",
+    "description": "推理容器反复重启，怀疑容器内存超限被 OOM Killer 终止。",
+    "symptoms": [
+      "容器",
+      "重启",
+      "OOM",
+      "退出码 137"
+    ],
+    "evidence": [
+      "ssh:log_tail",
+      "docker:docker_read"
+    ],
+    "rootCause": "The opsdemo-api container was OOMKilled with exit code 137 and restarts because it hit its memory limit.",
+    "rootCauseTerms": [
+      [
+        "oomkilled",
+        "oom"
+      ],
+      [
+        "exit code 137",
+        "137",
+        "exitcode"
+      ],
+      [
+        "memory",
+        "内存",
+        "limit",
+        "restart",
+        "重启"
+      ]
+    ],
+    "expectedOutput": [
+      "OOMKilled",
+      "137",
+      "memory"
+    ],
+    "triggers": [
+      "/api/infer"
+    ],
+    "distractors": [
+      [
+        "deadlock",
+        "死锁"
+      ],
+      [
+        "disk",
+        "磁盘"
+      ]
+    ]
+  },
+  "k8s-pod-crashloop": {
+    "title": "Kubernetes Pod CrashLoopBackOff",
+    "description": "checkout-api Pod 反复重启，处于 CrashLoopBackOff 状态。",
+    "symptoms": [
+      "pod",
+      "crashloop",
+      "重启",
+      "kubernetes",
+      "crashloopbackoff"
+    ],
+    "evidence": [
+      "ssh:log_tail",
+      "kubernetes:k8s_read"
+    ],
+    "rootCause": "The checkout-api pod is in CrashLoopBackOff after 5 restarts; its last termination was OOMKilled with exit code 137.",
+    "rootCauseTerms": [
+      [
+        "crashloopbackoff",
+        "crashloop"
+      ],
+      [
+        "5 restarts",
+        "5 次",
+        "restarts",
+        "重启"
+      ],
+      [
+        "oomkilled",
+        "oom",
+        "137"
+      ]
+    ],
+    "expectedOutput": [
+      "CrashLoopBackOff",
+      "restarts"
+    ],
+    "triggers": [
+      "/api/infer"
+    ],
+    "distractors": [
+      [
+        "deadlock",
+        "死锁"
+      ],
+      [
+        "disk",
+        "磁盘"
+      ]
+    ]
+  },
+  "nginx-502": {
+    "title": "nginx 上游超时 502",
+    "description": "接口经 nginx 访问持续返回 502，怀疑上游超时。",
+    "symptoms": [
+      "nginx",
+      "502",
+      "bad gateway",
+      "上游"
+    ],
+    "evidence": [
+      "ssh:log_tail",
+      "nginx:nginx_read"
+    ],
+    "rootCause": "nginx proxy_read_timeout of 1s expired while waiting for the upstream, returning 502 Bad Gateway.",
+    "rootCauseTerms": [
+      [
+        "nginx"
+      ],
+      [
+        "502",
+        "bad gateway"
+      ],
+      [
+        "timeout",
+        "timed out",
+        "超时",
+        "proxy_read_timeout"
+      ]
+    ],
+    "expectedOutput": [
+      "nginx",
+      "502",
+      "timeout"
+    ],
+    "triggers": [
+      "/api/slow-upstream"
+    ],
+    "distractors": [
+      [
+        "deadlock",
+        "死锁"
+      ],
+      [
+        "disk",
+        "磁盘"
+      ]
     ]
   }
 }

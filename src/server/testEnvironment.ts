@@ -30,12 +30,27 @@ async function runExec(file: string, args: string[], options: { cwd: string; env
   return { stdout, stderr };
 }
 
+type LabConfigs = {
+  project: Project;
+  ssh: Extract<Resource, { kind: 'ssh' }>;
+  mysql: Extract<Resource, { kind: 'mysql' }>;
+  postgres: Extract<Resource, { kind: 'postgresql' }>;
+  redis: Extract<Resource, { kind: 'redis' }>;
+  http?: Extract<Resource, { kind: 'http' }>;
+  grafana?: Extract<Resource, { kind: 'grafana' }>;
+  runtime?: Extract<Resource, { kind: 'runtime' }>;
+  runtimePprof?: Extract<Resource, { kind: 'runtime' }>;
+  docker?: Extract<Resource, { kind: 'docker' }>;
+  kubernetes?: Extract<Resource, { kind: 'kubernetes' }>;
+  nginx?: Extract<Resource, { kind: 'nginx' }>;
+};
+
 export class TestEnvironmentService {
   private started = false;
   private secrets?: ContainerSecrets;
   private persistedProject?: Project;
   private labProjectIds = new Set<string>();
-  private configs?: { project: Project; ssh: Extract<Resource, { kind: 'ssh' }>; mysql: Extract<Resource, { kind: 'mysql' }>; postgres: Extract<Resource, { kind: 'postgresql' }>; redis: Extract<Resource, { kind: 'redis' }> };
+  private configs?: LabConfigs;
   private readonly compose: ComposeRunner;
   private readonly exec: Exec;
   constructor(private readonly home: string, private readonly secretStore: SecretStore, private readonly projects: Map<string, Project>, options: { exec?: Exec; compose?: ComposeRunner } = {}) {
@@ -54,7 +69,8 @@ export class TestEnvironmentService {
   async restore() {
     try {
       const project = JSON.parse(await readFile(path.join(this.home, 'environment.json'), 'utf8')) as Project;
-      if (project.name !== 'Ops Desk Fault Lab' || !project.id || project.resources.length !== 4 || !Array.isArray(project.repositories)) return;
+      const hasCore = ['ssh', 'mysql', 'postgresql', 'redis'].every(kind => project.resources.some(resource => resource.kind === kind));
+      if (project.name !== 'Ops Desk Fault Lab' || !project.id || !hasCore || !Array.isArray(project.repositories)) return;
       project.resources = project.resources.map(resource => ({ ...resource, environment: (resource as { environment?: string }).environment ?? DEFAULT_ENVIRONMENT })) as Resource[];
       this.persistedProject = project;
       this.labProjectIds.add(project.id);
@@ -64,6 +80,13 @@ export class TestEnvironmentService {
         mysql: project.resources.find((resource): resource is Extract<Resource, { kind: 'mysql' }> => resource.kind === 'mysql')!,
         postgres: project.resources.find((resource): resource is Extract<Resource, { kind: 'postgresql' }> => resource.kind === 'postgresql')!,
         redis: project.resources.find((resource): resource is Extract<Resource, { kind: 'redis' }> => resource.kind === 'redis')!,
+        http: project.resources.find((resource): resource is Extract<Resource, { kind: 'http' }> => resource.kind === 'http'),
+        grafana: project.resources.find((resource): resource is Extract<Resource, { kind: 'grafana' }> => resource.kind === 'grafana'),
+        runtime: project.resources.find((resource): resource is Extract<Resource, { kind: 'runtime' }> => resource.kind === 'runtime' && resource.provider === 'vllm-metrics'),
+        runtimePprof: project.resources.find((resource): resource is Extract<Resource, { kind: 'runtime' }> => resource.kind === 'runtime' && resource.provider === 'go-pprof'),
+        docker: project.resources.find((resource): resource is Extract<Resource, { kind: 'docker' }> => resource.kind === 'docker'),
+        kubernetes: project.resources.find((resource): resource is Extract<Resource, { kind: 'kubernetes' }> => resource.kind === 'kubernetes'),
+        nginx: project.resources.find((resource): resource is Extract<Resource, { kind: 'nginx' }> => resource.kind === 'nginx'),
       };
       this.projects.set(project.id, project);
       try {
@@ -108,11 +131,41 @@ export class TestEnvironmentService {
       const mysql: Extract<Resource, { kind: 'mysql' }> = { id: randomUUID(), kind: 'mysql', name: 'opsdemo-mysql', host: 'mysql', port: 3306, username: 'ops_readonly', database: 'opsdemo', via: ssh.id, environment: DEFAULT_ENVIRONMENT };
       const postgres: Extract<Resource, { kind: 'postgresql' }> = { id: randomUUID(), kind: 'postgresql', name: 'opsdemo-postgres', host: 'postgres', port: 5432, username: 'ops_readonly', database: 'opsdemo', via: ssh.id, environment: DEFAULT_ENVIRONMENT };
       const redis: Extract<Resource, { kind: 'redis' }> = { id: randomUUID(), kind: 'redis', mode: 'standalone', name: 'opsdemo-redis', host: 'redis', port: 6379, username: 'default', via: ssh.id, environment: DEFAULT_ENVIRONMENT };
-      const project: Project = { id: randomUUID(), name: 'Ops Desk Fault Lab', repositories: [{ id: randomUUID(), name: 'seed-project', path: seedPath }], resources: [ssh, mysql, postgres, redis] };
+      const http: Extract<Resource, { kind: 'http' }> = {
+        id: randomUUID(), kind: 'http', name: 'opsdemo-http', environment: DEFAULT_ENVIRONMENT,
+        baseUrl: 'http://127.0.0.1:18080', auth: 'none', allowedMethods: ['GET', 'POST'], allowedPaths: ['/api/*'],
+        docs: 'GET /api/vendor/quote — vendor quote proxy used by checkout pricing.',
+      };
+      const grafana: Extract<Resource, { kind: 'grafana' }> = {
+        id: randomUUID(), kind: 'grafana', name: 'opsdemo-grafana', environment: DEFAULT_ENVIRONMENT,
+        baseUrl: 'http://127.0.0.1:18080/grafana', auth: 'none', allowedDashboards: ['ops-overview'], allowedDatasources: ['prom-1'],
+      };
+      const runtime: Extract<Resource, { kind: 'runtime' }> = {
+        id: randomUUID(), kind: 'runtime', name: 'opsdemo-vllm', provider: 'vllm-metrics', scheme: 'http',
+        host: '127.0.0.1', port: 18080, basePath: '/vllm/metrics', auth: 'none', environment: DEFAULT_ENVIRONMENT,
+      };
+      const runtimePprof: Extract<Resource, { kind: 'runtime' }> = {
+        id: randomUUID(), kind: 'runtime', name: 'opsdemo-pprof', provider: 'go-pprof', scheme: 'http',
+        host: '127.0.0.1', port: 18083, basePath: '/debug/pprof', auth: 'none', environment: DEFAULT_ENVIRONMENT,
+      };
+      const docker: Extract<Resource, { kind: 'docker' }> = {
+        id: randomUUID(), kind: 'docker', name: 'opsdemo-docker', transport: 'tcp', host: '127.0.0.1', port: 18081,
+        scheme: 'http', containers: ['opsdemo-api'], logFiles: [], environment: DEFAULT_ENVIRONMENT,
+      };
+      const kubernetes: Extract<Resource, { kind: 'kubernetes' }> = {
+        id: randomUUID(), kind: 'kubernetes', name: 'opsdemo-k8s', host: '127.0.0.1', port: 18080, api: 'dashboard',
+        scheme: 'http', basePath: '/k8s', namespace: 'ops', workloads: ['checkout-api'], logFiles: [], environment: DEFAULT_ENVIRONMENT,
+      };
+      const nginx: Extract<Resource, { kind: 'nginx' }> = {
+        id: randomUUID(), kind: 'nginx', name: 'opsdemo-nginx', environment: DEFAULT_ENVIRONMENT,
+        host: '127.0.0.1', port: 22222, username: 'opsdemo', fingerprint: hostFingerprint(publicKey),
+        stubStatusPort: 8081, stubStatusPath: '/nginx_status', logFiles: ['/var/log/nginx/error.log'], nginxBinary: 'nginx',
+      };
+      const project: Project = { id: randomUUID(), name: 'Ops Desk Fault Lab', repositories: [{ id: randomUUID(), name: 'seed-project', path: seedPath }], resources: [ssh, mysql, postgres, redis, http, grafana, runtime, runtimePprof, docker, kubernetes, nginx] };
       const credentials: Array<[Resource, string]> = [[ssh, secrets.SSH_PASSWORD], [mysql, 'opsdemo-readonly-test'], [postgres, 'opsdemo-readonly-test'], [redis, secrets.REDIS_PASSWORD]];
       await Promise.all(credentials.map(([resource, secret]) => this.secretStore.set(resource.id, secret)));
       await writeFile(path.join(this.home, 'ssh-host-public-key.txt'), publicKey, { mode: 0o600 });
-      this.configs = { project, ssh, mysql, postgres, redis };
+      this.configs = { project, ssh, mysql, postgres, redis, http, grafana, runtime, runtimePprof, docker, kubernetes, nginx };
       this.persistedProject = project;
       this.labProjectIds.add(project.id);
       this.projects.set(project.id, project);
@@ -149,26 +202,15 @@ export class TestEnvironmentService {
     return { ...result, ...(await this.triggers(id)) };
   }
   async triggers(id: string) {
-    const scenario = (await this.listScenarios()).find(item => item.id === id);
-    if (!scenario) throw new Error('Unknown scenario');
-    const mapping: Record<string, string[]> = {
-      'app-config': ['payment'], 'app-exception': ['order-failure'], 'host-cpu': [], 'host-disk': ['disk-fill'],
-      'mysql-slow': ['mysql-probe'], 'mysql-auth': ['mysql-probe'], 'postgres-deadlock': ['postgres-probe'], 'redis-oom': ['redis-probe'],
-    };
-    return { triggers: mapping[id] };
+    const scenario = await this.scenarioById(id);
+    return { triggers: scenario.triggers ?? [] };
   }
   async probe(route: string) {
     this.assertStarted();
-    const routes: Record<string, string> = { payment: '/api/payments/charge', orderfailure: '/api/orders/fail', diskfill: '/api/load-disk', mysqlprobe: '/api/db', postgresprobe: '/api/postgres', redisprobe: '/api/redis' };
-    const target = routes[route];
-    if (!target) throw new Error('Probe route is not allowed');
     const state = await this.callControl('/control/status', 'GET') as { active?: string };
-    const scenarioRoutes: Record<string, string[]> = {
-      'app-config': ['/api/payments/charge'], 'app-exception': ['/api/orders/fail'], 'host-cpu': [], 'host-disk': ['/api/load-disk'],
-      'mysql-slow': ['/api/db'], 'mysql-auth': ['/api/db'], 'postgres-deadlock': ['/api/postgres'], 'redis-oom': ['/api/redis'],
-    };
-    if (!scenarioRoutes[state.active ?? '']?.includes(target)) throw new Error('Probe route does not match the active scenario');
-    const response = await fetch(`http://127.0.0.1:18080${target}`, { method: 'POST', headers: { 'x-scenario-token': this.secrets!.CONTROL_TOKEN }, signal: AbortSignal.timeout(10_000) });
+    const scenario = (await this.listScenarios()).find(item => item.id === state.active);
+    if (!scenario || !(scenario.triggers ?? []).includes(route)) throw new Error('Probe route does not match the active scenario');
+    const response = await fetch(`http://127.0.0.1:18080${route}`, { method: 'POST', headers: { 'x-scenario-token': this.secrets!.CONTROL_TOKEN }, signal: AbortSignal.timeout(10_000) });
     return { status: response.status, body: await response.json().catch(() => ({})) };
   }
   async resetScenario() { this.assertStarted(); return this.callControl('/control/reset', 'POST'); }
@@ -183,7 +225,16 @@ export class TestEnvironmentService {
   }
   private resourceIds(): Record<string, string> {
     if (!this.configs) return {};
-    return { ssh: this.configs.ssh.id, mysql: this.configs.mysql.id, postgresql: this.configs.postgres.id, redis: this.configs.redis.id };
+    return {
+      ssh: this.configs.ssh.id, mysql: this.configs.mysql.id, postgresql: this.configs.postgres.id, redis: this.configs.redis.id,
+      ...(this.configs.http ? { http: this.configs.http.id } : {}),
+      ...(this.configs.grafana ? { grafana: this.configs.grafana.id } : {}),
+      ...(this.configs.runtime ? { runtime: this.configs.runtime.id } : {}),
+      ...(this.configs.runtimePprof ? { pprof: this.configs.runtimePprof.id } : {}),
+      ...(this.configs.docker ? { docker: this.configs.docker.id } : {}),
+      ...(this.configs.kubernetes ? { kubernetes: this.configs.kubernetes.id } : {}),
+      ...(this.configs.nginx ? { nginx: this.configs.nginx.id } : {}),
+    };
   }
   private async waitForHealthy() {
     const deadline = Date.now() + 120_000;

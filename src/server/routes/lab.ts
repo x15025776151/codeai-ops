@@ -26,8 +26,8 @@ export function registerLabRoutes(deps: RouteDeps) {
     try { res.json({ data: await deps.environment().triggers(String(req.body?.scenarioId ?? '')) }); }
     catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Scenario trigger lookup failed' }); }
   });
-  app.post('/api/v1/test-environment/probe/:route', async (req, res) => {
-    try { res.json({ data: await deps.environment().probe(req.params.route) }); }
+  app.post('/api/v1/test-environment/probe', async (req, res) => {
+    try { res.json({ data: await deps.environment().probe(String(req.body?.route ?? '')) }); }
     catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Scenario probe failed' }); }
   });
   app.post('/api/v1/test-environment/reset', async (_req, res) => {
