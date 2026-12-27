@@ -53,7 +53,7 @@ FROM build AS centos7-build
 ARG CBM_VERSION=v0.13.0
 ARG CBM_DOWNLOAD_BASE=https://github.com/DeusData/codebase-memory-mcp/releases/download
 ARG CENTOS7_NODE_VERSION=v22.24.0
-ARG CENTOS7_NODE_URL=https://unofficial-builds.nodejs.org/download/release/v${CENTOS7_NODE_VERSION}/node-v${CENTOS7_NODE_VERSION}-linux-x64-glibc-217.tar.gz
+ARG CENTOS7_NODE_URL=https://unofficial-builds.nodejs.org/download/release/${CENTOS7_NODE_VERSION}/node-${CENTOS7_NODE_VERSION}-linux-x64-glibc-217.tar.gz
 ARG CLAUDE_JS_VERSION=2.1.112
 ARG CLAUDE_JS_URL=https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-${CLAUDE_JS_VERSION}.tgz
 
