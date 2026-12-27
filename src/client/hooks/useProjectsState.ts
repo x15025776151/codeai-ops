@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { DEFAULT_ENVIRONMENT, type Project, type ProjectSkill, type Resource } from '../../shared/contracts.js';
 import { request } from '../api.js';
+import { readLastProject, rememberProject, resolveInitialProject } from '../lastProject.js';
 
 /** 项目列表、当前选中项目、代码仓表单与仓库/资源开关。 */
 export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolean) => void; setError: (error: string) => void }) {
@@ -17,8 +18,16 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
   const [skillsEditor, setSkillsEditor] = useState<{ projectId: string; skills: ProjectSkill[] }>();
   const [duplicatingResource, setDuplicatingResource] = useState<{ projectId: string; resource: Resource; environment: string }>();
 
-  async function refresh() { setProjects(await request<Project[]>('/api/v1/projects')); }
+  async function refresh() {
+    const list = await request<Project[]>('/api/v1/projects');
+    setProjects(list);
+    setSelected(current => {
+      if (current && list.some(item => item.id === current)) return current;
+      return resolveInitialProject(list, readLastProject());
+    });
+  }
   useEffect(() => { void refresh().catch(reason => setError(reason.message)); }, []);
+  useEffect(() => { rememberProject(selected); }, [selected]);
 
   async function addRepository(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError('');

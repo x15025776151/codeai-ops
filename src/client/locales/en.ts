@@ -121,6 +121,7 @@ const en = {
       loading: 'Loading…',
       loadFailed: 'Failed to load directories',
       selectCurrent: 'Select this folder',
+      pathPlaceholder: 'Type a directory path and press Enter',
     },
     common: {
       cancel: 'Cancel',

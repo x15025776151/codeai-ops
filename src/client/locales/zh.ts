@@ -121,6 +121,7 @@ const zh = {
       loading: '加载中…',
       loadFailed: '读取目录失败',
       selectCurrent: '选择此目录',
+      pathPlaceholder: '输入目录路径后回车跳转',
     },
     common: {
       cancel: '取消',
