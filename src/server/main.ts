@@ -25,6 +25,7 @@ import { registerCodebaseMemoryRoutes } from './routes/codebaseMemory.js';
 import { configureCbmDataDir } from './codebaseMemory.js';
 import { configureWorktreeDir } from './repoWorktree.js';
 import { registerProjectRoutes } from './routes/projects.js';
+import { registerProjectSkillRoutes } from './routes/projectSkills.js';
 import { registerRunRoutes } from './routes/runs.js';
 import { registerSystemRoutes } from './routes/system.js';
 
@@ -89,6 +90,7 @@ const deps: RouteDeps = {
 };
 registerSystemRoutes(deps);
 registerProjectRoutes(deps);
+registerProjectSkillRoutes(deps);
 registerCodebaseMemoryRoutes(deps);
 if (process.env.CODEAI_OPS_ENABLE_LAB === '1') registerLabRoutes(deps);
 registerRunRoutes(deps);

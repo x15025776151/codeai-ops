@@ -45,10 +45,10 @@ test('every resource kind module is complete', () => {
   }
 });
 
-test('collectors cover every tool operation exactly once (inventory and evidence_read are host-local branches)', () => {
+test('collectors cover every tool operation exactly once (inventory, evidence_read and skill_read are host-local branches)', () => {
   const operations = COLLECTORS.flatMap(collector => collector.operations);
   assert.equal(new Set(operations).size, operations.length);
-  assert.deepEqual([...operations, 'inventory', 'evidence_read'].sort(), [...TOOL_OPERATIONS].sort());
+  assert.deepEqual([...operations, 'inventory', 'evidence_read', 'skill_read'].sort(), [...TOOL_OPERATIONS].sort());
 });
 
 test('analyze tool contract is exported from zod and covers filter, aggregate and compare', () => {
@@ -97,7 +97,7 @@ test('scenarios registry matches RUN_MODES', () => {
 });
 
 test('prompts are driven by scenario specs', () => {
-  const baseInput = { symptom: '问题', repositories: [], environment: 'default', projectKnowledge: '', userMessage: '问题', isFollowup: false, history: '[]', lastReport: null, previousEvidence: [] };
+  const baseInput = { symptom: '问题', repositories: [], environment: 'default', projectKnowledge: '', skillsCatalog: '', userMessage: '问题', isFollowup: false, history: '[]', lastReport: null, previousEvidence: [] };
   for (const mode of RUN_MODES) {
     const scenario = scenarioFor(mode);
     const system = agentSystemPrompt(mode);

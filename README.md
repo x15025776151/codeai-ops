@@ -29,7 +29,16 @@ Access token: <43 位令牌>
 
 ## 工作流程
 
-1. 在“仓库管理”中选择项目并添加本地 Git 代码仓，一个项目可包含多个代码仓。每个仓库可填写可选描述（服务职责、技术栈、与其他仓库的关系，帮助 Agent 在多仓间定位），并可按资源组分别登记线上运行的生产 commit（可选，7–40 位十六进制 SHA，必须存在于本地仓库历史中），之后可在仓库管理中修改或清除。每个仓库有启用开关：关闭的仓库不会出现在 Agent 的 inventory 中，仓库工具也无法访问。每个项目还可以填写可选的“项目知识”（最多 4000 字，跨仓库共享的背景：部署拓扑、关键表与日志含义、排查约定等），在项目卡片的“编辑知识”中维护；诊断或分析时每轮都会作为背景参考数据注入 Agent 的提示词（随环境包导出/导入一并保留）。
+1. 在“仓库管理”中选择项目并添加本地 Git 代码仓，一个项目可包含多个代码仓。每个仓库可填写可选描述（服务职责、技术栈、与其他仓库的关系，帮助 Agent 在多仓间定位），并可按资源组分别登记线上运行的生产 commit（可选，7–40 位十六进制 SHA，必须存在于本地仓库历史中），之后可在仓库管理中修改或清除。每个仓库有启用开关：关闭的仓库不会出现在 Agent 的 inventory 中，仓库工具也无法访问。每个项目还可以填写可选的“项目知识”（最多 4000 字，跨仓库共享的长期事实：部署拓扑、关键表与日志含义、固定约定与业务背景等），在项目卡片的“编辑知识”中维护；诊断或分析时每轮都会作为背景参考数据注入 Agent 的提示词（随环境包导出/导入一并保留）。每个项目还可以在项目卡片的“排查手册”中维护多本**排查手册**（名称、触发描述、Markdown 正文，最多 20 本、每本 8000 字）：内置 8 本通用手册随产品提供（应用配置缺失、应用异常、数据库连接/认证、MySQL 慢查询、数据库锁/死锁、主机资源压力、Redis 内存压力、容器/K8s 异常），项目手册与内置手册同名（大小写不敏感）时覆盖内置手册；诊断时只把手册目录（id、名称、描述）注入 prompt，Agent 判断命中后通过只读操作 `skill_read` 按需读取正文并按其步骤采集，手册正文不会每轮全量发送（随环境包导出/导入一并保留）。
+
+    **项目知识 vs 排查手册**：两者职责不同，不要重复填写。
+
+    | 内容类型 | 写到哪 | 注入方式 | 量级 |
+    |---------|-------|---------|------|
+    | 长期成立的事实（拓扑、表口径、日志位置、约束、术语） | 项目知识 | 每轮全量注入 | ≤4000 字 |
+    | 遇到某类问题时的操作步骤（查什么、怎么查、怎么判断） | 排查手册 | 仅注入目录，命中后 `skill_read` 读取正文 | 最多 20 本，每本 ≤8000 字 |
+
+    判断规则：写“我们系统是…”（固定事实）→ 项目知识；写“如果出现…就按…排查”（条件步骤）→ 排查手册。
 2. Agent 对仓库的只读能力包括 `repo_list`（浏览目录）、`repo_search`（字面量或扩展正则，支持 `regex` / `pathGlob` / `contextLines` 0–3）、`repo_read`（读取源码文件，含未跟踪文件，仍拒绝隐藏目录、依赖目录、敏感路径与仓库外符号链接；支持 `path:start-end` 或 `path:start:end` 行区间，单次输出上限 32 KiB）、`repo_diff`（对比所选资源组登记的生产 commit 与 HEAD，可带路径过滤）、`repo_log`（最近 20 条提交）、`repo_show`（提交 SHA 或 `SHA:path`）和 `repo_blame`（文件或行区间）；多仓库时通过 `repoId`（仓库 id 或唯一名称）指定目标仓库。诊断时的 inventory 会附带各仓库当前的 HEAD commit。所选资源组登记了生产 commit 时，仓库读取、搜索、历史与 Codebase Memory 查询都在该 commit 的 detached worktree 中执行；未登记时使用本地工作区。仓库路径参数一律相对仓库根目录（`.` 或 `./` 视为仓库根），绝对路径会被拒绝并提示改传相对路径。
 
    已内置 [Codebase Memory](https://github.com/DeusData/codebase-memory-mcp)（CBM，单文件二进制；打包时内嵌压缩版，首次使用释放到数据目录的 `runtime/`）。在「仓库管理」中选择目标资源组并点击仓库的「建立索引」后，Agent 可使用 `repo_symbols`（按名称/正则查符号）、`repo_trace`（沿调用链查上下游，支持 direction 与 depth）和 `repo_architecture`（架构总览）；结果会按现有可读源码规则过滤路径并截断。未索引或 CBM 不可用时工具会给出提示，Agent 自动回退到原有的 git 工具。二进制解析顺序为 `CBM_PATH` → 内置二进制 → 系统 `PATH`；开发模式与 `pnpm start` 读取 `resources/codebase/` 下的当前平台二进制（可用 `CBM_BUNDLED_DIR` 覆盖）。`pnpm prepare-cbm` 下载当前平台二进制到 `resources/codebase/`（该目录已 gitignore；默认版本 `v0.13.0`，`--force` 重新下载，可用 `CBM_VERSION` / `CBM_DOWNLOAD_BASE` 覆盖）；`pnpm build:binary` 在存在该二进制时压缩内嵌，缺失时只打印 warning 不阻断构建。索引以所选资源组的生产 commit（若登记）对应 worktree 或工作区为根；索引库、配置与日志保存在数据目录的 `codebase-memory/` 下（随数据目录配置与迁移生效）；此前位于 `~/.cache/codebase-memory-mcp` 的索引不会自动迁移，需重新点击「建立索引」。
@@ -179,6 +188,14 @@ CodeAI 适配器（`src/server/codeaiAgent.ts`）直接驱动 `@codeai/agent-run
 ## 独立故障测试夹具
 
 `test-environment/` 包含隔离的 Docker Compose 样例环境（Node fixture app + SSH 只读探针 + MySQL + PostgreSQL + Redis），供原型开发、故障场景注入与回归测试使用，不显示在产品界面中。测试项目不会出现在项目列表中；只有设置 `CODEAI_OPS_ENABLE_LAB=1` 时才注册 `/api/v1/test-environment/*` 路由（启动/停止、场景列表、注入、触发、探针、重置、评估结果）。Compose 仅将 app 控制与探针端口（`127.0.0.1:18080`）和 SSH 端口（`127.0.0.1:22222`）绑定到本机回环，数据库只在 Compose 内部网络可达；`pnpm test` 与 `pnpm build` 可用于验证代码。
+
+评测判定：每个场景在 `scenarios.json` 中声明 `rootCauseTerms`（AND of OR 组）、`expectedOutput`（必须覆盖的要点短语）与 `evidence`（必须收集的 `source:operation` 证据）。确定性判定把最后一次报告的 `summary`、各 `findings` 的 `title` 与 `cause` 合并为文本进行小写子串匹配；当根因或要点未命中时才用「模型设置」当前配置调用一次 LLM 裁判（返回 `{passed, reasoning}` 并写入 `evaluation.judge`，`passed` 仍要求证据覆盖）。每次评测同时记录 `evaluation.metrics`（工具调用次数 `toolCalls`、证据条数 `evidenceCount`、已完成用户轮数 `turns`、耗时 `durationMs`、token 用量合计）。批量回归示例：
+
+```sh
+CODEAI_OPS_ENABLE_LAB=1 pnpm dev
+# 另开终端（lab 启动后）
+CODEAI_OPS_TOKEN=<启动终端打印的 Access token> node scripts/lab-eval.mjs --scenarios redis-oom --iterations 3 --engine codeai --out eval-result.json
+```
 
 ## 局域网访问
 

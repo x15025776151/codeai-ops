@@ -7,6 +7,7 @@ import { repoCollector } from './collectors/repo.js';
 import { collectRemote, type SecretStore } from './connectors.js';
 import { buildConversationContext } from './conversationContext.js';
 import { log } from './log.js';
+import { readProjectSkill, skillsPromptSection } from './skills.js';
 import { excerpt } from './redaction.js';
 import { agentSystemPrompt, buildPrompt } from './prompts.js';
 import { scenarioFor } from './scenarios.js';
@@ -113,7 +114,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     emit({ type: 'context_truncated', turns: context.truncated.turns, evidence: context.truncated.evidence });
   }
   const prompt = buildPrompt({
-    mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '', userMessage, isFollowup,
+    mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '', skillsCatalog: skillsPromptSection(project), userMessage, isFollowup,
     history: context.history, lastReport: context.lastReport, previousEvidence: context.previousEvidence, tables: context.tables,
   });
   const userTurn: ConversationTurn = { id: randomUUID(), role: 'user', content: isFollowup ? userMessage : run.symptom, at: eventTime(), status: 'pending' };
@@ -200,6 +201,20 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
         return `Invalid tool input: ${message}`;
       }
       let input = parsed.data;
+      // skill_read 是宿主本地只读操作：返回手册正文指引，不登记证据，不需要 resourceId。
+      if (input.operation === 'skill_read') {
+        const callId = randomUUID();
+        const argument = input.skillId ? excerpt(input.skillId, 300) : undefined;
+        emit({ type: 'tool_start', callId, operation: 'skill_read', ...(argument ? { argument } : {}) });
+        try {
+          return readProjectSkill(project, input.skillId);
+        } catch (error) {
+          signal.throwIfAborted();
+          const message = excerpt(error instanceof Error ? error.message : String(error), 1200);
+          emit({ type: 'tool_error', callId, operation: 'skill_read', message });
+          return message;
+        }
+      }
       if (input.resourceId !== undefined) {
         const resolution = resolveResourceId(scopedProject, input.resourceId);
         if (!resolution.ok) {

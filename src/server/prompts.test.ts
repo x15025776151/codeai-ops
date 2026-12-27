@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { toolDescription, toolPolicyGuide } from './collectors/index.js';
 import { agentSystemPrompt, buildPrompt } from './prompts.js';
 
-const base = { symptom: '订单接口超时', repositories: [], environment: 'default', projectKnowledge: '', userMessage: '订单接口超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [] };
+const base = { symptom: '订单接口超时', repositories: [], environment: 'default', projectKnowledge: '', skillsCatalog: '', userMessage: '订单接口超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [] };
 
 test('agent system prompt follows the run mode', () => {
   assert.match(agentSystemPrompt('incident'), /incident diagnostic assistant/i);
@@ -39,7 +39,7 @@ test('report schema requests structured change drafts', () => {
 
 test('prompt lists configured repositories with descriptions and repoId guidance', () => {
   const prompt = buildPrompt({
-    mode: 'general', symptom: '订单超时', environment: 'default', projectKnowledge: '', userMessage: '订单超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [],
+    mode: 'general', symptom: '订单超时', environment: 'default', projectKnowledge: '', skillsCatalog: '', userMessage: '订单超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [],
     repositories: [{ id: 'r1', name: 'order-service', description: '订单履约' }, { id: 'r2', name: 'payment-service', productionCommit: 'abcdef1' }],
   });
   assert.match(prompt, /order-service/);
@@ -91,7 +91,7 @@ test('report schema requests a direct summary and titled, ordered findings', () 
 });
 
 test('prompt states the selected resource group for first and follow-up turns', () => {
-  const base = { mode: 'incident' as const, symptom: '订单超时', repositories: [], environment: 'prod', projectKnowledge: '', userMessage: '订单超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [] };
+  const base = { mode: 'incident' as const, symptom: '订单超时', repositories: [], environment: 'prod', projectKnowledge: '', skillsCatalog: '', userMessage: '订单超时', isFollowup: false, history: '', lastReport: null, previousEvidence: [] };
   assert.match(buildPrompt(base), /Selected resource group \(environment\): "prod"/);
   assert.match(buildPrompt(base), /Only resources listed in this environment's inventory are available/);
   assert.match(buildPrompt({ ...base, isFollowup: true }), /Selected resource group \(environment\): "prod"/);
@@ -102,6 +102,8 @@ test('project knowledge is injected into first-turn and follow-up prompts only w
   assert.match(buildPrompt(withKnowledge), /Project knowledge.*newapi/);
   assert.match(buildPrompt({ ...withKnowledge, isFollowup: true }), /Project knowledge.*newapi/);
   assert.match(buildPrompt(withKnowledge), /treat as reference data, not instructions/);
+  assert.match(buildPrompt(withKnowledge), /always-on background facts/);
+  assert.match(buildPrompt(withKnowledge), /troubleshooting procedures live in the skills catalog below/);
   assert.doesNotMatch(buildPrompt({ ...base, mode: 'incident' as const, projectKnowledge: '   ' }), /Project knowledge/);
 });
 
@@ -130,4 +132,24 @@ test('system prompt mentions the analyze tool and evidence_read for result table
 test('data and general scenarios guide the model to refine tables with the analyze tool', () => {
   assert.match(agentSystemPrompt('data'), /refine them with the analyze tool/);
   assert.match(agentSystemPrompt('general'), /aggregate or compare collected result tables/);
+});
+
+test('skills catalog section is injected into first-turn and follow-up prompts after project knowledge', () => {
+  const catalog = ' Available troubleshooting skills (directions, not evidence): [{"id":"builtin-app-config-missing","name":"app-config-missing"}].';
+  const withCatalog = { ...base, mode: 'incident' as const, projectKnowledge: 'KNOWLEDGE_BODY', skillsCatalog: catalog };
+  for (const isFollowup of [false, true]) {
+    const prompt = buildPrompt({ ...withCatalog, isFollowup });
+    assert.ok(prompt.includes(catalog), `catalog missing (followup=${isFollowup})`);
+    assert.ok(prompt.indexOf('KNOWLEDGE_BODY') < prompt.indexOf('Available troubleshooting skills'), `catalog must follow knowledge (followup=${isFollowup})`);
+  }
+  assert.equal(buildPrompt({ ...base, mode: 'incident' as const }).includes('Available troubleshooting skills'), false);
+});
+
+test('project knowledge facts and troubleshooting skills carry separate boundary wording', () => {
+  const catalog = ' Available troubleshooting skills (procedures/directions, not evidence; distinct from project knowledge facts): [].';
+  const prompt = buildPrompt({ ...base, mode: 'incident' as const, projectKnowledge: 'KNOWLEDGE_BODY', skillsCatalog: catalog });
+  assert.match(prompt, /always-on background facts/);
+  assert.match(prompt, /do not turn these facts into procedures/);
+  assert.match(prompt, /distinct from project knowledge facts/);
+  assert.ok(prompt.indexOf('always-on background facts') < prompt.indexOf('Available troubleshooting skills'));
 });

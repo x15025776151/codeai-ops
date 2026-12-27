@@ -65,6 +65,7 @@ export function useOpsApp() {
     projectName: proj.projectName, setProjectName: proj.setProjectName, targetProject: proj.targetProject, setTargetProject: proj.setTargetProject,
     repoEditor: proj.repoEditor, setRepoEditor: proj.setRepoEditor,
     knowledgeEditor: proj.knowledgeEditor, setKnowledgeEditor: proj.setKnowledgeEditor, updateProjectKnowledge: proj.updateProjectKnowledge,
+    skillsEditor: proj.skillsEditor, setSkillsEditor: proj.setSkillsEditor, openSkillsEditor: proj.openSkillsEditor, saveProjectSkill: proj.saveProjectSkill, deleteProjectSkill: proj.deleteProjectSkill,
     symptom: diagnosis.symptom, setSymptom: diagnosis.setSymptom, modelConsent: diagnosis.modelConsent, setModelConsent: diagnosis.setModelConsent,
     events: diagnosis.events, setEvents: diagnosis.setEvents, run: diagnosis.run, setRun: diagnosis.setRun,
     busy: busy || anyRunActive, error, clearError,

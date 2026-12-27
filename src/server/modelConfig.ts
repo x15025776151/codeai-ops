@@ -273,6 +273,33 @@ export class ModelConfigService {
     return { protocol: config.protocol, baseUrl: config.baseUrl.replace(/\/+$/, ''), model: config.model, apiKey, contextWindow: config.contextWindow };
   }
 
+  private endpoint(protocol: ModelProtocol, baseUrl: string, token: string): { url: string; headers: Record<string, string> } {
+    const url = protocol === 'openai-chat' ? chatCompletionsUrl(baseUrl) : messagesUrl(baseUrl);
+    const headers: Record<string, string> = protocol === 'openai-chat'
+      ? { 'content-type': 'application/json', authorization: `Bearer ${token}` }
+      : { 'content-type': 'application/json', 'x-api-key': token, 'anthropic-version': '2023-06-01' };
+    return { url, headers };
+  }
+
+  /** 非流式一次文本补全（供评测 judge 使用），使用当前「模型设置」配置。 */
+  async complete(system: string, user: string, maxTokens = 1024): Promise<string> {
+    const current = await this.resolveModel();
+    const { url, headers } = this.endpoint(current.protocol, current.baseUrl, current.apiKey);
+    const body = current.protocol === 'openai-chat'
+      ? { model: current.model, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }
+      : { model: current.model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] };
+    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error(`模型请求失败（HTTP ${response.status}）`);
+    const result = await response.json() as ModelChatResult;
+    const failure = gatewayError(result);
+    if (failure) throw new Error(failure);
+    const text = current.protocol === 'openai-chat'
+      ? openaiChatText(result)
+      : (result.content ?? []).filter(block => block.type === 'text' && typeof block.text === 'string').map(block => block.text).join('');
+    if (!text.trim()) throw new Error('模型未返回文本内容');
+    return text;
+  }
+
   async test(input?: ModelTestInput) {
     const current = await this.read(input?.id);
     const protocol = input?.protocol ?? current.config.protocol;
@@ -282,10 +309,7 @@ export class ModelConfigService {
     if (!baseUrl) throw new Error('请填写 Base URL');
     if (!model) throw new Error('请填写模型名称');
     if (!token) throw new Error(current.secretError ? `模型 API Key 读取失败：${current.secretError}` : '请先填写 API Key');
-    const url = protocol === 'openai-chat' ? chatCompletionsUrl(baseUrl) : messagesUrl(baseUrl);
-    const headers: Record<string, string> = protocol === 'openai-chat'
-      ? { 'content-type': 'application/json', authorization: `Bearer ${token}` }
-      : { 'content-type': 'application/json', 'x-api-key': token, 'anthropic-version': '2023-06-01' };
+    const { url, headers } = this.endpoint(protocol, baseUrl, token);
     const isOpenAi = protocol === 'openai-chat';
     const response = await fetch(url, {
       method: 'POST', headers,

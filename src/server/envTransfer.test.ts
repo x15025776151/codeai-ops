@@ -204,6 +204,27 @@ test('env bundle round-trips project knowledge and accepts legacy bundles withou
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
 
+test('env bundle round-trips project skills and omits the field when empty', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-env-skills-'));
+  try {
+    const skill = { id: 'skill-1', name: 'my-skill', description: 'desc', content: '## Workflow\nstep' };
+    const source = project('p-skills', { skills: [skill] });
+    const { store } = memoryStore();
+    const bundle = await buildEnvBundle({ projects: [source], secrets: store, modelConfig: fakeModelConfig, includeModelConfig: false, includeSecrets: false });
+    assert.deepEqual(bundle.projects[0].skills, [skill]);
+    const existing = { projects: new Map<string, Project>(), runs: new Map<string, Run>(), evaluations: new Map<string, Run>() };
+    await applyEnvBundle({
+      bundle, mode: 'merge', repoPaths: {}, existing, secrets: store,
+      modelConfig: { save: async () => undefined },
+      persist: async () => {}, dataDir,
+      resolveRepo: async input => input,
+    });
+    assert.deepEqual(existing.projects.get('p-skills')?.skills, [skill]);
+    const plain = await buildEnvBundle({ projects: [project('p-plain')], secrets: store, modelConfig: fakeModelConfig, includeModelConfig: false, includeSecrets: false });
+    assert.equal('skills' in plain.projects[0], false);
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
+
 test('env bundle round-trips resource and repository enabled flags', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-env-toggle-'));
   try {

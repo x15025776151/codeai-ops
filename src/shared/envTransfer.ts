@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ProjectSkill } from './contracts.js';
 
 export const ENV_BUNDLE_FORMAT = 'codeai-ops-env';
 export const ENV_BUNDLE_VERSION = 1;
@@ -36,6 +37,7 @@ export type EnvBundle = {
     repositories: Array<{ id: string; name: string; path: string; description?: string; productionCommits?: Record<string, string>; productionCommit?: string; enabled?: boolean }>;
     resources: Array<Record<string, unknown>>;
     knowledge?: string;
+    skills?: ProjectSkill[];
   }>;
   modelConfig?: { provider: string; protocol?: 'anthropic-messages' | 'openai-chat'; baseUrl: string; model: string; contextWindow?: number };
   secrets?: { encrypted: true; data: string };

@@ -6,6 +6,7 @@ import { readFile, writeFile, mkdir, cp, rm } from 'node:fs/promises';
 import type { Project, Resource, DiagnosticScenario, TestEnvironmentStatus, Evaluation, Run } from '../shared/contracts.js';
 import { DEFAULT_ENVIRONMENT } from '../shared/contracts.js';
 import type { SecretStore } from './connectors.js';
+import { evaluateDeterministic } from './evaluation.js';
 
 type Exec = (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number; maxBuffer: number }) => Promise<{ stdout: string; stderr: string }>;
 export type ComposeRunner = (args: string[], signal?: AbortSignal) => Promise<string>;
@@ -171,30 +172,18 @@ export class TestEnvironmentService {
     return { status: response.status, body: await response.json().catch(() => ({})) };
   }
   async resetScenario() { this.assertStarted(); return this.callControl('/control/reset', 'POST'); }
-  async evaluate(run: Run): Promise<Evaluation> {
-    const scenario = (await this.listScenarios()).find(item => item.id === run.scenarioId);
+  async scenarioById(id: string): Promise<DiagnosticScenario> {
+    const scenario = (await this.listScenarios()).find(item => item.id === id);
     if (!scenario) throw new Error('Scenario is missing from the evaluation fixture');
-    const findings = run.events.filter(event => event.type === 'report').flatMap(event => event.report.findings);
-    const rootCauseMatched = findings.some(finding => {
-      const text = finding.cause.toLowerCase();
-      return scenario.rootCauseTerms.every(group => group.some(term => text.includes(term.toLowerCase())));
-    });
-    const evidence = run.events.filter(event => event.type === 'evidence').map(event => event.evidence);
-    const requirements = scenario.evidence;
-    const evidenceMatched = requirements.length > 0 && requirements.every((requirement: string) => {
-      const [source, operation] = requirement.split(':');
-      return evidence.some(item => item.operation === operation && (source === 'repo' || item.resourceId === this.resourceForSource(source)));
-    });
-    const details = [rootCauseMatched ? '根因线索匹配' : `根因未命中。预期根因：${scenario.rootCause}`, evidenceMatched ? '所有预期来源证据均已收集' : `未收集到全部预期证据：${requirements.join(' / ')}`];
-    return { passed: rootCauseMatched && evidenceMatched, rootCauseMatched, evidenceMatched, details };
+    return scenario;
   }
-  private resourceForSource(source: string) {
-    if (!this.configs) return '';
-    if (source === 'ssh') return this.configs.ssh.id;
-    if (source === 'mysql') return this.configs.mysql.id;
-    if (source === 'postgresql') return this.configs.postgres.id;
-    if (source === 'redis') return this.configs.redis.id;
-    return '';
+  async evaluate(run: Run): Promise<Evaluation> {
+    const scenario = await this.scenarioById(run.scenarioId ?? '');
+    return evaluateDeterministic(run, scenario, this.resourceIds());
+  }
+  private resourceIds(): Record<string, string> {
+    if (!this.configs) return {};
+    return { ssh: this.configs.ssh.id, mysql: this.configs.mysql.id, postgresql: this.configs.postgres.id, redis: this.configs.redis.id };
   }
   private async waitForHealthy() {
     const deadline = Date.now() + 120_000;

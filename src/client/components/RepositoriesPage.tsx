@@ -6,6 +6,7 @@ import { request } from '../api.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnDanger, btnPrimary, btnSecondary, card, eyebrow, input, label } from '../styles.js';
 import { DirectoryPickerModal } from './DirectoryPickerModal.js';
+import { ProjectSkillsEditor } from './ProjectSkillsEditor.js';
 
 export function RepositoriesPage({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
@@ -123,6 +124,10 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                   <BookOpen size={12} />
                   {t('ops.repositories.editKnowledge')}
                 </button>
+                <button className={btnSecondary} onClick={() => void ops.openSkillsEditor(item.id)}>
+                  <BookOpen size={12} />
+                  {t('ops.repositories.skills')}
+                </button>
                 <button className={btnDanger} onClick={() => { if (window.confirm(t('ops.repositories.confirmRemoveProject', { name: item.name }))) void ops.removeProject(item.id); }}>
                   <Trash2 size={12} />
                   {t('ops.common.remove')}
@@ -154,6 +159,8 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                 </p>
               )}
             </div>
+
+            {ops.skillsEditor?.projectId === item.id && <ProjectSkillsEditor ops={ops} />}
 
             <div className="mt-3 space-y-2">
               {item.repositories.map(repository => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { DEFAULT_ENVIRONMENT, type Project, type Resource } from '../../shared/contracts.js';
+import { DEFAULT_ENVIRONMENT, type Project, type ProjectSkill, type Resource } from '../../shared/contracts.js';
 import { request } from '../api.js';
 
 /** 项目列表、当前选中项目、代码仓表单与仓库/资源开关。 */
@@ -14,6 +14,7 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
   const [targetProject, setTargetProject] = useState('');
   const [repoEditor, setRepoEditor] = useState<{ projectId: string; repoId: string; description: string; productionCommits: Record<string, string> }>();
   const [knowledgeEditor, setKnowledgeEditor] = useState<{ projectId: string; knowledge: string }>();
+  const [skillsEditor, setSkillsEditor] = useState<{ projectId: string; skills: ProjectSkill[] }>();
   const [duplicatingResource, setDuplicatingResource] = useState<{ projectId: string; resource: Resource; environment: string }>();
 
   async function refresh() { setProjects(await request<Project[]>('/api/v1/projects')); }
@@ -74,6 +75,35 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
       await refresh(); setKnowledgeEditor(undefined);
     } catch (reason) { setError(String(reason)); } finally { setBusy(false); }
   }
+  async function openSkillsEditor(projectId: string) {
+    setError('');
+    try {
+      const skills = await request<ProjectSkill[]>(`/api/v1/projects/${projectId}/skills`);
+      setSkillsEditor({ projectId, skills });
+    } catch (reason) { setError(String(reason)); }
+  }
+  async function saveProjectSkill(projectId: string, skill: { id?: string; name: string; description: string; content: string }) {
+    setBusy(true); setError('');
+    const payload = { name: skill.name.trim(), description: skill.description.trim(), content: skill.content.trim() };
+    try {
+      const saved = skill.id
+        ? await request<ProjectSkill>(`/api/v1/projects/${projectId}/skills/${skill.id}`, { method: 'PUT', body: JSON.stringify(payload) })
+        : await request<ProjectSkill>(`/api/v1/projects/${projectId}/skills`, { method: 'POST', body: JSON.stringify(payload) });
+      setSkillsEditor(current => current && current.projectId === projectId
+        ? { ...current, skills: skill.id ? current.skills.map(item => item.id === saved.id ? saved : item) : [...current.skills, saved] }
+        : current);
+      await refresh();
+      return true;
+    } catch (reason) { setError(String(reason)); return false; } finally { setBusy(false); }
+  }
+  async function deleteProjectSkill(projectId: string, skillId: string) {
+    setBusy(true); setError('');
+    try {
+      await request(`/api/v1/projects/${projectId}/skills/${skillId}`, { method: 'DELETE' });
+      setSkillsEditor(current => current && current.projectId === projectId ? { ...current, skills: current.skills.filter(item => item.id !== skillId) } : current);
+      await refresh();
+    } catch (reason) { setError(String(reason)); } finally { setBusy(false); }
+  }
   async function toggleRepository(projectId: string, repoId: string, enabled: boolean) {
     try {
       await request(`/api/v1/projects/${projectId}/repositories/${repoId}`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
@@ -91,6 +121,7 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
     projects, setProjects, selected, setSelected,
     path, setPath, name, setName, description, setDescription, productionCommit, setProductionCommit,
     projectName, setProjectName, targetProject, setTargetProject, repoEditor, setRepoEditor, knowledgeEditor, setKnowledgeEditor,
+    skillsEditor, setSkillsEditor, openSkillsEditor, saveProjectSkill, deleteProjectSkill,
     refresh, addRepository, applyRepositoryDirectorySelected, removeResource, removeRepository, updateRepository, updateProjectKnowledge, toggleRepository, toggleResource,
     duplicatingResource, setDuplicatingResource, duplicateResource,
   };

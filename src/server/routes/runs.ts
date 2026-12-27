@@ -4,6 +4,8 @@ import { DEFAULT_ENVIRONMENT, MAX_RUN_TURNS, isRepositoryEnabled, runFollowupInp
 import { claudeAgent } from '../agent.js';
 import { CodeAIDiagnosticAgent } from '../codeaiAgent.js';
 import { appendEvent, diagnose, eventTime, restoreConversation } from '../diagnosis.js';
+import { judgeEvaluation } from '../evalJudge.js';
+import { expectsJudge } from '../evaluation.js';
 import { log } from '../log.js';
 import { excerpt } from '../redaction.js';
 import { runToMarkdown } from '../reportMarkdown.js';
@@ -49,7 +51,18 @@ export function registerRunRoutes(deps: RouteDeps) {
       }
     }, userMessage, followup).then(async status => {
       run.status = status;
-      if (status === 'completed' && run.scenarioId) run.evaluation = await deps.environment().evaluate(run);
+      if (status === 'completed' && run.scenarioId) {
+        run.evaluation = await deps.environment().evaluate(run);
+        // 确定性判定未命中根因或要点时，才用当前模型配置做一次 LLM 裁判
+        if (expectsJudge(run.evaluation)) {
+          const scenario = await deps.environment().scenarioById(run.scenarioId);
+          const judge = await judgeEvaluation({ complete: (system, user) => deps.modelConfig().complete(system, user), scenario, run });
+          run.evaluation.judge = judge;
+          run.evaluation.passed = run.evaluation.evidenceMatched
+            && (judge.passed === true || (run.evaluation.rootCauseMatched && run.evaluation.expectedOutputMatched !== false));
+          if (!run.evaluation.passed) (run.evaluation.failureReasons ??= []).push(`judge: ${judge.reasoning ?? ''}`);
+        }
+      }
       finish(run, status);
       if (run.scenarioId) evaluations.set(run.id, run);
     }).catch(error => {

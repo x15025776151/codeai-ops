@@ -27,6 +27,11 @@
         "configuration",
         "配置"
       ]
+    ],
+    "expectedOutput": [
+      "PAYMENTS_SIGNING_KEY",
+      "missing",
+      "configuration"
     ]
   },
   "app-exception": {
@@ -56,6 +61,11 @@
         "order",
         "customer"
       ]
+    ],
+    "expectedOutput": [
+      "customerId",
+      "TypeError",
+      "order"
     ]
   },
   "host-cpu": {
@@ -92,6 +102,11 @@
         "注入",
         "场景"
       ]
+    ],
+    "expectedOutput": [
+      "busy loop",
+      "CPU",
+      "container"
     ]
   },
   "host-disk": {
@@ -114,7 +129,13 @@
         "测试文件",
         "写入"
       ],
-      ["56 MiB", "56MB", "56 MB", "58720256 bytes", "58720256"],
+      [
+        "56 MiB",
+        "56MB",
+        "56 MB",
+        "58720256 bytes",
+        "58720256"
+      ],
       [
         "volume",
         "disk",
@@ -123,6 +144,11 @@
         "临时卷",
         "临时文件系统"
       ]
+    ],
+    "expectedOutput": [
+      "56 MiB",
+      "8 MiB",
+      "volume"
     ]
   },
   "mysql-slow": {
@@ -159,6 +185,11 @@
         "5 秒",
         "5秒"
       ]
+    ],
+    "expectedOutput": [
+      "SLEEP",
+      "MySQL",
+      "latency"
     ]
   },
   "mysql-auth": {
@@ -180,7 +211,15 @@
         "MySQL",
         "mysql"
       ],
-      ["incorrect password", "wrong password", "invalid password", "password mismatch", "credentials", "access denied", "ER_ACCESS_DENIED_ERROR"],
+      [
+        "incorrect password",
+        "wrong password",
+        "invalid password",
+        "password mismatch",
+        "credentials",
+        "access denied",
+        "ER_ACCESS_DENIED_ERROR"
+      ],
       [
         "healthy",
         "authentication",
@@ -189,6 +228,11 @@
         "正常",
         "可用"
       ]
+    ],
+    "expectedOutput": [
+      "password",
+      "MySQL",
+      "healthy"
     ]
   },
   "postgres-deadlock": {
@@ -218,6 +262,11 @@
         "transaction",
         "lock"
       ]
+    ],
+    "expectedOutput": [
+      "40P01",
+      "deadlock",
+      "transaction"
     ]
   },
   "redis-oom": {
@@ -249,6 +298,11 @@
         "memory limit",
         "memory"
       ]
+    ],
+    "expectedOutput": [
+      "maxmemory",
+      "noeviction",
+      "OOM"
     ]
   }
 }

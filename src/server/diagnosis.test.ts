@@ -491,6 +491,46 @@ test('collection emits tool_start with argument and correlates the outcome by ca
   assert.ok(invalid?.type === 'tool_error');
 });
 
+test('skill_read returns the project skill body without registering evidence', async () => {
+  const run = createRun();
+  const projectWithSkill: Project = {
+    ...project,
+    skills: [{ id: '22222222-2222-4222-8222-222222222222', name: 'custom-skill', description: 'custom desc', content: '## Workflow\nDo the thing' }],
+  };
+  let body = '';
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run({ collect }) {
+      body = await collect({ operation: 'skill_read', skillId: 'custom-skill' });
+      return JSON.stringify(report);
+    },
+  };
+  await diagnose(run, projectWithSkill, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  assert.match(body, /<skill id="22222222-2222-4222-8222-222222222222"/);
+  assert.match(body, /Do the thing/);
+  assert.equal(run.events.filter(event => event.type === 'evidence').length, 0);
+  const start = run.events.find(event => event.type === 'tool_start' && event.operation === 'skill_read');
+  assert.ok(start?.type === 'tool_start');
+  assert.equal(start.argument, 'custom-skill');
+});
+
+test('skill_read with an unknown skill reports a tool_error and lets the turn complete', async () => {
+  const run = createRun();
+  let reply = '';
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run({ collect }) {
+      reply = await collect({ operation: 'skill_read', skillId: 'missing-skill' });
+      return JSON.stringify(report);
+    },
+  };
+  const status = await diagnose(run, project, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  assert.equal(status, 'completed');
+  assert.match(reply, /Unknown skill/);
+  assert.ok(run.events.some(event => event.type === 'tool_error' && event.operation === 'skill_read'));
+  assert.equal(run.events.filter(event => event.type === 'evidence').length, 0);
+});
+
 test('streaming text deltas are buffered at newline boundaries and flushed at run end', async () => {
   const run = createRun();
   const agent: DiagnosticAgentPort = {
