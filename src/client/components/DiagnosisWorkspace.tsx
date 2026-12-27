@@ -1,10 +1,13 @@
 import { ArrowUpRight, ChevronDown, Download, FolderGit2, Loader2, MessageSquare, Play, RotateCcw, Sparkles, Square } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { RUN_MODES, type ConversationTurn, type DiagnosticEvent, type Report } from '../../shared/contracts.js';
+import { RUN_MODES, type ConversationTurn, type DiagnosticEvent, type Report, type SkillRecommendation } from '../../shared/contracts.js';
+import { request } from '../api.js';
 import { CollectionTrace } from '../CollectionTrace.js';
 import { modeName, modeVariant } from '../modeCopy.js';
 import { CONTEXT_WINDOW_TOKENS, contextUsage, currentTruncation, formatTokens } from '../trace.js';
 import { ContextSidebar } from './ContextSidebar.js';
+import { SkillDraftDialog } from './SkillDraftDialog.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, card, cardMuted, eyebrow, hint, sectionTitle, textarea } from '../styles.js';
 
@@ -80,6 +83,19 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
     : [];
   const statusOf = (turn: ConversationTurn) => turn.status ?? 'completed';
   const completedRounds = (ops.run?.turns ?? []).filter(turn => turn.role === 'assistant' && statusOf(turn) === 'completed').length;
+  const [skillDraftOpen, setSkillDraftOpen] = useState(false);
+  const [skillRecommendation, setSkillRecommendation] = useState<SkillRecommendation>();
+  const runId = ops.run?.id;
+  const runStatus = ops.run?.status;
+  // 已完成会话拉取确定性沉淀推荐（纯规则计算，不调模型）；失败静默降级为不显示徽标。
+  useEffect(() => {
+    if (!runId || runStatus !== 'completed') { setSkillRecommendation(undefined); return; }
+    let cancelled = false;
+    request<SkillRecommendation>(`/api/v1/runs/${runId}/skill-recommendation`)
+      .then(value => { if (!cancelled) setSkillRecommendation(value); })
+      .catch(() => { if (!cancelled) setSkillRecommendation(undefined); });
+    return () => { cancelled = true; };
+  }, [runId, runStatus]);
 
   return (
     <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
@@ -233,6 +249,23 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                   >
                     <Download size={11} />
                     {t('ops.diagnosis.exportMarkdown')}
+                  </button>
+                )}
+                {ops.run?.status === 'completed' && (
+                  <button
+                    type="button"
+                    disabled={ops.busy}
+                    title={skillRecommendation?.recommended ? t('ops.diagnosis.skillRecommendTooltip', { reasons: skillRecommendation.reasons.join('；') }) : undefined}
+                    onClick={() => setSkillDraftOpen(true)}
+                    className="ml-2 inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[10px] text-slate-500 transition-colors hover:border-blue-300 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700/50 dark:text-slate-400 dark:hover:border-blue-500/40 dark:hover:text-blue-400"
+                  >
+                    <Sparkles size={11} />
+                    {t('ops.diagnosis.saveAsSkill')}
+                    {skillRecommendation?.recommended && (
+                      <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:bg-amber-500/10 dark:text-amber-400">
+                        {t('ops.diagnosis.skillRecommendBadge')}
+                      </span>
+                    )}
                   </button>
                 )}
               </div>
@@ -399,6 +432,14 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
       </div>
 
       <ContextSidebar ops={ops} />
+      {skillDraftOpen && ops.run && (
+        <SkillDraftDialog
+          projectId={ops.run.projectId}
+          runId={ops.run.id}
+          onClose={() => setSkillDraftOpen(false)}
+          onSaved={() => { setSkillDraftOpen(false); void ops.refresh(); }}
+        />
+      )}
     </div>
   );
 }

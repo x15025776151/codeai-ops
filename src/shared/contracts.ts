@@ -35,6 +35,8 @@ export const projectSkillInput = z.object({
   content: z.string().trim().min(1).max(SKILL_CONTENT_MAX),
 }).strict();
 export type ProjectSkill = z.infer<typeof projectSkillInput> & { id: string };
+export type SkillDraft = z.infer<typeof projectSkillInput>;
+export type SkillRecommendation = { recommended: boolean; score: number; reasons: string[] };
 export const resourceToggleInput = z.object({ enabled: z.boolean() }).strict();
 const target = { name, host, port, username: name, environment: environmentName.default(DEFAULT_ENVIRONMENT) };
 const sqlTarget = { ...target, via: z.uuid().optional(), database: name };
