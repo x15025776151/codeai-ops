@@ -283,6 +283,40 @@ test('CBM repairs pre-existing cache and runtime dir modes to 0700', { skip: pro
   }
 });
 
+test('CBM repairs group-writable ancestor dirs and reports foreign ones', { skip: process.platform === 'win32' }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-anc-'));
+  const base = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-anc-base-'));
+  const dataDir = path.join(base, 'data');
+  const bin = path.join(root, 'codebase-memory-mcp');
+  const previous = { CBM_PATH: process.env.CBM_PATH, getuid: process.getuid };
+  try {
+    await mkdir(dataDir, { recursive: true });
+    await chmod(base, 0o770);
+    await writeFile(bin, '#!/bin/sh\nprintf \'{"projects":[]}\\n\'\n');
+    await chmod(bin, 0o755);
+    process.env.CBM_PATH = bin;
+    configureCbmDataDir(() => dataDir);
+    await cbmStatus(root);
+    const repaired = (await stat(base)).mode & 0o7777;
+    assert.equal(repaired & 0o022, 0);
+    assert.equal(repaired, 0o750);
+
+    await chmod(base, 0o770);
+    process.getuid = () => 999999;
+    const status = await cbmStatus(root);
+    assert.equal(status.available, true);
+    assert.equal(status.indexed, false);
+    assert.match(status.message ?? '', /上级目录权限不安全/);
+    assert.match(status.message ?? '', /chmod g-w,o-w/);
+  } finally {
+    configureCbmDataDir(() => path.join(os.homedir(), '.codeai-ops'));
+    process.getuid = previous.getuid;
+    if (previous.CBM_PATH === undefined) delete process.env.CBM_PATH; else process.env.CBM_PATH = previous.CBM_PATH;
+    await rm(root, { recursive: true, force: true });
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
 test('CBM error detail keeps the diagnostic lines before the final settings error', { skip: process.platform === 'win32' }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-detail-'));
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-cbm-detail-data-'));

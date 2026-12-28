@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, chmod, mkdir, stat, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, realpath, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +47,37 @@ async function ensurePrivateDir(dir: string) {
   });
   const mode = (await stat(dir)).mode & 0o7777;
   if (mode !== 0o700) throw new Error(`Codebase Memory 目录权限应为 0700，但 ${dir} 当前为 0${mode.toString(8)}（可能受 ACL 或文件系统限制）`);
+}
+
+/** CBM daemon 要求私有目录整条祖先链都不可被组/其他用户写入；只修复当前用户拥有的祖先，sticky 共享目录（如 /tmp）豁免。 */
+async function ensureSafeAncestors(dir: string) {
+  if (process.platform === 'win32') return;
+  const resolved = await realpath(dir);
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+  let current = path.dirname(resolved);
+  for (;;) {
+    const info = await stat(current);
+    const mode = info.mode & 0o7777;
+    const sharedSticky = (mode & 0o1000) !== 0;
+    if ((mode & 0o022) !== 0 && !sharedSticky) {
+      if (uid === undefined || info.uid !== uid) {
+        throw new Error(
+          `Codebase Memory 上级目录权限不安全：${current}（mode 0${mode.toString(8)}，属主 uid ${info.uid}）。` +
+          `要求祖先目录不可被组/其他用户写入，请执行：chmod g-w,o-w ${current}，或将数据目录改到权限受控的位置（如当前用户 0700 目录）`,
+        );
+      }
+      const next = mode & ~0o022;
+      await chmod(current, next);
+      const after = (await stat(current)).mode & 0o7777;
+      if ((after & 0o022) !== 0) {
+        throw new Error(`无法修复 Codebase Memory 上级目录权限：${current} 当前为 0${after.toString(8)}，期望去除组/其他写位`);
+      }
+      log('info', 'cbm.ancestor.mode.repaired', { path: current, from: `0${mode.toString(8)}`, to: `0${after.toString(8)}` });
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
 }
 
 /** 内嵌 CBM：单文件二进制从 SEA 资产解压释放到数据目录；开发模式读取 resources/codebase（可用 CBM_BUNDLED_DIR 覆盖）。 */
@@ -112,6 +143,7 @@ async function cbmEnv(): Promise<NodeJS.ProcessEnv> {
   const runtimeDir = path.join(cacheDir, 'runtime');
   await ensurePrivateDir(cacheDir);
   await ensurePrivateDir(runtimeDir);
+  await ensureSafeAncestors(cacheDir);
   return { ...process.env, CBM_CACHE_DIR: cacheDir, CBM_RUNTIME_DIR: runtimeDir };
 }
 
@@ -144,7 +176,7 @@ async function runCbm(command: string, args: string[], signal: AbortSignal | und
     const { timedOut, detail: base } = describeCbmFailure(failure, timeoutMs);
     let detail = base;
     if (/could not load saved runtime settings/.test(detail)) {
-      detail += `\nCodebase Memory 要求 ${env.CBM_CACHE_DIR} 及其上级目录由当前用户或 root 拥有、非 world-writable、无 allow-ACL（符号链接也会被拒绝），且该私有目录为 0700`;
+      detail += `\nCodebase Memory 要求 ${env.CBM_CACHE_DIR} 及其所有上级目录由当前用户或 root 拥有、不可被组/其他用户写入（无 group/other write 位）、无 allow-ACL（符号链接也会被拒绝），且该私有目录为 0700`;
     }
     if (output) log('warn', 'cbm.command.failed', { command, args, timeoutMs, timedOut, detail: output.slice(-4000) });
     throw new Error(timedOut ? `Codebase Memory 调用超时（${Math.round(timeoutMs / 1000)}s）${detail ? `：${detail}` : ''}` : `Codebase Memory 调用失败${detail ? `：${detail}` : ''}`);
