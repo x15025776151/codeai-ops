@@ -24,7 +24,7 @@ export function classifyDiagnosisError(error: unknown): ErrorCategory {
   const message = error instanceof Error ? error.message : String(error);
   if (name === 'TimeoutError' || name === 'AbortError' || /\btimed? ?out\b|超时/i.test(message)) return 'timeout';
   if (/\b(401|403)\b|invalid api key|unauthori[sz]ed|forbidden|authentication/i.test(message)) return 'auth';
-  if (/\b429\b|\b5\d\d\b|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|fetch failed|socket hang up|network/i.test(message)) return 'network';
+  if (/\b429\b|\b5\d\d\b|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|fetch failed|socket hang up|network|rate.?limit|too many requests|concurrency limit|overloaded/i.test(message)) return 'network';
   if (/报告不是|JSON|ZodError|invalid_type|invalid report/i.test(message)) return 'parse';
   if (error instanceof Error) return 'engine';
   return 'unknown';
@@ -282,6 +282,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
           ...(denial.toolInput !== undefined ? { toolInput: excerpt(JSON.stringify(denial.toolInput), 600) } : {}),
           reason: excerpt(denial.reason, 1200),
         }),
+        onModelRetry: info => emit({ type: 'model_retry', attempt: info.attempt, maxRetries: info.maxRetries, error: excerpt(info.error, 300) }),
       },
     });
     flushText();

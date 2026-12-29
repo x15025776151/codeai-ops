@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { LlmRequest, ModelProvider } from '@codeai/agent-core';
+import { LlmError, type LlmRequest, type ModelProvider } from '@codeai/agent-core';
 import { createScriptedProvider, type ScriptStep } from '@codeai/agent-core/testing';
 import type { ModelProviderResolver } from '@codeai/agent-runtime';
 import { CodeAIDiagnosticAgent, opsModelResolver, type OpsModelSettings } from './codeaiAgent.js';
@@ -89,6 +89,60 @@ test('codeai engine reports early session close as an engine failure', async () 
     (agent as unknown as { host: { headlessRun: () => Promise<{ sessionId: string; text: string; incomplete: boolean }> } }).host.headlessRun = async () => ({ sessionId: 's-early', text: '采集中断', incomplete: true });
     await assert.rejects(agent.run({ prompt: '订单接口超时', collect: async () => '', signal: new AbortController().signal, cwd: home }), /引擎在采集过程中提前退出/);
   });
+});
+
+test('codeai engine surfaces model request retries to the timeline', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'ops-codeai-'));
+  try {
+    let attempts = 0;
+    const provider: ModelProvider = {
+      api: 'faux',
+      async *stream(req) {
+        attempts++;
+        if (attempts === 1) throw new LlmError('HTTP 429: Channel concurrency limit exceeded', 'rate_limit', 429);
+        yield { type: 'message_start', id: 'm-2', model: req.model };
+        yield { type: 'tool_use_start', index: 0, id: 'call-1', name: 'StructuredOutput' };
+        yield { type: 'tool_input_delta', index: 0, partialJson: JSON.stringify(report) };
+        yield { type: 'block_stop', index: 0 };
+        yield { type: 'message_stop', stopReason: 'tool_use', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+      },
+    };
+    const agent = new CodeAIDiagnosticAgent(home, unusedSettings, {
+      async resolve() { return { ref: { provider, model: 'test-model', contextWindow: 200_000, maxOutputTokens: 32_000 }, tier: null, compactThreshold: 0.95 }; },
+    });
+    const retries: unknown[] = [];
+    const result = await agent.run({ prompt: '订单接口超时', collect: async () => '', signal: new AbortController().signal, cwd: home, callbacks: { onModelRetry: info => retries.push(info) } });
+    assert.deepEqual(retries, [{ attempt: 1, maxRetries: 4, error: 'HTTP 429: Channel concurrency limit exceeded' }]);
+    assert.deepEqual(JSON.parse(result), report);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('codeai engine aborts a stalled model request after the idle timeout', async () => {
+  const previous = process.env.CODEAI_OPS_MODEL_IDLE_TIMEOUT_MS;
+  process.env.CODEAI_OPS_MODEL_IDLE_TIMEOUT_MS = '50';
+  const home = await mkdtemp(path.join(os.tmpdir(), 'ops-codeai-'));
+  try {
+    const provider: ModelProvider = {
+      api: 'faux',
+      async *stream(req) {
+        yield { type: 'message_start', id: 'm', model: req.model };
+        yield { type: 'text_delta', index: 0, text: '正在分析' };
+        await new Promise<void>(resolve => {
+          let keep: ReturnType<typeof setTimeout> | undefined;
+          req.signal?.addEventListener('abort', () => { if (keep) clearTimeout(keep); resolve(); }, { once: true });
+          keep = setTimeout(resolve, 5_000);
+        });
+      },
+    };
+    const agent = new CodeAIDiagnosticAgent(home, unusedSettings, {
+      async resolve() { return { ref: { provider, model: 'test-model', contextWindow: 200_000, maxOutputTokens: 32_000 }, tier: null, compactThreshold: 0.95 }; },
+    });
+    await assert.rejects(agent.run({ prompt: '订单接口超时', collect: async () => '', signal: new AbortController().signal, cwd: home }), /模型请求无响应超过/);
+  } finally {
+    if (previous === undefined) delete process.env.CODEAI_OPS_MODEL_IDLE_TIMEOUT_MS;
+    else process.env.CODEAI_OPS_MODEL_IDLE_TIMEOUT_MS = previous;
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test('codeai engine keeps asking for the report until the run is aborted', async () => {

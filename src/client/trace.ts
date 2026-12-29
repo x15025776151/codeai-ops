@@ -133,9 +133,13 @@ export function buildTrace(events: DiagnosticEvent[], live = true): TraceItem[] 
       });
       continue;
     }
+    if (event.type === 'model_retry') {
+      items.push({ kind: 'note', id: `retry-${event.seq}`, text: `模型请求重试 ${event.attempt}/${event.maxRetries}：${event.error}`, at: event.at });
+      continue;
+    }
     if (event.type === 'text') {
       const last = items.at(-1);
-      if (last?.kind === 'note') {
+      if (last?.kind === 'note' && last.id.startsWith('note-')) {
         last.text = last.text + event.text;
         last.at = event.at;
       } else {

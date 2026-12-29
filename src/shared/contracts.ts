@@ -334,6 +334,7 @@ export type DiagnosticEvent = { seq: number; at: string } & (
   { type: 'permission_denied'; toolName: string; toolInput?: string; reason: string } |
   { type: 'report'; report: Report } | { type: 'turn'; turn: ConversationTurn } |
   { type: 'usage'; usage: UsageSnapshot } |
+  { type: 'model_retry'; attempt: number; maxRetries: number; error: string } |
   { type: 'context_truncated'; turns: number; evidence: number }
 );
 export type EvalMetrics = {

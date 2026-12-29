@@ -36,6 +36,8 @@ export type AgentCallbacks = {
   onText?: (text: string) => void;
   onUsage?: (usage: UsageSnapshot) => void;
   onDenied?: (denial: ToolDenial) => void;
+  /** 模型请求失败后的重试上报（目前仅 CodeAI 引擎发出）：让重试期间不再看起来像会话卡住。 */
+  onModelRetry?: (info: { attempt: number; maxRetries: number; error: string }) => void;
 };
 export interface AgentRunOptions {
   prompt: string;
@@ -108,8 +110,11 @@ export function claudeAgent(cwd: string, modelConfig?: ModelConfigService, dataD
               cacheWriteTokens: usage.cache_creation_input_tokens ?? 0,
             });
           }
-          if (event.type === 'result' && event.subtype === 'success') return event.result;
-          if (event.type === 'result') break;
+          if (event.type === 'result') {
+            if (event.subtype === 'success') return event.result;
+            const detail = event.errors?.filter(Boolean).join('; ') || event.subtype;
+            throw new Error(`Claude agent failed (${event.subtype}): ${detail}`);
+          }
         }
         throw new Error('Agent did not return a result');
       } finally { signal.removeEventListener('abort', abort); }

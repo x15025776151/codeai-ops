@@ -76,6 +76,17 @@ test('permission_denied becomes a denied error row with the requested operation'
   assert.equal(action.category, 'other');
 });
 
+test('model_retry renders as its own note and does not merge with later text', () => {
+  const events: DiagnosticEvent[] = [
+    { seq: 1, at: at(0), type: 'model_retry', attempt: 1, maxRetries: 4, error: 'Channel concurrency limit exceeded' },
+    { seq: 2, at: at(1), type: 'text', text: '继续排查' },
+  ];
+  const items = buildTrace(events);
+  assert.equal(items.length, 2);
+  assert.ok(items[0]?.kind === 'note' && items[0].text.includes('1/4') && items[0].text.includes('Channel concurrency limit exceeded'));
+  assert.ok(items[1]?.kind === 'note' && items[1].text === '继续排查');
+});
+
 test('formatDuration covers sub-second, seconds and minutes', () => {
   assert.equal(formatDuration(420), '420ms');
   assert.equal(formatDuration(2500), '2.5s');

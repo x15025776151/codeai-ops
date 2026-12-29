@@ -18,6 +18,13 @@ const ALLOWED_TOOL_NAMES = new Set(['ops_collect', 'ops_analyze', STRUCTURED_OUT
 const ANALYZE_TOOL = 'ops_analyze';
 /** 与运行时默认解析器（`defaults/modelResolver.ts`）相同的保守值：这里没有 providers.json 可读。 */
 const MAX_OUTPUT_TOKENS = 32_000;
+/** 模型请求长时间无任何活动（文本/工具/用量/重试）时的兜底上限，防止上游请求悬挂让会话永远停在 running；0 关闭。 */
+function modelIdleTimeoutMs(): number {
+  const raw = process.env.CODEAI_OPS_MODEL_IDLE_TIMEOUT_MS;
+  if (raw === undefined || raw === '') return 10 * 60_000;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
 
 /** 「模型设置」页的最小依赖面，`ModelConfigService` 结构上满足它。 */
 export interface OpsModelSettings {
@@ -102,14 +109,26 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
 
   async run(options: AgentRunOptions): Promise<string> {
     const { prompt, collect, analyze, signal, cwd, context, callbacks } = options;
-    const { onText, onUsage, onDenied } = callbacks ?? {};
+    const { onText, onUsage, onDenied, onModelRetry } = callbacks ?? {};
     const sessions = new Set<string>();
-    const abort = () => { for (const sessionId of sessions) this.host.abort(sessionId); };
+    const stopSignal = new AbortController();
+    const abort = () => { for (const sessionId of sessions) this.host.abort(sessionId); stopSignal.abort(); };
     signal.throwIfAborted();
     signal.addEventListener('abort', abort, { once: true });
+    const idleTimeoutMs = modelIdleTimeoutMs();
+    let lastActivityAt = Date.now();
+    let idleTimedOut = false;
+    const touch = () => { lastActivityAt = Date.now(); };
+    const idleTimer = idleTimeoutMs > 0 ? setInterval(() => {
+      if (Date.now() - lastActivityAt < idleTimeoutMs) return;
+      idleTimedOut = true;
+      abort();
+    }, Math.min(30_000, idleTimeoutMs)) : undefined;
+    idleTimer?.unref?.();
     // 只认自己会话的 context_usage（host 事件会广播到所有监听器），含 cache 的当轮上下文用量。
     const onContextUsage = (event: AgentEventMap['context_usage']) => {
       if (!sessions.has(event.sessionId)) return;
+      touch();
       onUsage?.({
         inputTokens: event.usage.input_tokens ?? 0,
         outputTokens: event.usage.output_tokens ?? 0,
@@ -122,19 +141,28 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
     const toolCalls = new Map<string, { name: string; input?: Record<string, unknown> }>();
     const onToolStart = (event: AgentEventMap['tool_use_start']) => {
       if (!sessions.has(event.sessionId)) return;
+      touch();
       toolCalls.set(event.toolCallId, { name: event.toolName });
     };
     const onToolInput = (event: AgentEventMap['tool_input_complete']) => {
       if (!sessions.has(event.sessionId) || !toolCalls.has(event.toolCallId)) return;
+      touch();
       toolCalls.set(event.toolCallId, { name: event.toolName, ...(event.toolInput ? { input: event.toolInput } : {}) });
     };
     const onToolResult = (event: AgentEventMap['tool_use_result']) => {
       if (!sessions.has(event.sessionId) || !event.isError) return;
+      touch();
       const call = toolCalls.get(event.toolCallId);
       toolCalls.delete(event.toolCallId);
       // ops_collect / StructuredOutput 的失败已由 collect 回调或 headlessRun 错误路径上报。
       if (!call || ALLOWED_TOOL_NAMES.has(call.name)) return;
       onDenied?.({ toolName: call.name, ...(call.input ? { toolInput: call.input } : {}), reason: event.result });
+    };
+    // 模型请求失败重试（如网关并发限流）：运行时会静默退避，把重试上报给前端时间线，避免被当成卡死。
+    const onToolRetry = (event: AgentEventMap['tool_retry']) => {
+      if (!sessions.has(event.sessionId)) return;
+      touch();
+      onModelRetry?.({ attempt: event.attempt, maxRetries: event.maxRetries, error: event.error });
     };
     // 会话收尾事件（close）在 task_complete 之后异步到达；同会话续跑前必须等本轮 close 落地，
     // 否则上一轮的 close 会被新 headlessRun 当成「本轮提前退出」。续跑复用同一 sessionId，
@@ -155,11 +183,12 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
     this.host.on('tool_use_start', onToolStart);
     this.host.on('tool_input_complete', onToolInput);
     this.host.on('tool_use_result', onToolResult);
+    this.host.on('tool_retry', onToolRetry);
     this.host.on('close', onSessionClose);
     let activeSession: string | undefined;
     const registerSession = (id: string) => { activeSession = id; sessions.add(id); this.collectors.set(id, collect); if (analyze) this.analyzers.set(id, analyze); };
     const startSession = (nextPrompt: string) => this.host.headlessRun({
-      prompt: nextPrompt, projectPath: cwd || process.cwd(), abortSignal: signal, onSessionId: registerSession, onText,
+      prompt: nextPrompt, projectPath: cwd || process.cwd(), abortSignal: stopSignal.signal, onSessionId: registerSession, onText: text => { touch(); onText?.(text); },
       ...(activeSession ? { sessionId: activeSession } : {}),
       allowedTools: ['ops_collect', ANALYZE_TOOL], readOnly: true,
       // StructuredOutput 是运行时按 outputSchema 装配的交付通道，也走同一个工具闸：
@@ -186,12 +215,17 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
         if (activeSession) await waitForClose(activeSession, rounds);
         result = await startSession(REPORT_REPAIR_PROMPT);
       }
+    } catch (error) {
+      if (idleTimedOut) throw new Error(`模型请求无响应超过 ${Math.round(idleTimeoutMs / 1000)}s（可能上游网关并发限流或请求悬挂），已中止本轮`);
+      throw error;
     } finally {
+      if (idleTimer) clearInterval(idleTimer);
       signal.removeEventListener('abort', abort);
       this.host.off('context_usage', onContextUsage);
       this.host.off('tool_use_start', onToolStart);
       this.host.off('tool_input_complete', onToolInput);
       this.host.off('tool_use_result', onToolResult);
+      this.host.off('tool_retry', onToolRetry);
       this.host.off('close', onSessionClose);
       const created = [...sessions];
       for (const id of created) { this.collectors.delete(id); this.analyzers.delete(id); }
