@@ -5,13 +5,16 @@ import type { ResourceKindModule } from './types.js';
 export const grafanaKind: ResourceKindModule<'grafana'> = {
   kind: 'grafana',
   publicKeys: ['id', 'kind', 'name', 'environment', 'baseUrl', 'auth', 'orgId', 'allowedDashboards', 'allowedDatasources', 'insecureTls', 'caCert'],
+  requiresSecret: resource => resource.auth !== 'none',
   async validate(_project, resource, secret, _secrets, signal) {
     const base = new URL(resource.baseUrl);
     base.pathname = `${base.pathname.replace(/\/+$/, '')}/api/health`;
     let response;
     try {
+      const headers = httpAuthHeaders(resource.auth, secret);
+      if (resource.orgId) headers['x-grafana-org-id'] = String(resource.orgId);
       response = await httpRequest({
-        url: base, method: 'GET', headers: httpAuthHeaders(resource.auth, secret), signal, timeoutMs: 12_000, maxBytes: 64 * 1024,
+        url: base, method: 'GET', headers, signal, timeoutMs: 12_000, maxBytes: 64 * 1024,
         ...(resource.insecureTls ? { insecureTls: true } : {}), ...(resource.caCert ? { caCert: resource.caCert } : {}),
       });
     } catch (error) {

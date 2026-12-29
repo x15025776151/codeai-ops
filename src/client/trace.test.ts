@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { DiagnosticEvent } from '../shared/contracts.js';
+import { TOOL_OPERATIONS, type DiagnosticEvent } from '../shared/contracts.js';
 import { buildTrace, groupTrace, currentTruncation, formatDuration, contextUsage, formatTokens, operationMeta } from './trace.js';
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
@@ -188,9 +188,15 @@ test('tool_start + tool_done collapses into a completed row with elapsed time (s
   assert.equal(action.argument, 'builtin-mysql-slow-query');
 });
 
-test('skill_read has explicit operation metadata instead of the ERR fallback', () => {
+test('every tool operation and analyze has explicit operation metadata instead of the ERR fallback', () => {
+  for (const op of [...TOOL_OPERATIONS, 'analyze'] as const) {
+    const meta = operationMeta(op);
+    assert.notEqual(meta.short, 'ERR', `${op} must not fall back to ERR`);
+  }
   const meta = operationMeta('skill_read');
   assert.equal(meta.short, 'SKILL');
-  assert.notEqual(meta.short, 'ERR');
   assert.equal(meta.category, 'other');
+  assert.equal(operationMeta('nginx_read').short, 'NGINX');
+  assert.equal(operationMeta('evidence_read').short, 'TABLE');
+  assert.equal(operationMeta('analyze').short, 'ANALYZE');
 });

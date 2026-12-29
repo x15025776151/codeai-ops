@@ -3,20 +3,12 @@
     "@anthropic-ai/claude-agent-sdk",
     "@codeai/agent-core",
     "@codeai/agent-runtime",
-    "@fontsource/noto-sans-sc",
-    "concurrently",
     "express",
-    "i18next",
     "ioredis",
-    "lucide-react",
     "mysql2",
     "pg",
-    "react",
-    "react-dom",
-    "react-i18next",
     "ssh2",
-    "zod",
-    "zustand"
+    "zod"
   ],
   "budgets": {
     "src/server/main.ts": 220,
@@ -28,9 +20,14 @@
     "src/server/store.ts": 250,
     "src/server/runEvents.ts": 250,
     "src/server/projectLock.ts": 250,
+    "src/server/projectService.ts": 250,
+    "src/server/runService.ts": 250,
     "src/server/diagnosis.ts": 350,
+    "src/shared/*.ts": 450,
     "src/client/hooks/*.ts": 250,
     "src/client/useOpsApp.ts": 200,
+    "src/client/*.ts": 420,
+    "src/client/*.tsx": 350,
     "src/client/components/*.tsx": 500
   },
   "exceptions": []

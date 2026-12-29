@@ -15,12 +15,21 @@ export function readLanguage(): Language {
   }
 }
 
+function syncDocumentLanguage(language: Language) {
+  if (typeof document === 'undefined') return;
+  document.documentElement.lang = language;
+  document.title = language === 'en' ? 'Ops Diagnosis — CodeAI' : '运维诊断 — CodeAI';
+}
+
+const initialLanguage = readLanguage();
+syncDocumentLanguage(initialLanguage);
+
 void i18n.use(initReactI18next).init({
   resources: {
     zh: { translation: zh },
     en: { translation: en },
   },
-  lng: readLanguage(),
+  lng: initialLanguage,
   fallbackLng: 'zh',
   interpolation: { escapeValue: false },
 });
@@ -31,6 +40,7 @@ export function setLanguage(language: Language) {
   } catch {
     // 存储不可用时仅当前会话生效
   }
+  syncDocumentLanguage(language);
   void i18n.changeLanguage(language);
 }
 

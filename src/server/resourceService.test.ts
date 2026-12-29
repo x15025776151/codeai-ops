@@ -37,19 +37,28 @@ function duplicateFixture() {
   return { ssh, database, dependent, project, secrets, credentials };
 }
 
-test('resource edit preserves identity and blank password while validating candidate', async () => {
+test('resource edit preserves identity and blank password when endpoint is unchanged', async () => {
   const { database, project, secrets, credentials } = fixture();
   let saved = false;
-  await saveResource(project, { ...database, host: 'new-host' }, '', secrets, async () => { saved = true; }, async (_project, candidate, secret) => {
-    assert.equal('host' in candidate && candidate.host, 'new-host');
+  await saveResource(project, { ...database, name: 'orders-v2' }, '', secrets, async () => { saved = true; }, async (_project, candidate, secret) => {
+    assert.equal(candidate.name, 'orders-v2');
     assert.equal(secret, 'db-password');
-    assert.equal('host' in project.resources[1] && project.resources[1].host, 'mysql');
+    assert.equal(project.resources[1].name, 'orders');
     return { status: 'available', detail: 'connected' };
   });
   assert.equal(saved, true);
   assert.equal(project.resources[1].id, database.id);
-  assert.equal('host' in project.resources[1] && project.resources[1].host, 'new-host');
+  assert.equal(project.resources[1].name, 'orders-v2');
   assert.equal(credentials.get('db'), 'db-password');
+});
+
+test('resource edit rejects blank password when connection endpoint changes', async () => {
+  const { database, project, secrets } = fixture();
+  await assert.rejects(
+    saveResource(project, { ...database, host: 'attacker.example' }, '', secrets, async () => assert.fail('must not persist'), available),
+    /重新填写凭据/,
+  );
+  assert.equal('host' in project.resources[1] && project.resources[1].host, 'mysql');
 });
 
 test('SSH edit checks dependent resources using candidate host and password before commit', async () => {

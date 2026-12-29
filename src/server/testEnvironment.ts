@@ -162,7 +162,7 @@ export class TestEnvironmentService {
         stubStatusPort: 8081, stubStatusPath: '/nginx_status', logFiles: ['/var/log/nginx/error.log'], nginxBinary: 'nginx',
       };
       const project: Project = { id: randomUUID(), name: 'Ops Desk Fault Lab', repositories: [{ id: randomUUID(), name: 'seed-project', path: seedPath }], resources: [ssh, mysql, postgres, redis, http, grafana, runtime, runtimePprof, docker, kubernetes, nginx] };
-      const credentials: Array<[Resource, string]> = [[ssh, secrets.SSH_PASSWORD], [mysql, 'opsdemo-readonly-test'], [postgres, 'opsdemo-readonly-test'], [redis, secrets.REDIS_PASSWORD]];
+      const credentials: Array<[Resource, string]> = [[ssh, secrets.SSH_PASSWORD], [mysql, 'opsdemo-readonly-test'], [postgres, 'opsdemo-readonly-test'], [redis, secrets.REDIS_PASSWORD], [kubernetes, 'opsdemo-k8s-token'], [nginx, secrets.SSH_PASSWORD]];
       await Promise.all(credentials.map(([resource, secret]) => this.secretStore.set(resource.id, secret)));
       await writeFile(path.join(this.home, 'ssh-host-public-key.txt'), publicKey, { mode: 0o600 });
       this.configs = { project, ssh, mysql, postgres, redis, http, grafana, runtime, runtimePprof, docker, kubernetes, nginx };

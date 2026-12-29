@@ -1,4 +1,4 @@
-import { containerLogScript, resolveContainerLogPath, validateGrepPattern, EXEC_OUTPUT_LIMIT, LIST_MARKER, type ContainerLogResult } from './containerLogScript.js';
+import { containerLogScript, createListMarker, resolveContainerLogPath, validateGrepPattern, EXEC_OUTPUT_LIMIT, type ContainerLogResult } from './containerLogScript.js';
 import { DockerHttpError, dockerRequest, JSON_LIMIT, TRUNCATED_MARKER, type DockerConnection } from './dockerHttp.js';
 
 const EXEC_START_LIMIT = 256 * 1024;
@@ -34,7 +34,8 @@ export async function readDockerContainerLogFile(conn: DockerConnection, target:
   const mode = target.mode ?? 'tail';
   const pattern = mode === 'grep' ? validateGrepPattern(target.pattern ?? '') : undefined;
   const resolved = resolveContainerLogPath(allowedEntries, target.path);
-  const cmd = ['/bin/sh', '-c', containerLogScript(resolved.entry, resolved.listing, mode), 'sh', resolved.scriptPath, ...(pattern !== undefined ? [pattern] : [])];
+  const marker = createListMarker();
+  const cmd = ['/bin/sh', '-c', containerLogScript(resolved.entry, resolved.listing, mode, marker), 'sh', resolved.scriptPath, ...(pattern !== undefined ? [pattern] : [])];
   const created = await dockerRequest(conn, {
     method: 'POST',
     pathSuffix: `/containers/${encodeURIComponent(target.containerId)}/exec`,
@@ -71,8 +72,8 @@ export async function readDockerContainerLogFile(conn: DockerConnection, target:
   const raw = started.truncated ? started.body.subarray(0, started.body.length - TRUNCATED_MARKER.length) : started.body;
   const { stdout, stderr } = demuxDockerLogStream(raw, false);
   if (!stdout && stderr) throw new Error(stderr.trim().slice(0, 1000));
-  if (stdout.startsWith(`${LIST_MARKER}\n`) || stdout.trim() === LIST_MARKER) {
-    const files = stdout.slice(stdout.indexOf(LIST_MARKER) + LIST_MARKER.length).split('\n').map(line => line.trim()).filter(Boolean);
+  if (stdout.startsWith(`${marker}\n`) || stdout.trim() === marker) {
+    const files = stdout.slice(stdout.indexOf(marker) + marker.length).split('\n').map(line => line.trim()).filter(Boolean);
     return { kind: 'files', files };
   }
   const truncated = started.truncated || stdout.length > EXEC_OUTPUT_LIMIT;

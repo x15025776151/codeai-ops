@@ -1,4 +1,5 @@
 import type { DiagnosticScenario, EvalJudge, Run } from '../shared/contracts.js';
+import { parseReportJson } from './reportJson.js';
 
 export type JudgeComplete = (system: string, user: string) => Promise<string>;
 
@@ -15,12 +16,11 @@ export function buildJudgePrompt(scenario: DiagnosticScenario, run: Run): { syst
   };
 }
 
-/** 容错解析 judge 输出（剥离 markdown fence 与前后文本，取最外层 JSON 对象）。 */
+/** 容错解析 judge 输出（剥离 markdown fence 与前后文本，取最后一个合法 JSON 对象）。 */
 export function parseJudgeResponse(raw: string): { passed: boolean; reasoning?: string } {
-  const start = raw.indexOf('{');
-  const end = raw.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('judge returned no JSON object');
-  const parsed = JSON.parse(raw.slice(start, end + 1)) as { passed?: unknown; reasoning?: unknown };
+  let parsed: { passed?: unknown; reasoning?: unknown };
+  try { parsed = parseReportJson(raw) as { passed?: unknown; reasoning?: unknown }; }
+  catch { throw new Error('judge returned no JSON object'); }
   if (typeof parsed.passed !== 'boolean') throw new Error('judge JSON missing boolean passed');
   return { passed: parsed.passed, ...(typeof parsed.reasoning === 'string' ? { reasoning: parsed.reasoning } : {}) };
 }

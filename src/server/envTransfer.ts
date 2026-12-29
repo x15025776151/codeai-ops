@@ -1,13 +1,13 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { copyFile } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
-import { DEFAULT_ENVIRONMENT, normalizeEnvironmentName, PROJECT_KNOWLEDGE_MAX, projectSkillInput, resourceInput, SKILLS_MAX, type Project, type Repository, type Resource, type Run } from '../shared/contracts.js';
-import { ENV_BUNDLE_FORMAT, ENV_BUNDLE_VERSION, MODEL_SECRET_ID, type EnvBundle, type EnvImportResult, type EnvImportSummary } from '../shared/envTransfer.js';
+import { DEFAULT_ENVIRONMENT, normalizeEnvironmentName, resourceInput, type Project, type Repository, type Resource, type Run } from '../shared/contracts.js';
+import { ENV_BUNDLE_FORMAT, ENV_BUNDLE_VERSION, MODEL_SECRET_ID, envBundleSchema, type EnvBundle, type EnvImportResult, type EnvImportSummary } from '../shared/envTransfer.js';
 import type { SecretStore } from './connectors.js';
 import type { ModelConfigService } from './modelConfig.js';
-import { DEFAULT_CONTEXT_WINDOW_TOKENS } from '../shared/modelConfig.js';
+import { DEFAULT_CONTEXT_WINDOW_TOKENS, type ModelProtocol } from '../shared/modelConfig.js';
 import { repoRoot, resolveCommit } from './repository.js';
+import { normalizeResource } from './resourceKinds/index.js';
 import { convertRawDockerViaResources } from './resourceMigration.js';
 
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
@@ -43,32 +43,7 @@ export function decryptSecrets(data: string, passphrase: string | undefined): Re
   } catch { throw new Error('口令错误或密文已损坏'); }
 }
 
-const repositoryBundleSchema = z.object({
-  id: z.string().min(1).max(120),
-  name: z.string().min(1).max(120),
-  path: z.string().min(1).max(4096),
-  description: z.string().max(500).optional(),
-  productionCommits: z.record(z.string().min(1).max(40), z.string().regex(/^[0-9a-fA-F]{7,40}$/)).optional(),
-  productionCommit: z.string().regex(/^[0-9a-fA-F]{7,40}$/).optional(),
-  enabled: z.boolean().optional(),
-});
-
-const envBundleSchema = z.object({
-  format: z.literal(ENV_BUNDLE_FORMAT),
-  version: z.literal(ENV_BUNDLE_VERSION),
-  exportedAt: z.string(),
-  projects: z.array(z.object({
-    id: z.string().min(1).max(120),
-    name: z.string().min(1).max(120),
-    repositories: z.array(repositoryBundleSchema),
-    resources: z.array(z.record(z.string(), z.unknown())),
-    knowledge: z.string().max(PROJECT_KNOWLEDGE_MAX).optional(),
-    skills: z.array(projectSkillInput.extend({ id: z.string().min(1).max(120) })).max(SKILLS_MAX).optional(),
-  })),
-  modelConfig: z.object({ provider: z.string().min(1).max(120), protocol: z.enum(['anthropic-messages', 'openai-chat']).optional(), baseUrl: z.string().min(1).max(500), model: z.string().min(1).max(180), contextWindow: z.number().int().positive().optional() }).optional(),
-  secrets: z.object({ encrypted: z.literal(true), data: z.string().min(1) }).optional(),
-});
-export type ValidatedBundle = z.infer<typeof envBundleSchema>;
+export type ValidatedBundle = EnvBundle;
 
 function parseBundle(raw: unknown): ValidatedBundle {
   if (!raw || typeof raw !== 'object' || (raw as { format?: unknown }).format !== ENV_BUNDLE_FORMAT) throw new Error('不是有效的 Ops 环境包文件');
@@ -161,7 +136,7 @@ export async function applyEnvBundle(options: {
   repoPaths: Record<string, string>;
   existing: { projects: Map<string, Project>; runs: Map<string, Run>; evaluations: Map<string, Run> };
   secrets: SecretStore;
-  modelConfig: { save(stored: { provider: string; protocol?: 'anthropic-messages' | 'openai-chat'; baseUrl: string; model: string; contextWindow?: number }, apiKey?: string): Promise<unknown> };
+  modelConfig: { save(stored: { provider: string; protocol?: ModelProtocol; baseUrl: string; model: string; contextWindow?: number }, apiKey?: string): Promise<unknown> };
   persist: () => Promise<void>;
   dataDir: string;
   resolveRepo?: (input: string) => Promise<string>;
@@ -218,9 +193,13 @@ export async function applyEnvBundle(options: {
         warnings.push(`项目「${rawProject.name}」中有一项环境资源格式无效，已跳过`);
         continue;
       }
-      resources.push({ ...parsed.data, ...(typeof enabled === 'boolean' ? { enabled } : {}), id: typeof id === 'string' && id ? id : randomUUID() } as Resource);
+      resources.push(normalizeResource({ ...parsed.data, ...(typeof enabled === 'boolean' ? { enabled } : {}), id: typeof id === 'string' && id ? id : randomUUID() } as Resource));
     }
     imported.push({ id: rawProject.id, name: rawProject.name, repositories, resources, ...(rawProject.knowledge ? { knowledge: rawProject.knowledge } : {}), ...(rawProject.skills?.length ? { skills: rawProject.skills } : {}) });
+  }
+
+  if (options.mode === 'replace' && options.bundle.projects.length > 0 && imported.length === 0) {
+    throw new Error('覆盖导入中止：环境包中的所有项目均无可用仓库，已保留现有项目');
   }
 
   const { existing } = options;
@@ -262,21 +241,24 @@ export async function applyEnvBundle(options: {
     target.clear();
     for (const [key, value] of source) target.set(key, value);
   };
+  const previousSecrets = new Map<string, string | undefined>();
+  const writtenSecretIds: string[] = [];
   try {
     replaceMap(existing.projects, nextProjects);
     replaceMap(existing.runs, nextRuns);
     replaceMap(existing.evaluations, nextEvaluations);
 
-    for (const resourceId of removedResourceIds) await options.secrets.delete(resourceId).catch(() => undefined);
     if (options.secretValues) {
+      const resolvedSecrets: Record<string, string> = { ...options.secretValues };
       for (const [dockerId, sshId] of dockerSecretSources) {
-        const value = options.secretValues[sshId];
-        if (value) options.secretValues[dockerId] = value;
+        const value = resolvedSecrets[sshId];
+        if (value) resolvedSecrets[dockerId] = value;
       }
-      for (const [id, value] of Object.entries(options.secretValues)) {
-        if (!value) continue;
-        if (id !== MODEL_SECRET_ID && !importedResourceIds.has(id)) continue;
+      for (const [id, value] of Object.entries(resolvedSecrets)) {
+        if (!value || id === MODEL_SECRET_ID || !importedResourceIds.has(id)) continue;
+        previousSecrets.set(id, await options.secrets.get(id).catch(() => undefined));
         await options.secrets.set(id, value);
+        writtenSecretIds.push(id);
       }
     }
     if (options.bundle.modelConfig) await options.modelConfig.save(options.bundle.modelConfig, options.secretValues?.[MODEL_SECRET_ID]);
@@ -285,8 +267,14 @@ export async function applyEnvBundle(options: {
     replaceMap(existing.projects, prevProjects);
     replaceMap(existing.runs, prevRuns);
     replaceMap(existing.evaluations, prevEvaluations);
+    for (const id of writtenSecretIds) {
+      const prior = previousSecrets.get(id);
+      if (prior !== undefined) await options.secrets.set(id, prior).catch(() => undefined);
+      else await options.secrets.delete(id).catch(() => undefined);
+    }
     throw error;
   }
+  for (const resourceId of removedResourceIds) await options.secrets.delete(resourceId).catch(() => undefined);
 
   return {
     applied: {

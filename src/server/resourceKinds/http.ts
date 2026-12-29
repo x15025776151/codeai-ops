@@ -5,6 +5,7 @@ import type { ResourceKindModule } from './types.js';
 export const httpKind: ResourceKindModule<'http'> = {
   kind: 'http',
   publicKeys: ['id', 'kind', 'name', 'environment', 'baseUrl', 'auth', 'headers', 'insecureTls', 'caCert', 'allowedMethods', 'allowedPaths', 'docs'],
+  requiresSecret: resource => resource.auth !== 'none',
   async validate(_project, resource, secret, _secrets, signal) {
     const headers = { ...(resource.headers ?? {}), ...httpAuthHeaders(resource.auth, secret) };
     let response;

@@ -27,7 +27,13 @@ export class RunEventBus {
   }
 
   broadcast(run: Run, event: DiagnosticEvent) {
-    for (const client of this.subscribers.get(run.id) ?? []) client.write(sseFrame(event));
+    const clients = this.subscribers.get(run.id);
+    if (!clients) return;
+    const frame = sseFrame(event);
+    for (const client of [...clients]) {
+      if (client.writableEnded || client.destroyed) { this.remove(run.id, client); continue; }
+      try { client.write(frame); } catch { this.remove(run.id, client); }
+    }
   }
 
   add(runId: string, client: express.Response) {
@@ -38,11 +44,18 @@ export class RunEventBus {
   }
 
   remove(runId: string, client: express.Response) {
-    this.subscribers.get(runId)?.delete(client);
+    const clients = this.subscribers.get(runId);
+    if (!clients) return;
+    clients.delete(client);
+    if (!clients.size) this.subscribers.delete(runId);
   }
 
   close(run: Run) {
-    for (const client of this.subscribers.get(run.id) ?? []) client.end();
+    for (const client of this.subscribers.get(run.id) ?? []) {
+      if (!client.writableEnded && !client.destroyed) {
+        try { client.end(); } catch { /* ignore */ }
+      }
+    }
     this.subscribers.delete(run.id);
   }
 }

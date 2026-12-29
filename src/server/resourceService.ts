@@ -1,6 +1,37 @@
 import { randomUUID } from 'node:crypto';
-import { resourceInput, type Project, type Resource } from '../shared/contracts.js';
+import { isResourceEnabled, resourceInput, type Project, type Resource } from '../shared/contracts.js';
 import { validateResource, type SecretStore } from './connectors.js';
+import { resourceRequiresSecret } from './resourceKinds/index.js';
+
+/** 返回通过 `via` 依赖指定资源的其他资源列表。 */
+export function dependentResources(project: Project, resourceId: string): Resource[] {
+  return project.resources.filter(item => 'via' in item && item.via === resourceId);
+}
+
+/** 返回启用中的依赖资源（用于禁止关闭仍被依赖的跳板机）。 */
+export function enabledDependentResources(project: Project, resourceId: string): Resource[] {
+  return dependentResources(project, resourceId).filter(isResourceEnabled);
+}
+
+/** 校验资源所引用的 SSH 跳板机属于该项目且位于同一资源组。 */
+export function assertJumpHostInProject(project: Project, candidate: { kind: string; environment?: string; via?: string }) {
+  if (!candidate.via) return;
+  const jump = project.resources.find((resource): resource is Extract<Resource, { kind: 'ssh' }> => resource.kind === 'ssh' && resource.id === candidate.via);
+  if (!jump) throw new Error('所选 SSH 跳板机不属于此项目');
+  if (jump.environment !== candidate.environment) throw new Error('SSH 跳板机必须与资源属于同一资源组');
+}
+
+function endpointFingerprint(resource: Resource): string {
+  const fields: Record<string, unknown> = { kind: resource.kind };
+  if ('host' in resource) fields.host = resource.host;
+  if ('port' in resource) fields.port = resource.port;
+  if ('scheme' in resource) fields.scheme = resource.scheme;
+  if ('baseUrl' in resource) fields.baseUrl = resource.baseUrl.replace(/\/+$/, '').toLowerCase();
+  if ('via' in resource) fields.via = resource.via ?? null;
+  if ('seeds' in resource) fields.seeds = resource.seeds.map(seed => `${seed.host}:${seed.port}`).sort();
+  if ('ssh' in resource && resource.ssh) fields.ssh = `${resource.ssh.host}:${resource.ssh.port}:${resource.ssh.username}`;
+  return JSON.stringify(fields);
+}
 
 export async function saveResource(
   project: Project,
@@ -12,14 +43,14 @@ export async function saveResource(
 ) {
   const current = project.resources.find(resource => resource.id === candidate.id);
   if (current && current.kind !== candidate.kind) throw new Error('资源类型不能在编辑时修改');
-  if (candidate.kind !== 'ssh' && 'via' in candidate && candidate.via) {
-    const jump = project.resources.find((resource): resource is Extract<Resource, { kind: 'ssh' }> => resource.kind === 'ssh' && resource.id === candidate.via);
-    if (!jump) throw new Error('所选 SSH 跳板机不属于此项目');
-    if (jump.environment !== candidate.environment) throw new Error('SSH 跳板机必须与资源属于同一资源组');
-  }
+  if ('via' in candidate) assertJumpHostInProject(project, candidate);
   const oldSecret = current ? await secrets.get(current.id).catch(() => undefined) : undefined;
-  const nextSecret = submittedSecret || oldSecret;
-  const requiresSecret = !((candidate.kind === 'runtime' || candidate.kind === 'http' || candidate.kind === 'grafana' || candidate.kind === 'skywalking') && candidate.auth === 'none') && !(candidate.kind === 'docker' && !candidate.ssh);
+  const endpointChanged = Boolean(current && endpointFingerprint(current) !== endpointFingerprint(candidate));
+  const requiresSecret = resourceRequiresSecret(candidate);
+  if (endpointChanged && !submittedSecret && oldSecret && requiresSecret) {
+    throw new Error('修改连接地址或端口后请重新填写凭据，不能复用原目标的已存凭据');
+  }
+  const nextSecret = submittedSecret || (endpointChanged ? undefined : oldSecret);
   if (requiresSecret && !nextSecret) throw new Error('请填写连接凭据');
   const originalResources = project.resources;
   const candidateProject: Project = {
@@ -32,8 +63,8 @@ export async function saveResource(
     delete: id => secrets.delete(id),
   };
   await validate(candidateProject, candidate, nextSecret ?? '', candidateSecrets, AbortSignal.timeout(12_000));
-  if (candidate.kind === 'ssh' && current) {
-    const dependents = candidateProject.resources.filter(resource => resource.kind !== 'ssh' && 'via' in resource && resource.via === candidate.id);
+  if (current) {
+    const dependents = dependentResources(candidateProject, candidate.id);
     if (dependents.some(resource => resource.environment !== candidate.environment)) throw new Error('修改资源组前请先将依赖资源调整到同一资源组');
     for (const resource of dependents) {
       try {

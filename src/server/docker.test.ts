@@ -7,7 +7,7 @@ import { resourceInput, resourceRequest, type Project, type Resource } from '../
 import { collectDockerStatus, demuxDockerLogStream, dockerGet, readDocker, validateDockerEndpoint, type DockerConnection } from './dockerClient.js';
 import { openDockerConnection } from './dockerConnection.js';
 import { dockerCollector } from './collectors/docker.js';
-import { validateResource } from './collectors/resourceMeta.js';
+import { validateResource } from './resourceKinds/index.js';
 import type { SecretStore } from './connectors.js';
 import { saveResource } from './resourceService.js';
 
@@ -409,7 +409,8 @@ test('filelogs lists directories and tails files through a constrained Docker ex
       req.resume();
       if (mode === 'not-running') return json({ message: 'Container is paused' }, 409);
       res.writeHead(200, { 'content-type': 'application/vnd.docker.raw-stream' });
-      res.end(frame(1, mode === 'listing' ? '__OPS_FILES__\n/root/ascend/log/debug/plog/plog-1.log\n' : 'y'.repeat(40_000)));
+      const marker = /__OPS_FILES_[a-f0-9]+__/.exec(execBodies.at(-1)?.Cmd?.[2] ?? '')?.[0] ?? '__OPS_FILES__';
+      res.end(frame(1, mode === 'listing' ? `${marker}\n/root/ascend/log/debug/plog/plog-1.log\n` : 'y'.repeat(40_000)));
       return;
     }
     json({ message: 'No such container' }, 404);

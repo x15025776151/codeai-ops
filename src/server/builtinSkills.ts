@@ -175,7 +175,7 @@ Find why a container or Pod is unhealthy (restart, termination reason, schedulin
 ## Workflow
 1. For Kubernetes: call \`k8s_read\` action \`pods\` to list Pods and statuses; then \`pod <pod>\` for container status and last termination reason (OOMKilled, Error, exit code).
 2. Call \`k8s_read\` action \`events\` (optionally for the Pod) to see scheduling, image pull or probe failures.
-3. Read logs with \`k8s_read\` action \`logs <pod> <container> current\` and again with \`previous\` to get the crashed instance logs.
+3. Read logs with \`k8s_read\` action \`logs <pod> <container>\` and again with \`logs <pod> <container> previous\` to get the crashed instance logs.
 4. Check \`k8s_read\` actions \`nodes\` and \`metrics\` for node pressure or resource limits.
 5. For Docker: call \`docker_status\`, then \`docker_read\` \`containers\`, \`stats\`, \`logs <container>\` or \`greplogs <container> <pattern>\`, and \`container <container>\` for exit code.
 6. Stay within configured workloads / containers scope; do not request other Pods or containers.

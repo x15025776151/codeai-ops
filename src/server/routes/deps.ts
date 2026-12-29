@@ -21,10 +21,12 @@ export interface RouteDeps {
   environment: () => TestEnvironmentService;
   modelConfig: () => ModelConfigService;
   controllers: Map<string, AbortController>;
+  activeRuns: Set<Promise<void>>;
   projectLock: ReturnType<typeof createProjectLock>;
   runEvents: RunEventBus;
   storage: StorageState;
   rebindDataDir: (dir: string) => void;
   defaultEngine: AgentEngineId;
   configuredAgent: () => DiagnosticAgentPort | undefined;
+  codeaiAgent: () => DiagnosticAgentPort;
 }

@@ -38,6 +38,19 @@ export function httpRequest(options: HttpRequestOptions): Promise<HttpResponse> 
       requestHeaders['content-type'] = requestHeaders['content-type'] ?? 'application/json';
       requestHeaders['content-length'] = String(Buffer.byteLength(body));
     }
+    let settled = false;
+    const finishResolve = (res: HttpResponse) => {
+      if (settled) return;
+      settled = true;
+      combined.removeEventListener('abort', abort);
+      resolve(res);
+    };
+    const finishReject = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      combined.removeEventListener('abort', abort);
+      reject(error instanceof Error ? error : new Error(String(error)));
+    };
     const request = transport.request(url, {
       method,
       headers: requestHeaders,
@@ -46,21 +59,36 @@ export function httpRequest(options: HttpRequestOptions): Promise<HttpResponse> 
       const chunks: Buffer[] = [];
       let size = 0;
       let truncated = false;
+      const done = () => finishResolve({
+        status: response.statusCode ?? 0,
+        contentType: String(response.headers['content-type'] ?? ''),
+        text: Buffer.concat(chunks).toString('utf8'),
+        truncated,
+      });
       response.on('data', (chunk: Buffer) => {
+        if (settled) return;
         const room = maxBytes - size;
-        if (room > 0) chunks.push(chunk.subarray(0, room));
-        if (chunk.length > room) truncated = true;
-        size += Math.max(0, Math.min(chunk.length, room));
+        if (room > 0) {
+          chunks.push(chunk.subarray(0, room));
+          size += Math.min(chunk.length, room);
+        }
+        if (chunk.length > room) {
+          truncated = true;
+          done();
+          response.destroy();
+          request.destroy();
+        }
       });
-      response.on('error', reject);
-      response.on('end', () => {
-        resolve({ status: response.statusCode ?? 0, contentType: String(response.headers['content-type'] ?? ''), text: Buffer.concat(chunks).toString('utf8'), truncated });
-      });
+      response.on('error', error => { if (!truncated) finishReject(error); });
+      response.on('end', done);
     });
     const combined = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
-    const abort = () => request.destroy(new Error('HTTP 接口请求已取消或超时'));
+    const abort = () => {
+      finishReject(new Error('HTTP 接口请求已取消或超时'));
+      request.destroy();
+    };
     combined.addEventListener('abort', abort, { once: true });
-    request.on('error', error => { combined.removeEventListener('abort', abort); reject(error); });
+    request.on('error', error => finishReject(error));
     request.on('close', () => combined.removeEventListener('abort', abort));
     request.end(body);
   });

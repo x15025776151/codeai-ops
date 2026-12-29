@@ -7,9 +7,17 @@ import type { ResourceKindModule } from './types.js';
 export const dockerKind: ResourceKindModule<'docker'> = {
   kind: 'docker',
   publicKeys: ['id', 'kind', 'name', 'transport', 'host', 'port', 'scheme', 'socketPath', 'ssh', 'containers', 'logFiles', 'tlsServerName', 'caCert', 'environment'],
-  async validate(_project, resource, _secret, secrets, signal) {
+  requiresSecret: resource => Boolean(resource.ssh),
+  async validate(_project, resource, secret, secrets, signal) {
     const signalWithTimeout = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
-    const { connection, close } = await openDockerConnection(resource, secrets, signalWithTimeout);
+    const scopedSecrets = secret
+      ? {
+          get: async (id: string) => id === resource.id ? secret : secrets.get(id),
+          set: (id: string, value: string) => secrets.set(id, value),
+          delete: (id: string) => secrets.delete(id),
+        }
+      : secrets;
+    const { connection, close } = await openDockerConnection(resource, scopedSecrets, signalWithTimeout);
     try {
       const { version, apiVersion } = await validateDockerEndpoint(connection);
       return { status: 'available', detail: `Docker Engine ${version}（API ${apiVersion}）只读连接验证通过` };

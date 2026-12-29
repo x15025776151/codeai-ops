@@ -13,13 +13,12 @@ export const DEFAULT_ENVIRONMENT = 'default';
 /** 资源组名大小写不敏感：统一去空白并转小写后再存储与比较。 */
 export const normalizeEnvironmentName = (value: string) => value.trim().toLowerCase();
 const environmentName = z.string().trim().min(1).max(40).transform(normalizeEnvironmentName);
-const environmentKey = z.string().trim().min(1).max(40).transform(normalizeEnvironmentName);
 export const repositoryInput = z.object({
-  name, path: z.string().min(1).max(4096), description: z.string().trim().max(500).optional(), productionCommits: z.record(environmentKey, commitId).optional(),
+  name, path: z.string().min(1).max(4096), description: z.string().trim().max(500).optional(), productionCommits: z.record(environmentName, commitId).optional(),
 }).strict();
 export const repositoryUpdateInput = z.object({
   description: z.union([z.string().trim().max(500), z.literal('')]).optional(),
-  productionCommits: z.record(environmentKey, z.union([commitId, z.literal('')])).optional(),
+  productionCommits: z.record(environmentName, z.union([commitId, z.literal('')])).optional(),
   enabled: z.boolean().optional(),
 }).strict().refine(value => value.description !== undefined || value.productionCommits !== undefined || value.enabled !== undefined, { message: '至少修改描述、生产 commit 或启用状态一项' });
 export const projectInput = z.object({ name, repositories: z.array(repositoryInput).min(1).max(20) }).strict();
@@ -81,10 +80,11 @@ const k8sTarget = {
 const dockerContainerName = z.string().trim()
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/, '容器名称必须为合法 Docker 容器名')
   .refine(value => !value.includes('..'), '容器名称不能包含 ..');
+export const DOCKER_DEFAULT_SOCKET_PATH = '/var/run/docker.sock';
 const dockerSocketPath = z.string().trim().min(1).max(512)
   .refine(value => /^\/[A-Za-z0-9_./-]*$/.test(value) || /^\\\\\.\\pipe\\[A-Za-z0-9_.-]+$/.test(value), 'socket 路径必须为绝对路径或 Windows 命名管道')
   .refine(value => !value.split('/').includes('..'), 'socket 路径不能包含 ..')
-  .default('/var/run/docker.sock');
+  .default(DOCKER_DEFAULT_SOCKET_PATH);
 const dockerSshTarget = { host, port, username: name, fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/) };
 const dockerBase = {
   name,
@@ -108,6 +108,10 @@ const runtimeSchema = <P extends RuntimeProviderId>(provider: P, defaultBasePath
 }).strict();
 export const HTTP_METHODS = ['GET', 'POST'] as const;
 export type HttpMethod = typeof HTTP_METHODS[number];
+/** 统一 HTTP(S) 基础地址校验：只允许 http/https 协议，且禁止在 URL 中内嵌凭据。 */
+export const httpBaseUrl = (label: string, maxLength = 2000) => z.string().trim().url().max(maxLength)
+  .refine(value => /^https?:\/\//i.test(value), `${label}必须是 http 或 https`)
+  .refine(value => { try { const url = new URL(value); return !url.username && !url.password; } catch { return false; } }, `${label}不能包含凭据`);
 /** RFC 7230 头字段名（token）允许的字符，前后端共用同一规则。 */
 export const HTTP_HEADER_NAME_REGEX = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
 const httpHeadersSchema = z.record(z.string(), z.string().max(1000))
@@ -128,9 +132,7 @@ const httpResourceInput = z.object({
   kind: z.literal('http'),
   name,
   environment: environmentName.default(DEFAULT_ENVIRONMENT),
-  baseUrl: z.string().trim().url().max(2000)
-    .refine(value => /^https?:\/\//i.test(value), '接口地址必须是 http 或 https')
-    .refine(value => { try { const url = new URL(value); return !url.username && !url.password; } catch { return false; } }, '接口地址不能包含凭据'),
+  baseUrl: httpBaseUrl('接口地址'),
   auth: z.enum(['none', 'bearer', 'cookie', 'basic']).default('none'),
   headers: httpHeadersSchema.optional(),
   insecureTls: z.boolean().optional(),
@@ -145,9 +147,7 @@ const grafanaResourceInput = z.object({
   kind: z.literal('grafana'),
   name,
   environment: environmentName.default(DEFAULT_ENVIRONMENT),
-  baseUrl: z.string().trim().url().max(2000)
-    .refine(value => /^https?:\/\//i.test(value), 'Grafana 地址必须是 http 或 https')
-    .refine(value => { try { const url = new URL(value); return !url.username && !url.password; } catch { return false; } }, 'Grafana 地址不能包含凭据'),
+  baseUrl: httpBaseUrl('Grafana 地址'),
   auth: z.enum(['none', 'bearer', 'basic']).default('bearer'),
   orgId: z.number().int().min(1).max(1_000_000).optional(),
   allowedDashboards: z.array(grafanaUid).max(100).default([])
@@ -158,10 +158,6 @@ const grafanaResourceInput = z.object({
   insecureTls: z.boolean().optional(),
   caCert: z.string().trim().max(16384).optional(),
 }).strict();
-const nginxLogEntry = z.string().trim().min(1).max(300)
-  .refine(value => value.startsWith('/'), '日志路径必须以 / 开头')
-  .refine(value => !/[\s'"\\]/.test(value), '日志路径不能包含空白、引号或反斜杠')
-  .refine(value => !value.split('/').includes('..'), '日志路径不能包含 ..');
 const nginxPathPattern = z.string().trim().min(1).max(200)
   .refine(value => value.startsWith('/'), 'stub_status 路径必须以 / 开头')
   .refine(value => !/[?#\s\\]/.test(value), 'stub_status 路径不能包含 ?、#、空白或反斜杠');
@@ -169,13 +165,13 @@ const nginxResourceInput = z.object({
   kind: z.literal('nginx'),
   name,
   environment: environmentName.default(DEFAULT_ENVIRONMENT),
-  host: z.string().trim().min(1).max(253),
+  host,
   port: z.number().int().min(1).max(65535).default(22),
   username: z.string().trim().min(1).max(64),
   fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/),
   stubStatusPort: z.number().int().min(1).max(65535).optional(),
   stubStatusPath: nginxPathPattern.optional(),
-  logFiles: z.array(nginxLogEntry).max(20).default([]),
+  logFiles: z.array(logEntry).max(20).default([]),
   nginxBinary: z.string().trim().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/, 'nginx 二进制名不合法').default('nginx'),
 }).strict();
 const skywalkingResourceInput = z.object({
@@ -183,24 +179,26 @@ const skywalkingResourceInput = z.object({
   name,
   environment: environmentName.default(DEFAULT_ENVIRONMENT),
   /** OAP 地址（go / java agent 共用同一 GraphQL 查询入口）；不含凭据，凭据走 secret。 */
-  baseUrl: z.string().trim().url().max(2000)
-    .refine(value => /^https?:\/\//i.test(value), 'SkyWalking 地址必须是 http 或 https')
-    .refine(value => { try { const url = new URL(value); return !url.username && !url.password; } catch { return false; } }, 'SkyWalking 地址不能包含凭据'),
+  baseUrl: httpBaseUrl('SkyWalking 地址'),
   auth: z.enum(['none', 'bearer', 'basic']).default('none'),
   insecureTls: z.boolean().optional(),
   caCert: z.string().trim().max(16384).optional(),
 }).strict();
-export const resourceInput = z.union([
-  z.object({ kind: z.literal('ssh'), ...target, fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/), logs: z.array(logEntry).max(20).default([]), units: z.array(z.string().regex(/^[a-zA-Z0-9_.@:-]+\.service$/)).max(20).default([]) }).strict(),
-  z.object({ kind: z.literal('mysql'), ...sqlTarget }),
-  z.object({ kind: z.literal('postgresql'), ...postgresqlTarget }),
-  redisStandaloneInput,
-  redisClusterInput,
+const dockerInput = z.discriminatedUnion('transport', [dockerSocketInput, dockerTcpInput]);
+const runtimeInput = z.discriminatedUnion('provider', [
   runtimeSchema('go-pprof', runtimeDefaultBasePath('go-pprof')),
   runtimeSchema('vllm-metrics', runtimeDefaultBasePath('vllm-metrics')),
+]);
+export const sshFingerprintInput = z.object({ host, port: port.default(22) }).strict();
+export const resourceInput = z.union([
+  z.object({ kind: z.literal('ssh'), ...target, fingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/), logs: z.array(logEntry).max(20).default([]), units: z.array(z.string().regex(/^[a-zA-Z0-9_.@:-]+\.service$/)).max(20).default([]) }).strict(),
+  z.object({ kind: z.literal('mysql'), ...sqlTarget }).strict(),
+  z.object({ kind: z.literal('postgresql'), ...postgresqlTarget }).strict(),
+  redisStandaloneInput,
+  redisClusterInput,
+  runtimeInput,
   z.object({ kind: z.literal('kubernetes'), ...k8sTarget }).strict(),
-  dockerSocketInput,
-  dockerTcpInput,
+  dockerInput,
   httpResourceInput,
   grafanaResourceInput,
   nginxResourceInput,
@@ -270,7 +268,47 @@ export type AnalyzeInput = z.input<typeof analyzeInput>;
 export const HOST_READ_RECIPES = ['processes', 'sockets', 'disk', 'memory', 'load', 'sysinfo', 'systemd_status', 'journal', 'docker_ps', 'docker_stats', 'docker_logs', 'http_probe', 'list_logs', 'tail_log', 'grep_log', 'journal_grep', 'docker_grep_logs', 'npu_smi'] as const;
 export const NGINX_READ_RECIPES = ['config', 'stub_status', 'build', 'grep_access', 'grep_error'] as const;
 export const DATABASE_READ_SECTIONS = ['slow_queries', 'locks', 'activity', 'tables', 'indexes', 'transactions'] as const;
-export const toolInput = z.object({ operation: z.enum(TOOL_OPERATIONS), resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(), repoId: z.string().trim().min(1).max(120).describe('Repository id or unique repository name from inventory; omit when only one repository is configured').optional(), argument: z.string().max(2048).optional(), pathGlob: z.string().trim().max(300).describe('Optional path glob filter for repo_search (e.g. relay/**/*.go)').optional(), regex: z.boolean().describe('For repo_search: treat argument as an extended regular expression').optional(), contextLines: z.number().int().min(0).max(3).describe('For repo_search: context lines around each match (0-3, default 0)').optional(), direction: z.enum(['inbound', 'outbound', 'both']).describe('For repo_trace: call graph direction (default both)').optional(), depth: z.number().int().min(1).max(5).describe('For repo_trace: call chain depth 1-5 (default 2)').optional(), listDepth: z.number().int().min(1).max(3).describe('For repo_list: directory tree depth 1-3 (default 1)').optional(), aspect: z.enum(['overview', 'structure', 'file_tree', 'routes', 'hotspots', 'clusters']).describe('For repo_architecture: focused view (default overview)').optional(), method: z.enum(HTTP_METHODS).describe('For http_call: HTTP method; must be listed in the http resource allowedMethods').optional(), path: z.string().trim().max(1024).describe('For http_call: request path starting with / without query string; must match allowedPaths when configured').optional(), query: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number(), z.boolean()]))])).describe('For http_call: query parameters; array values repeat the key').optional(), body: z.record(z.string(), z.unknown()).describe('For http_call: JSON body (POST only)').optional(), dashboardUid: z.string().trim().max(120).describe('For grafana_read/grafana_query: dashboard uid from grafana_status').optional(), panelId: z.number().int().min(0).max(1_000_000).describe('For grafana_query: panel id from grafana_read; reuses that panel\'s configured query').optional(), datasourceUid: z.string().trim().max(120).describe('For grafana_query custom expression: concrete datasource uid').optional(), expr: z.string().trim().max(2048).describe('For grafana_query custom expression: PromQL expression; must not contain dashboard template variables').optional(), timeRangeMinutes: z.number().int().min(1).max(10_080).describe('For grafana_query or skywalking_* relative time: window length in minutes (default 60, max 10080)').optional(), offsetMinutes: z.number().int().min(0).max(10_080).describe('For grafana_query or skywalking_* relative time: how many minutes before now the window ends (default 0)').optional(), from: z.string().trim().max(64).describe('For grafana_query or skywalking_* absolute time: ISO-8601 start with explicit timezone, e.g. 2026-12-25T10:00:00Z').optional(), to: z.string().trim().max(64).describe('For grafana_query or skywalking_* absolute time: ISO-8601 end with explicit timezone; mutually exclusive with offsetMinutes/timeRangeMinutes').optional(), layer: z.string().trim().min(1).max(60).describe('For skywalking_status/skywalking_traces: OAP service layer (default GENERAL)').optional(), serviceId: z.string().trim().min(1).max(200).describe('For skywalking_traces: service id from skywalking_status').optional(), serviceName: z.string().trim().min(1).max(200).describe('For skywalking_metrics: service name from skywalking_status').optional(), instanceName: z.string().trim().min(1).max(200).describe('For skywalking_metrics: optional service instance name').optional(), endpointName: z.string().trim().min(1).max(300).describe('For skywalking_metrics: optional endpoint name (mutually exclusive with instanceName)').optional(), metricName: z.string().trim().min(1).max(120).describe('For skywalking_metrics: OAP metric name such as service_resp_time').optional(), traceId: z.string().trim().min(1).max(120).describe('For skywalking_trace: trace id from skywalking_traces').optional(), evidenceId: z.string().trim().min(1).max(120).describe('For evidence_read: evidence id returned by a previous collect or analyze call').optional(), offset: z.number().int().min(0).max(1_000_000).describe('For evidence_read: row offset (default 0); page size is 200').optional(), columns: z.array(z.string().trim().min(1).max(200)).max(64).describe('For evidence_read: optional column selection by name').optional(), skillId: z.string().trim().min(1).max(120).describe('For skill_read: skill id or unique skill name from the skills catalog').optional() }).strict();
+export const toolInput = z.object({
+  operation: z.enum(TOOL_OPERATIONS),
+  resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(),
+  repoId: z.string().trim().min(1).max(120).describe('Repository id or unique repository name from inventory; omit when only one repository is configured').optional(),
+  argument: z.string().max(2048).optional(),
+  // repository
+  pathGlob: z.string().trim().max(300).describe('Optional path glob filter for repo_search (e.g. relay/**/*.go)').optional(),
+  regex: z.boolean().describe('For repo_search: treat argument as an extended regular expression').optional(),
+  contextLines: z.number().int().min(0).max(3).describe('For repo_search: context lines around each match (0-3, default 0)').optional(),
+  direction: z.enum(['inbound', 'outbound', 'both']).describe('For repo_trace: call graph direction (default both)').optional(),
+  depth: z.number().int().min(1).max(5).describe('For repo_trace: call chain depth 1-5 (default 2)').optional(),
+  listDepth: z.number().int().min(1).max(3).describe('For repo_list: directory tree depth 1-3 (default 1)').optional(),
+  aspect: z.enum(['overview', 'structure', 'file_tree', 'routes', 'hotspots', 'clusters']).describe('For repo_architecture: focused view (default overview)').optional(),
+  // http
+  method: z.enum(HTTP_METHODS).describe('For http_call: HTTP method; must be listed in the http resource allowedMethods').optional(),
+  path: z.string().trim().max(1024).describe('For http_call: request path starting with / without query string; must match allowedPaths when configured').optional(),
+  query: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number(), z.boolean()]))])).describe('For http_call: query parameters; array values repeat the key').optional(),
+  body: z.record(z.string(), z.unknown()).describe('For http_call: JSON body (POST only)').optional(),
+  // grafana & shared time range
+  dashboardUid: z.string().trim().max(120).describe('For grafana_read/grafana_query: dashboard uid from grafana_status').optional(),
+  panelId: z.number().int().min(0).max(1_000_000).describe('For grafana_query: panel id from grafana_read; reuses that panel\'s configured query').optional(),
+  datasourceUid: z.string().trim().max(120).describe('For grafana_query custom expression: concrete datasource uid').optional(),
+  expr: z.string().trim().max(2048).describe('For grafana_query custom expression: PromQL expression; must not contain dashboard template variables').optional(),
+  timeRangeMinutes: z.number().int().min(1).max(10_080).describe('For grafana_query or skywalking_* relative time: window length in minutes (default 60, max 10080)').optional(),
+  offsetMinutes: z.number().int().min(0).max(10_080).describe('For grafana_query or skywalking_* relative time: how many minutes before now the window ends (default 0)').optional(),
+  from: z.string().trim().max(64).describe('For grafana_query or skywalking_* absolute time: ISO-8601 start with explicit timezone, e.g. 2026-12-25T10:00:00Z').optional(),
+  to: z.string().trim().max(64).describe('For grafana_query or skywalking_* absolute time: ISO-8601 end with explicit timezone; mutually exclusive with offsetMinutes/timeRangeMinutes').optional(),
+  // skywalking
+  layer: z.string().trim().min(1).max(60).describe('For skywalking_status: OAP service layer (default GENERAL)').optional(),
+  serviceId: z.string().trim().min(1).max(200).describe('For skywalking_traces: service id from skywalking_status').optional(),
+  serviceName: z.string().trim().min(1).max(200).describe('For skywalking_metrics: service name from skywalking_status').optional(),
+  instanceName: z.string().trim().min(1).max(200).describe('For skywalking_metrics: optional service instance name').optional(),
+  endpointName: z.string().trim().min(1).max(300).describe('For skywalking_metrics: optional endpoint name (mutually exclusive with instanceName)').optional(),
+  metricName: z.string().trim().min(1).max(120).describe('For skywalking_metrics: OAP metric name such as service_resp_time').optional(),
+  traceId: z.string().trim().min(1).max(120).describe('For skywalking_trace: trace id from skywalking_traces').optional(),
+  // host-local tools
+  evidenceId: z.string().trim().min(1).max(120).describe('For evidence_read: evidence id returned by a previous collect or analyze call').optional(),
+  offset: z.number().int().min(0).max(1_000_000).describe('For evidence_read: row offset (default 0); page size is 200').optional(),
+  columns: z.array(z.string().trim().min(1).max(200)).max(64).describe('For evidence_read: optional column selection by name').optional(),
+  skillId: z.string().trim().min(1).max(120).describe('For skill_read: skill id or unique skill name from the skills catalog').optional(),
+}).strict();
 /** 结构化输出的字段定义（zod 单一源），reportSchema 与其严格版输出契约共用。 */
 const findingFields = { title: z.string().max(200), cause: z.string().max(1800), confidence: z.enum(['low', 'medium', 'high']), evidenceIds: z.array(z.uuid()).max(24) };
 const findingOutputSchema = z.object(findingFields);
@@ -367,7 +405,7 @@ export type Evaluation = {
   metrics?: EvalMetrics;
   judge?: EvalJudge;
 };
-export type Run = { id: string; projectId: string; symptom: string; engine: string; mode?: RunMode; environment?: string; scenarioId?: string; evaluation?: Evaluation; createdAt: string; status: RunStatus; events: DiagnosticEvent[]; turns?: ConversationTurn[] };
+export type Run = { id: string; projectId: string; symptom: string; engine: AgentEngineId; mode?: RunMode; environment?: string; scenarioId?: string; evaluation?: Evaluation; createdAt: string; status: RunStatus; events: DiagnosticEvent[]; turns?: ConversationTurn[] };
 export type RunSummary = Omit<Run, 'events'> & { eventCount: number; usage: UsageTotals };
 export type CbmTaskSnapshot = { state: 'running' | 'success' | 'error'; startedAt: string; finishedAt?: string; message?: string };
 export type CbmStatus = { available: boolean; source?: 'env' | 'bundled' | 'path'; indexed: boolean; nodeCount?: number; edgeCount?: number; task?: CbmTaskSnapshot; message?: string };

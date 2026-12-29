@@ -73,8 +73,9 @@ async function listFiles(root: string, rel = ''): Promise<Map<string, number>> {
   return result;
 }
 
-/** 复制数据目录到新位置并按相对路径 + 大小校验；失败时清理新目录、不动旧目录。 */
+/** 复制数据目录到新位置并按相对路径 + 大小校验；失败时仅清理本次写入的内容、不误删用户预先存在的空目录。 */
 export async function copyAndVerify(from: string, to: string): Promise<number> {
+  const existedBefore = await stat(to).then(entry => entry.isDirectory(), () => false);
   try {
     await mkdir(to, { recursive: true, mode: 0o700 });
     await cp(from, to, { recursive: true, filter: src => !(path.dirname(src) === from && path.basename(src) === 'location.json') });
@@ -83,7 +84,12 @@ export async function copyAndVerify(from: string, to: string): Promise<number> {
     if (source.size !== copied.size || ![...source].every(([rel, size]) => copied.get(rel) === size)) throw new Error('迁移校验失败：新目录内容与源数据不一致');
     return source.size;
   } catch (error) {
-    await rm(to, { recursive: true, force: true }).catch(() => undefined);
+    if (existedBefore) {
+      const entries = await readdir(to).catch(() => []);
+      for (const name of entries) await rm(path.join(to, name), { recursive: true, force: true }).catch(() => undefined);
+    } else {
+      await rm(to, { recursive: true, force: true }).catch(() => undefined);
+    }
     throw error;
   }
 }

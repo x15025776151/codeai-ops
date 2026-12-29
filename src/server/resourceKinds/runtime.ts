@@ -7,6 +7,7 @@ import type { ResourceKindModule } from './types.js';
 export const runtimeKind: ResourceKindModule<'runtime'> = {
   kind: 'runtime',
   publicKeys: ['id', 'kind', 'name', 'host', 'port', 'username', 'provider', 'scheme', 'basePath', 'auth', 'via', 'environment'],
+  requiresSecret: resource => resource.auth !== 'none',
   async validate(project, resource, secret, secrets, signal) {
     const signalWithTimeout = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
     const connection = await openResourceConnection(project, resource, secrets, signalWithTimeout);

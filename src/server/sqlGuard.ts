@@ -6,9 +6,9 @@ const KEYWORDS: Record<SqlDialect, readonly string[]> = {
   postgresql: ['SELECT', 'WITH', 'SHOW', 'EXPLAIN'],
 };
 const PLAIN_READ = new Set(['SHOW', 'DESC', 'DESCRIBE']);
-const WRITE_KEYWORD = /\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|DROP|ALTER|CREATE|REPLACE|GRANT|REVOKE|CALL|DO|COPY|VACUUM|REINDEX|RENAME|IMPORT|OUTFILE|DUMPFILE)\b/i;
-const LOCK_CLAUSE = /\bFOR\s+(UPDATE|SHARE)\b|\bLOCK\s+IN\s+SHARE\s+MODE\b/i;
-const DANGEROUS_FUNCTION = /\b(pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_switch_wal|pg_create_restore_point|pg_drop_replication_slot|pg_create_physical_replication_slot|pg_create_logical_replication_slot|pg_promote|pg_backup_start|pg_backup_stop|dblink_exec|lo_import|lo_export|pg_read_file|pg_read_binary_file|pg_ls_dir)\s*\(/i;
+const WRITE_KEYWORD = /\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|DROP|ALTER|CREATE|REPLACE|GRANT|REVOKE|CALL|DO|COPY|VACUUM|REINDEX|RENAME|IMPORT|OUTFILE|DUMPFILE)\b|\bSELECT\b[\s\S]*?\bINTO\b/i;
+const LOCK_CLAUSE = /\bFOR\s+(NO\s+KEY\s+UPDATE|KEY\s+SHARE|UPDATE|SHARE)\b|\bLOCK\s+IN\s+SHARE\s+MODE\b/i;
+const DANGEROUS_FUNCTION = /\b(pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_switch_wal|pg_create_restore_point|pg_drop_replication_slot|pg_create_physical_replication_slot|pg_create_logical_replication_slot|pg_promote|pg_backup_start|pg_backup_stop|pg_advisory_lock|pg_advisory_lock_shared|pg_try_advisory_lock|pg_try_advisory_lock_shared|pg_advisory_xact_lock|pg_advisory_xact_lock_shared|pg_try_advisory_xact_lock|pg_try_advisory_xact_lock_shared|pg_advisory_unlock|pg_advisory_unlock_all|dblink_exec|lo_import|lo_export|pg_read_file|pg_read_binary_file|pg_stat_file|pg_ls_dir|pg_ls_logdir|pg_ls_waldir|pg_ls_tmpdir|pg_ls_archive_statusdir)\s*\(/i;
 const MYSQL_DANGEROUS_FUNCTION = /\bLOAD_FILE\s*\(/i;
 
 export function guardReadOnlySql(source: string, dialect: SqlDialect): string {

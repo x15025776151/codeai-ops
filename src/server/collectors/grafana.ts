@@ -1,5 +1,6 @@
 import type { Resource, ResultTable, ToolInput } from '../../shared/contracts.js';
 import { httpAuthHeaders, httpRequest } from '../httpClient.js';
+import { resolveTimeRange } from '../timeRange.js';
 import type { Collector } from './types.js';
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -8,7 +9,6 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_POINTS_PER_SERIES = 200;
 const MAX_SERIES = 20;
 const SEARCH_LIMIT = 100;
-const MAX_SPAN_MINUTES = 10_080;
 const INTERVAL_MS = 15_000;
 
 type GrafanaResource = Extract<Resource, { kind: 'grafana' }>;
@@ -21,7 +21,6 @@ type ExpressionField = 'expr' | 'rawSql' | 'query';
 const EXPRESSION_FIELDS: readonly ExpressionField[] = ['expr', 'rawSql', 'query'];
 /** 看板模板变量由前端插值，/api/ds/query 不代入；$__ 开头的内置宏由数据源自行处理，不算变量。 */
 const TEMPLATE_VARIABLE = /\$\{?([a-zA-Z_][a-zA-Z0-9_]*)\}?|\[\[([a-zA-Z_][a-zA-Z0-9_]*)\]\]/g;
-const EXPLICIT_TIMEZONE = /([zZ]|[+-]\d{2}:\d{2})$/;
 
 function grafanaUrl(baseUrl: string, path: string): URL {
   const base = new URL(baseUrl);
@@ -101,25 +100,8 @@ export function findTemplateVariables(targets: Array<Record<string, unknown>>): 
 }
 
 /** 相对（offsetMinutes + timeRangeMinutes）与绝对（from + to）互斥；绝对时间必须带时区，跨度上限 7 天。 */
-export function resolveRange(input: ToolInput): { from: number; to: number; mode: 'relative' | 'absolute' } {
-  const absolute = input.from !== undefined || input.to !== undefined;
-  const relative = input.offsetMinutes !== undefined || input.timeRangeMinutes !== undefined;
-  if (absolute && relative) throw new Error('grafana_query 的时间范围不能同时使用 from/to 与 offsetMinutes/timeRangeMinutes');
-  if (absolute) {
-    if (input.from === undefined || input.to === undefined) throw new Error('grafana_query 使用绝对时间时必须同时提供 from 与 to');
-    if (!EXPLICIT_TIMEZONE.test(input.from) || !EXPLICIT_TIMEZONE.test(input.to)) {
-      throw new Error('from 与 to 必须带显式时区（例如 2026-12-25T10:00:00Z 或 2026-12-25T18:00:00+08:00）');
-    }
-    const from = Date.parse(input.from);
-    const to = Date.parse(input.to);
-    if (Number.isNaN(from) || Number.isNaN(to)) throw new Error('from 或 to 不是合法的 ISO-8601 时间');
-    if (to <= from) throw new Error('to 必须晚于 from');
-    if (from > Date.now()) throw new Error('from 不能晚于当前时间');
-    if (to - from > MAX_SPAN_MINUTES * 60_000) throw new Error(`时间跨度超过 ${MAX_SPAN_MINUTES} 分钟（7 天）上限`);
-    return { from, to, mode: 'absolute' };
-  }
-  const to = Date.now() - (input.offsetMinutes ?? 0) * 60_000;
-  return { from: to - (input.timeRangeMinutes ?? 60) * 60_000, to, mode: 'relative' };
+export function resolveRange(input: ToolInput) {
+  return resolveTimeRange(input, 'grafana_query ');
 }
 
 /** row 面板把子面板放在 panels 里，展开成扁平列表。 */
@@ -136,9 +118,10 @@ function assertDashboardAllowed(resource: GrafanaResource, uid: string) {
 /** `*` 表示不校验具体 uid；列表为空表示未授权自写查询。 */
 function assertDatasourceAllowed(resource: GrafanaResource, uid: string | undefined) {
   if (!resource.allowedDatasources.length) throw new Error('该 Grafana 资源未授权自写查询，只能提供 dashboardUid + panelId 复用面板已有查询');
+  if (!uid) throw new Error('grafana_query 自写查询需要提供具体的 datasourceUid');
   if (resource.allowedDatasources.includes('*')) return;
-  if (!uid || !resource.allowedDatasources.includes(uid)) {
-    throw new Error(`数据源 ${uid ?? '(未提供)'} 不在允许列表内（允许：${resource.allowedDatasources.join(', ')}）`);
+  if (!resource.allowedDatasources.includes(uid)) {
+    throw new Error(`数据源 ${uid} 不在允许列表内（允许：${resource.allowedDatasources.join(', ')}）`);
   }
 }
 
@@ -198,7 +181,12 @@ export const grafanaCollector: Collector = {
       const panel = flattenPanels(payload.dashboard?.panels).find(entry => entry.id === input.panelId);
       if (!panel) throw new Error(`看板 ${uid} 中没有 id 为 ${input.panelId} 的面板（先调用 grafana_read 查看面板清单）`);
       if (!panel.targets?.length) throw new Error(`面板 ${input.panelId} 没有配置查询表达式`);
-      queries = panel.targets.map(target => ({ ...target, intervalMs: INTERVAL_MS, maxDataPoints: MAX_POINTS_PER_SERIES }));
+      queries = panel.targets.map(target => ({
+        ...(panel.datasource && target.datasource === undefined ? { datasource: panel.datasource } : {}),
+        ...target,
+        intervalMs: INTERVAL_MS,
+        maxDataPoints: MAX_POINTS_PER_SERIES,
+      }));
       context = { dashboard: payload.dashboard?.title ?? uid, panel: { id: panel.id, title: panel.title, type: panel.type } };
     } else {
       if (!input.expr) throw new Error('grafana_query 需要提供 panelId（复用面板查询）或 expr（自写 PromQL）');

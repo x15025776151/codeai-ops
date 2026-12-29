@@ -1,22 +1,12 @@
-import { Activity, BarChart3, CircleDot, Database, FolderGit2, Globe, Network, Plus, Server, Share2, TerminalSquare, X } from 'lucide-react';
+import { FolderGit2, Plus, Server, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { AgentEngineId, Resource, Run } from '../../shared/contracts.js';
+import type { AgentEngineId, Run } from '../../shared/contracts.js';
+import { formatResourceEndpoint, renderResourceIcon } from '../resourceKinds.js';
 import type { OpsState } from '../useOpsApp.js';
 import { modeName, modeVariant } from '../modeCopy.js';
 import { formatTokens } from '../trace.js';
 import { Pager } from './Pager.js';
 import { btnSecondary, card, eyebrow, hint, input, sectionTitle } from '../styles.js';
-
-function resourceIcon(kind: Resource['kind']) {
-  if (kind === 'ssh') return <TerminalSquare size={13} />;
-  if (kind === 'redis') return <CircleDot size={13} />;
-  if (kind === 'runtime') return <Activity size={13} />;
-  if (kind === 'http') return <Globe size={13} />;
-  if (kind === 'nginx') return <Network size={13} />;
-  if (kind === 'grafana') return <BarChart3 size={13} />;
-  if (kind === 'skywalking') return <Share2 size={13} />;
-  return <Database size={13} />;
-}
 
 export function ContextSidebar({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
@@ -50,8 +40,7 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
           value={ops.selected}
           onChange={event => {
             ops.setSelected(event.target.value);
-            ops.setRun(undefined);
-            ops.setEvents([]);
+            ops.newConversation();
           }}
         >
           <option value="">{t('ops.context.selectProjectPlaceholder')}</option>
@@ -196,14 +185,12 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
           {ops.environmentResources.length ? ops.environmentResources.map(resource => (
             <div key={resource.id} className="flex items-center gap-2.5 border-b border-slate-100 py-2 last:border-b-0 dark:border-slate-700/40">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-500 dark:bg-obsidian-700 dark:text-slate-300">
-                {resourceIcon(resource.kind)}
+                {renderResourceIcon(resource.kind)}
               </span>
               <div className="min-w-0">
                 <b className="block truncate text-xs font-medium text-slate-700 dark:text-slate-200">{resource.name}</b>
                 <small className="block truncate font-mono text-[9px] text-slate-400 dark:text-slate-500">
-                  {resource.kind.toUpperCase()} · {resource.environment ?? 'default'} · {resource.kind === 'redis' && resource.mode === 'cluster'
-                    ? `${t('ops.environments.redisClusterTag')} · ${resource.seeds[0].host}:${resource.seeds[0].port}${resource.seeds.length > 1 ? ` +${resource.seeds.length - 1}` : ''}`
-                    : (resource.kind === 'docker' && resource.transport === 'socket') ? resource.socketPath : resource.kind === 'http' ? resource.baseUrl : 'host' in resource ? `${resource.host}:${resource.port}` : ''} · {t('ops.common.verified')}
+                  {resource.kind.toUpperCase()} · {resource.environment ?? 'default'} · {formatResourceEndpoint(resource, t)} · {t('ops.common.verified')}
                 </small>
               </div>
             </div>

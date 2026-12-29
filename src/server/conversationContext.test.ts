@@ -8,7 +8,7 @@ const report = (overrides: Partial<Report> = {}): Report => ({
   gaps: ['待确认影响范围'], nextSteps: ['检查连接泄漏'], changeDrafts: [], ...overrides,
 });
 const createRun = (turns: ConversationTurn[] = [], events: Run['events'] = []): Run => ({
-  id: 'r', projectId: 'p', engine: 'test', symptom: '订单接口超时', createdAt: '2026-01-01T00:00:00.000Z', status: 'completed', events, turns,
+  id: 'r', projectId: 'p', engine: 'codeai', symptom: '订单接口超时', createdAt: '2026-01-01T00:00:00.000Z', status: 'completed', events, turns,
 });
 const turn = (id: string, role: ConversationTurn['role'], at: string, extra: Partial<ConversationTurn> = {}): ConversationTurn => ({ id, role, content: id, at, ...extra });
 

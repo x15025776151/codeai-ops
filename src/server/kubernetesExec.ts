@@ -4,7 +4,7 @@ import https from 'node:https';
 import type { Duplex } from 'node:stream';
 import type { K8sApiType } from '../shared/kubernetes.js';
 import {
-  containerLogScript, EXEC_OUTPUT_LIMIT, LIST_MARKER, resolveContainerLogPath, validateGrepPattern,
+  containerLogScript, createListMarker, EXEC_OUTPUT_LIMIT, LIST_MARKER, resolveContainerLogPath, validateGrepPattern,
   type ContainerLogResult, type ContainerLogTarget,
 } from './containerLogScript.js';
 
@@ -128,10 +128,11 @@ export function readContainerLogFile(
   }
   conn.signal.throwIfAborted();
 
+  const marker = createListMarker();
   const query = new URLSearchParams();
   query.append('command', '/bin/sh');
   query.append('command', '-c');
-  query.append('command', containerLogScript(resolved.entry, resolved.listing, mode));
+  query.append('command', containerLogScript(resolved.entry, resolved.listing, mode, marker));
   query.append('command', 'sh');
   query.append('command', resolved.scriptPath);
   if (pattern !== undefined) query.append('command', pattern);
@@ -178,8 +179,8 @@ export function readContainerLogFile(
         return;
       }
       if (!stdout && stderr) { fail(new Error(stderr.trim())); return; }
-      if (stdout.startsWith(`${LIST_MARKER}\n`) || stdout.trim() === LIST_MARKER) {
-        const files = stdout.slice(stdout.indexOf(LIST_MARKER) + LIST_MARKER.length).split('\n').map(line => line.trim()).filter(Boolean);
+      if (stdout.startsWith(`${marker}\n`) || stdout.trim() === marker) {
+        const files = stdout.slice(stdout.indexOf(marker) + marker.length).split('\n').map(line => line.trim()).filter(Boolean);
         finish(() => resolve({ kind: 'files', files }));
         return;
       }

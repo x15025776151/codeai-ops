@@ -1,10 +1,9 @@
-import type { DiagnosticEvent, ToolInput } from '../shared/contracts.js';
+import type { DiagnosticEvent, EvidenceOperation } from '../shared/contracts.js';
 
-export type TraceCategory = 'repo' | 'host' | 'database' | 'redis' | 'runtime' | 'k8s' | 'docker' | 'http' | 'grafana' | 'skywalking' | 'other';
+export type TraceCategory = 'repo' | 'host' | 'database' | 'redis' | 'runtime' | 'k8s' | 'docker' | 'http' | 'nginx' | 'grafana' | 'skywalking' | 'other';
 export type TraceStatus = 'running' | 'done' | 'error' | 'interrupted';
-type Operation = ToolInput['operation'];
 
-export const OPERATION_META: Record<Operation, { label: string; category: TraceCategory; short: string }> = {
+export const OPERATION_META: Record<EvidenceOperation, { label: string; category: TraceCategory; short: string }> = {
   inventory: { label: '读取仓库与环境清单', category: 'repo', short: 'LIST' },
   repo_list: { label: '列出仓库目录', category: 'repo', short: 'LIST' },
   repo_search: { label: '搜索仓库代码', category: 'repo', short: 'SEARCH' },
@@ -17,6 +16,8 @@ export const OPERATION_META: Record<Operation, { label: string; category: TraceC
   repo_trace: { label: '追踪调用链', category: 'repo', short: 'TRACE' },
   repo_architecture: { label: '查看代码架构', category: 'repo', short: 'ARCH' },
   skill_read: { label: '读取排查手册', category: 'other', short: 'SKILL' },
+  evidence_read: { label: '分页读取结果表', category: 'other', short: 'TABLE' },
+  analyze: { label: '分析结构化数据', category: 'other', short: 'ANALYZE' },
   host_status: { label: '读取主机状态', category: 'host', short: 'STATUS' },
   host_read: { label: '读取主机信息', category: 'host', short: 'HOST' },
   log_tail: { label: '读取日志', category: 'host', short: 'LOG' },
@@ -34,6 +35,8 @@ export const OPERATION_META: Record<Operation, { label: string; category: TraceC
   docker_read: { label: '读取 Docker 资源', category: 'docker', short: 'DOCKER' },
   http_doc: { label: '读取 HTTP 接口文档', category: 'http', short: 'DOC' },
   http_call: { label: '调用 HTTP 接口', category: 'http', short: 'HTTP' },
+  nginx_status: { label: '读取 Nginx 状态', category: 'nginx', short: 'NGINX' },
+  nginx_read: { label: '读取 Nginx 配置与日志', category: 'nginx', short: 'NGINX' },
   grafana_status: { label: '列出 Grafana 看板', category: 'grafana', short: 'GRAF' },
   grafana_read: { label: '读取看板面板定义', category: 'grafana', short: 'GRAF' },
   grafana_query: { label: '查询 Grafana 面板数据', category: 'grafana', short: 'GRAF' },
@@ -41,7 +44,7 @@ export const OPERATION_META: Record<Operation, { label: string; category: TraceC
   skywalking_metrics: { label: '查询 SkyWalking 指标', category: 'skywalking', short: 'SWKM' },
   skywalking_traces: { label: '查询 SkyWalking 链路', category: 'skywalking', short: 'SWKT' },
   skywalking_trace: { label: '读取 SkyWalking 链路详情', category: 'skywalking', short: 'SWKD' },
-} as Record<Operation, { label: string; category: TraceCategory; short: string }>;
+};
 
 export function operationMeta(operation: string) {
   return (OPERATION_META as Record<string, { label: string; category: TraceCategory; short: string }>)[operation] ?? { label: `${operation} 采集`, category: 'other' as TraceCategory, short: 'ERR' };

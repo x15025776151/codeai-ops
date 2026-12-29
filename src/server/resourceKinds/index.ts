@@ -38,6 +38,11 @@ export function publicResource(resource: Resource) {
   return view;
 }
 
+export function resourceRequiresSecret(resource: Resource): boolean {
+  const check = resourceKind(resource.kind).requiresSecret as ResourceKindModule['requiresSecret'];
+  return check ? check(resource as ResourceOf<Resource['kind']>) : true;
+}
+
 export function validateResource(project: Project, resource: Resource, secret: string, secrets: SecretStore, signal: AbortSignal): Promise<ResourceValidation> {
   const validate = resourceKind(resource.kind).validate as ResourceKindModule['validate'];
   return validate(project, resource as ResourceOf<Resource['kind']>, secret, secrets, signal);

@@ -1,9 +1,44 @@
 import { z } from 'zod';
-import type { ProjectSkill } from './contracts.js';
+import { PROJECT_KNOWLEDGE_MAX, projectSkillInput, SKILLS_MAX } from './contracts.js';
+import { modelProtocol, type ModelProtocol } from './modelConfig.js';
 
 export const ENV_BUNDLE_FORMAT = 'codeai-ops-env';
 export const ENV_BUNDLE_VERSION = 1;
 export const MODEL_SECRET_ID = 'ops-prototype:model-api-key';
+
+const repositoryBundleSchema = z.object({
+  id: z.string().min(1).max(120),
+  name: z.string().min(1).max(120),
+  path: z.string().min(1).max(4096),
+  description: z.string().max(500).optional(),
+  productionCommits: z.record(z.string().min(1).max(40), z.string().regex(/^[0-9a-fA-F]{7,40}$/)).optional(),
+  productionCommit: z.string().regex(/^[0-9a-fA-F]{7,40}$/).optional(),
+  enabled: z.boolean().optional(),
+});
+
+export const envBundleSchema = z.object({
+  format: z.literal(ENV_BUNDLE_FORMAT),
+  version: z.literal(ENV_BUNDLE_VERSION),
+  exportedAt: z.string(),
+  projects: z.array(z.object({
+    id: z.string().min(1).max(120),
+    name: z.string().min(1).max(120),
+    repositories: z.array(repositoryBundleSchema),
+    resources: z.array(z.record(z.string(), z.unknown())),
+    knowledge: z.string().max(PROJECT_KNOWLEDGE_MAX).optional(),
+    skills: z.array(projectSkillInput.extend({ id: z.string().min(1).max(120) })).max(SKILLS_MAX).optional(),
+  })),
+  modelConfig: z.object({
+    provider: z.string().min(1).max(120),
+    protocol: modelProtocol.optional(),
+    baseUrl: z.string().min(1).max(500),
+    model: z.string().min(1).max(180),
+    contextWindow: z.number().int().positive().optional(),
+  }).optional(),
+  secrets: z.object({ encrypted: z.literal(true), data: z.string().min(1) }).optional(),
+});
+
+export type EnvBundle = z.infer<typeof envBundleSchema>;
 
 export const envExportInput = z.object({
   projectIds: z.array(z.string().min(1).max(120)).min(1).max(200).optional(),
@@ -27,22 +62,6 @@ export const envImportInput = z.object({
 export type EnvExportInput = z.infer<typeof envExportInput>;
 export type EnvImportInput = z.infer<typeof envImportInput>;
 
-export type EnvBundle = {
-  format: typeof ENV_BUNDLE_FORMAT;
-  version: typeof ENV_BUNDLE_VERSION;
-  exportedAt: string;
-  projects: Array<{
-    id: string;
-    name: string;
-    repositories: Array<{ id: string; name: string; path: string; description?: string; productionCommits?: Record<string, string>; productionCommit?: string; enabled?: boolean }>;
-    resources: Array<Record<string, unknown>>;
-    knowledge?: string;
-    skills?: ProjectSkill[];
-  }>;
-  modelConfig?: { provider: string; protocol?: 'anthropic-messages' | 'openai-chat'; baseUrl: string; model: string; contextWindow?: number };
-  secrets?: { encrypted: true; data: string };
-};
-
 export type EnvImportSummary = {
   projects: Array<{
     id: string;
@@ -50,7 +69,7 @@ export type EnvImportSummary = {
     repositories: Array<{ id: string; name: string; path: string; exists: boolean }>;
     resourceCount: number;
   }>;
-  modelConfig?: { provider: string; protocol?: 'anthropic-messages' | 'openai-chat'; baseUrl: string; model: string; contextWindow?: number };
+  modelConfig?: { provider: string; protocol?: ModelProtocol; baseUrl: string; model: string; contextWindow?: number };
   secrets: { included: boolean; decryptedOk: boolean };
 };
 

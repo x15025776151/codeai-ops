@@ -1,10 +1,11 @@
 import { Check, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { ModelMessageKey } from '../hooks/useModelSettings.js';
 import type { OpsState } from '../useOpsApp.js';
 import { formatContextWindow } from '../../shared/modelConfig.js';
 import { btnPrimary, btnSecondary, card, eyebrow, hint, input, label } from '../styles.js';
 
-const MESSAGE_KEYS: Record<string, string> = {
+const MESSAGE_KEYS: Record<ModelMessageKey, string> = {
   saving: 'ops.model.saving',
   saved: 'ops.model.saved',
   testing: 'ops.model.testing',
@@ -17,8 +18,10 @@ export function ModelSettingsPage({ ops }: { ops: OpsState }) {
   const sourceKey = ops.modelConfig.source === 'prototype'
     ? 'ops.model.sourcePrototype'
     : ops.modelConfig.source === 'claude-settings' ? 'ops.model.sourceClaude' : 'ops.model.sourceMissing';
-  const messageKey = MESSAGE_KEYS[ops.modelMessage];
-  const message = messageKey ? t(messageKey) : ops.modelMessage;
+  const message = !ops.modelMessage ? ''
+    : ops.modelMessage.kind === 'status' ? t(MESSAGE_KEYS[ops.modelMessage.key])
+      : ops.modelMessage.kind === 'detail' ? ops.modelMessage.text
+        : ops.modelMessage.message;
   const editingProfile = ops.modelProfiles.find(profile => profile.id === ops.editingProfileId);
   const protocolLabel = (protocol: string) => protocol === 'openai-chat' ? t('ops.model.protocolOpenai') : t('ops.model.protocolAnthropic');
 

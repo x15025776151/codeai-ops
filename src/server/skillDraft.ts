@@ -1,6 +1,7 @@
 import type { DiagnosticEvent, Project, Report, Run, SkillDraft } from '../shared/contracts.js';
 import { projectSkillInput, TOOL_OPERATIONS } from '../shared/contracts.js';
 import { excerpt } from './redaction.js';
+import { parseReportJson } from './reportJson.js';
 
 export type SkillDraftComplete = (system: string, user: string) => Promise<string>;
 
@@ -65,10 +66,9 @@ export function buildSkillDraftPrompt(run: Run, project: Pick<Project, 'name' | 
 
 /** 从模型输出中提取 JSON 并走 projectSkillInput 校验（容错 markdown fence 与前后文本）。 */
 export function parseSkillDraft(raw: string): SkillDraft {
-  const start = raw.indexOf('{');
-  const end = raw.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('模型未返回 JSON 草稿');
-  const parsed = JSON.parse(raw.slice(start, end + 1)) as { name?: unknown; description?: unknown; content?: unknown };
+  let parsed: { name?: unknown; description?: unknown; content?: unknown };
+  try { parsed = parseReportJson(raw) as { name?: unknown; description?: unknown; content?: unknown }; }
+  catch { throw new Error('模型未返回 JSON 草稿'); }
   const result = projectSkillInput.safeParse({ name: parsed.name, description: parsed.description, content: parsed.content });
   if (!result.success) throw new Error(result.error.issues.map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; '));
   return result.data;

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, chmod, mkdir, realpath, stat, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +31,8 @@ let bundledExtraction: { dataDir: string; promise: Promise<string | undefined> }
 /** 由装配根注入数据目录根路径；CBM 索引库落在 `<数据目录>/codebase-memory`，内嵌二进制释放到 `<数据目录>/runtime`。 */
 export function configureCbmDataDir(getter: () => string) {
   cbmDataDir = getter;
+  tasks.clear();
+  bundledExtraction = undefined;
 }
 
 async function executable(file: string) {
@@ -92,19 +95,29 @@ async function bundledBinary(): Promise<string | undefined> {
   const dataDir = cbmDataDir();
   if (bundledExtraction?.dataDir !== dataDir) {
     const target = path.join(dataDir, 'runtime', BINARY);
+    const digestPath = `${target}.sha256`;
     bundledExtraction = {
       dataDir,
       promise: (async () => {
-        try {
-          const info = await stat(target);
-          if (info.isFile() && info.size > 0) return target;
-        } catch { /* extract below */ }
         const compressed = await assetBuffer(`${BUNDLED_KEY}.gz`);
         if (!compressed) return undefined;
+        const expectedDigest = createHash('sha256').update(compressed).digest('hex');
+        try {
+          const [info, recorded] = await Promise.all([stat(target), readFile(digestPath, 'utf8')]);
+          if (info.isFile() && info.size > 0 && recorded.trim() === expectedDigest) return target;
+        } catch { /* extract below */ }
         const content = await gunzipAsync(compressed);
         await ensurePrivateDir(path.dirname(target));
-        await writeFile(target, content, { mode: 0o755 });
-        if (process.platform !== 'win32') await chmod(target, 0o755);
+        const temp = `${target}.${randomUUID()}.tmp`;
+        try {
+          await writeFile(temp, content, { mode: 0o755 });
+          if (process.platform !== 'win32') await chmod(temp, 0o755);
+          await rename(temp, target);
+          await writeFile(digestPath, `${expectedDigest}\n`, { mode: 0o600 });
+        } catch (error) {
+          await unlink(temp).catch(() => undefined);
+          throw error;
+        }
         return target;
       })().catch(() => undefined),
     };

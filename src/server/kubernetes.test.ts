@@ -515,8 +515,9 @@ test('filelogs runs a fixed tail command over kube-apiserver websocket exec', as
 
 test('filelogs lists files when the configured log path is a directory or glob root', async () => {
   const commandsSeen: string[] = [];
-  await withExecServer((_req, socket) => {
-    socket.write(channelFrame(1, '__OPS_FILES__\n/aegis/logs/app.log\n/aegis/logs/error.log\n'));
+  const markerOf = (url?: string) => /__OPS_FILES_[a-f0-9]+__/.exec(new URL(url ?? '', 'http://placeholder').searchParams.getAll('command')[2] ?? '')?.[0] ?? '__OPS_FILES__';
+  await withExecServer((req, socket) => {
+    socket.write(channelFrame(1, `${markerOf(req.url)}\n/aegis/logs/app.log\n/aegis/logs/error.log\n`));
     socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
     socket.end();
   }, async server => {
@@ -536,7 +537,7 @@ test('filelogs lists files when the configured log path is a directory or glob r
   await withExecServer((req, socket) => {
     const url = new URL(req.url ?? '', 'http://placeholder');
     captured.push(url.searchParams.getAll('command'));
-    socket.write(channelFrame(1, '__OPS_FILES__\n/aegis/logs/app.log\n'));
+    socket.write(channelFrame(1, `${markerOf(req.url)}\n/aegis/logs/app.log\n`));
     socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
     socket.end();
   }, async server => {
@@ -585,8 +586,10 @@ test('filelogs keeps only the tail of oversized output and surfaces exec error c
 test('filelogs reduces a glob path to its directory level and lists files there', async () => {
   const commands: string[][] = [];
   await withExecServer((req, socket) => {
-    commands.push(new URL(req.url ?? '', 'http://placeholder').searchParams.getAll('command'));
-    socket.write(channelFrame(1, '__OPS_FILES__\n/aegis/logs/pdk-1.log\n/aegis/logs/pdk-2.log\n'));
+    const cmd = new URL(req.url ?? '', 'http://placeholder').searchParams.getAll('command');
+    commands.push(cmd);
+    const marker = /__OPS_FILES_[a-f0-9]+__/.exec(cmd[2] ?? '')?.[0] ?? '__OPS_FILES__';
+    socket.write(channelFrame(1, `${marker}\n/aegis/logs/pdk-1.log\n/aegis/logs/pdk-2.log\n`));
     socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
     socket.end();
   }, async server => {
@@ -607,8 +610,10 @@ test('filelogs reduces a glob path to its directory level and lists files there'
 test('filelogs normalizes trailing slashes and ignores Status Success from the error channel', async () => {
   const commands: string[][] = [];
   await withExecServer((req, socket) => {
-    commands.push(new URL(req.url ?? '', 'http://placeholder').searchParams.getAll('command'));
-    socket.write(channelFrame(1, '__OPS_FILES__\n/aegis/logs/app.log\n'));
+    const cmd = new URL(req.url ?? '', 'http://placeholder').searchParams.getAll('command');
+    commands.push(cmd);
+    const marker = /__OPS_FILES_[a-f0-9]+__/.exec(cmd[2] ?? '')?.[0] ?? '__OPS_FILES__';
+    socket.write(channelFrame(1, `${marker}\n/aegis/logs/app.log\n`));
     socket.write(channelFrame(3, JSON.stringify({ metadata: {}, status: 'Success' })));
     socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
     socket.end();
@@ -694,8 +699,10 @@ test('grepfilelogs greps whitelisted container log files with a literal pattern 
     assert.equal(commands[0][5], 'ACL failed');
     assert.match(commands[0][2], /grep -F -n -i -m 50 -- "\$2" "\$r"/);
   });
-  await withExecServer((_req, socket) => {
-    socket.write(channelFrame(1, '__OPS_FILES__\n/root/ascend/log/debug/plog/plog-1.log\n'));
+  await withExecServer((req, socket) => {
+    const cmd = new URL(req.url ?? '', 'http://placeholder').searchParams.getAll('command');
+    const marker = /__OPS_FILES_[a-f0-9]+__/.exec(cmd[2] ?? '')?.[0] ?? '__OPS_FILES__';
+    socket.write(channelFrame(1, `${marker}\n/root/ascend/log/debug/plog/plog-1.log\n`));
     socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
     socket.end();
   }, async server => {

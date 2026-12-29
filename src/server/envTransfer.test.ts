@@ -153,7 +153,7 @@ test('applyEnvBundle replace clears other projects, deletes stale secrets and ba
     assert.equal(existing.runs.has('run-old'), false);
     assert.equal(values.has('old-res'), false);
     assert.equal(values.get('new-res'), 'new-pw');
-    assert.equal(values.get(MODEL_SECRET_ID), 'model-key');
+    assert.equal(values.has(MODEL_SECRET_ID), false, 'model API key is owned by modelConfig.save, not duplicated to legacy slot');
     assert.equal(values.has('unknown-res'), false);
     assert.equal(saved.length, 1);
     assert.equal(saved[0].apiKey, 'model-key');

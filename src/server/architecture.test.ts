@@ -25,9 +25,15 @@ const fixtures: Resource[] = [
   { ...base, kind: 'skywalking', baseUrl: 'http://oap.example.com:12800', auth: 'none' },
 ];
 
+type UnionNode = { options?: UnionNode[]; shape?: { kind?: { value?: string } } };
+
+function collectKinds(node: UnionNode): string[] {
+  if (Array.isArray(node.options)) return node.options.flatMap(collectKinds);
+  return typeof node.shape?.kind?.value === 'string' ? [node.shape.kind.value] : [];
+}
+
 function resourceInputKinds(): string[] {
-  const options = (resourceInput as unknown as { options: Array<{ shape: { kind: { value: string } } }> }).options;
-  return [...new Set(options.map(option => option.shape.kind.value))].sort();
+  return [...new Set(collectKinds(resourceInput as unknown as UnionNode))].sort();
 }
 
 test('resourceInput kinds match RESOURCE_KINDS registry', () => {

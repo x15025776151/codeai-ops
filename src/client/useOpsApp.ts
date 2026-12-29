@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_ENVIRONMENT, type RunMode } from '../shared/contracts.js';
 import { request } from './api.js';
+import { errorMessage } from './errorMessage.js';
 import { useDiagnosisRun } from './hooks/useDiagnosisRun.js';
 import { useModelSettings } from './hooks/useModelSettings.js';
 import { useNavigation } from './hooks/useNavigation.js';
 import { useProjectsState } from './hooks/useProjectsState.js';
-import { useResourceForm } from './useResourceForm.js';
 
 export const SESSION_PAGE_SIZE = 5;
 
@@ -34,9 +34,8 @@ export function useOpsApp() {
   const project = proj.projects.find(item => item.id === proj.selected);
   const diagnosis = useDiagnosisRun({
     selected: proj.selected, project, engine: model.engine, mode: model.mode,
-    setSelected: proj.setSelected, setEngine: model.setEngine, setMode: model.setMode, setError,
+    setSelected: proj.setSelected, setEngine: model.syncEngine, setMode: model.setMode, setError,
   });
-  const form = useResourceForm({ projects: proj.projects, request, refresh: proj.refresh, setBusy, setError });
   /** 任一会话运行中（含后台运行、未在当前视图的会话）都视为项目忙，用于禁用环境/仓库/资源写操作。 */
   const anyRunActive = diagnosis.run?.status === 'running' || diagnosis.sessions.some(item => item.status === 'running');
 
@@ -49,15 +48,22 @@ export function useOpsApp() {
   const sessionItems = projectSessions.slice((currentSessionPage - 1) * SESSION_PAGE_SIZE, currentSessionPage * SESSION_PAGE_SIZE);
 
   async function removeProject(projectId: string) {
+    setBusy(true);
     try {
       await request(`/api/v1/projects/${projectId}`, { method: 'DELETE' });
       if (proj.selected === projectId) { proj.setSelected(''); diagnosis.clearRun(); }
-      await proj.refresh();
-    } catch (reason) { setError(String(reason)); }
+      await Promise.all([proj.refresh(), diagnosis.refreshSessions()]);
+    } catch (reason) { setError(errorMessage(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function onImportApplied(mode: 'merge' | 'replace') {
+    if (mode === 'replace') diagnosis.newConversation();
+    await Promise.all([proj.refresh(), diagnosis.refreshSessions()]);
   }
 
   return {
-    refresh: proj.refresh,
+    refresh: proj.refresh, setBusy, setError, onImportApplied,
     projects: proj.projects, selected: proj.selected, setSelected: proj.setSelected,
     path: proj.path, setPath: proj.setPath, name: proj.name, setName: proj.setName,
     description: proj.description, setDescription: proj.setDescription,
@@ -69,7 +75,7 @@ export function useOpsApp() {
     symptom: diagnosis.symptom, setSymptom: diagnosis.setSymptom, modelConsent: diagnosis.modelConsent, setModelConsent: diagnosis.setModelConsent,
     events: diagnosis.events, setEvents: diagnosis.setEvents, run: diagnosis.run, setRun: diagnosis.setRun,
     busy: busy || anyRunActive, error, clearError,
-    ...form, followup: diagnosis.followup, setFollowup: diagnosis.setFollowup,
+    followup: diagnosis.followup, setFollowup: diagnosis.setFollowup,
     sessions: diagnosis.sessions, showModelSettings: nav.showModelSettings, setShowModelSettings: nav.setShowModelSettings,
     section: nav.section, setSection: nav.setSection, modelConfig: model.modelConfig,
     modelProfiles: model.modelProfiles, activeModelProfileId: model.activeModelProfileId,

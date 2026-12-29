@@ -12,7 +12,8 @@ import { assetBuffer, isSeaMode } from './assets.js';
 import { createApiToken, isAuthorized } from './auth.js';
 import { listenWithFallback, startupErrorMessage } from './listen.js';
 import { log } from './log.js';
-import { createProjectLock } from './projectLock.js';
+import { createProjectLock, LockConflictError } from './projectLock.js';
+import { CodeAIDiagnosticAgent } from './codeaiAgent.js';
 import { RunEventBus } from './runEvents.js';
 import { createStore } from './store.js';
 import { bootstrapDir, resolveDataDir } from './storage.js';
@@ -49,7 +50,9 @@ const secretsRef: SecretStore = {
   delete: id => secrets.delete(id),
 };
 const controllers = new Map<string, AbortController>();
+const activeRuns = new Set<Promise<void>>();
 let configuredAgent: DiagnosticAgentPort | undefined;
+let sharedCodeaiAgent: CodeAIDiagnosticAgent | undefined;
 const app = express();
 let environment: TestEnvironmentService;
 let modelConfig: ModelConfigService;
@@ -59,6 +62,7 @@ const persist = store.persist;
 /** 数据目录变更后重绑依赖目录的服务；外部注入的 secrets 不随目录切换。 */
 function bindDataDir(dir: string) {
   dataDir = dir;
+  sharedCodeaiAgent = undefined;
   configureCbmDataDir(() => dataDir);
   configureWorktreeDir(() => path.join(dataDir, 'worktrees'));
   if (!providedSecrets) secrets = createSecrets(dir);
@@ -67,7 +71,10 @@ function bindDataDir(dir: string) {
 }
 bindDataDir(dataDir);
 const runEvents = new RunEventBus();
-const projectLock = createProjectLock(projectId => [...controllers.keys()].some(id => runs.get(id)?.projectId === projectId));
+const projectLock = createProjectLock(
+  projectId => [...controllers.keys()].some(id => runs.get(id)?.projectId === projectId),
+  () => controllers.size > 0,
+);
 
 app.disable('x-powered-by');
 let apiToken: string | false = createApiToken();
@@ -83,11 +90,12 @@ const deps: RouteDeps = {
   dataDir: () => dataDir,
   environment: () => environment,
   modelConfig: () => modelConfig,
-  controllers, projectLock, runEvents,
+  controllers, activeRuns, projectLock, runEvents,
   storage: storageState,
   rebindDataDir: bindDataDir,
   defaultEngine,
   configuredAgent: () => configuredAgent,
+  codeaiAgent: () => (sharedCodeaiAgent ??= new CodeAIDiagnosticAgent(path.join(dataDir, 'agent-runtime'), modelConfig)),
 };
 registerSystemRoutes(deps);
 registerProjectRoutes(deps);
@@ -96,6 +104,15 @@ registerSkillDraftRoutes(deps);
 registerCodebaseMemoryRoutes(deps);
 if (process.env.CODEAI_OPS_ENABLE_LAB === '1') registerLabRoutes(deps);
 registerRunRoutes(deps);
+
+app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if (res.headersSent) return;
+  if (err instanceof LockConflictError) { res.status(409).json({ error: err.message }); return; }
+  const status = err && typeof err === 'object' && 'status' in err && typeof (err as { status: unknown }).status === 'number' ? (err as { status: number }).status : 500;
+  const detail = err instanceof Error ? err.message : String(err);
+  if (status >= 500) log('error', 'http.unhandled', { status, detail });
+  res.status(status).json({ error: status >= 500 ? '服务器内部错误，请稍后重试' : detail });
+});
 
 const html = `<!doctype html><html lang="zh"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ops Desk</title></head><body><div id="root"></div><script type="module" src="/src/client/main.tsx"></script></body></html>`;
 const ASSET_MIME: Record<string, string> = {
@@ -113,9 +130,10 @@ app.get('/assets/:name', async (req, res) => {
   res.setHeader('Content-Type', ASSET_MIME[path.extname(req.params.name).toLowerCase()] ?? 'application/octet-stream');
   res.send(file);
 });
-if (!isSeaMode()) app.use('/src', express.static(path.join(here, '../client')));
+if (!isSeaMode() && process.env.NODE_ENV !== 'production') app.use('/src', express.static(path.join(here, '../client')));
 
 async function restore() {
+  await store.flush().catch(() => undefined);
   const resolved = await resolveDataDir();
   bindDataDir(resolved.dir);
   storageState.source = resolved.source;
@@ -146,7 +164,7 @@ export async function startServer(options: { listen?: boolean; restoreState?: bo
       throw new Error(`恢复数据失败（数据目录：${dataDir}）：${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
   }
-  if (!options.listen) return { app, port, projects, runs, secrets };
+  if (!options.listen) return { app, port, projects, runs, secrets, flush: store.flush };
   const host = process.env.CODEAI_OPS_HOST || '0.0.0.0';
   const { server, port: actualPort } = await listenWithFallback(app, { host, startPort: port, allowIncrement: !process.env.CODEAI_OPS_PORT });
   if (actualPort !== port) log('warn', 'server.port.fallback', { requested: port, actual: actualPort });
@@ -158,15 +176,22 @@ export async function startServer(options: { listen?: boolean; restoreState?: bo
   }
   if (apiToken !== false) console.log(`Access token: ${apiToken}`);
   openBrowser(`http://127.0.0.1:${actualPort}`);
-  return { app, port: actualPort, server, projects, runs, secrets };
+  return { app, port: actualPort, server, projects, runs, secrets, flush: store.flush };
 }
 async function bootstrap() {
   if (process.env.NODE_ENV === 'test') return;
   const runtime = await startServer({ listen: true });
+  let shuttingDown = false;
   async function shutdown() {
+    if (shuttingDown) return;
+    shuttingDown = true;
     for (const controller of controllers.values()) controller.abort();
     runtime.server?.close();
-    await persist();
+    if (activeRuns.size) {
+      await Promise.race([Promise.allSettled([...activeRuns]), new Promise(resolve => setTimeout(resolve, 3000))]);
+    }
+    await store.flush().catch(() => undefined);
+    await persist().catch(() => undefined);
     process.exit(0);
   }
   process.on('SIGINT', () => { void shutdown(); });

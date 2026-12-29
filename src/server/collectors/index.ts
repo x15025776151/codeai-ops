@@ -1,9 +1,11 @@
 import type { EvidenceOperation, Project, Resource, ToolInput } from '../../shared/contracts.js';
+import type { SecretStore } from './connection.js';
 import { redisCollector } from './redis.js';
 import { repoCollector } from './repo.js';
 import { runtimeCollector } from './runtime.js';
 import { sqlCollector } from './sql.js';
-import { sshCollector } from './ssh.js';
+import { sshCollector, hostCommand } from './ssh.js';
+export { hostCommand };
 import { kubernetesCollector } from './kubernetes.js';
 import { dockerCollector } from './docker.js';
 import { grafanaCollector } from './grafana.js';
@@ -16,6 +18,14 @@ import type { Collector } from './types.js';
 /** 已注册的只读采集器：新增诊断源只需实现 Collector 并加入此表。 */
 export const COLLECTORS: readonly Collector[] = [repoCollector, sshCollector, sqlCollector, redisCollector, runtimeCollector, kubernetesCollector, dockerCollector, httpCollector, grafanaCollector, nginxCollector, skywalkingCollector];
 const REMOTE_COLLECTORS = COLLECTORS.filter(collector => collector.id !== 'repo');
+
+export function isRepoOperation(operation: ToolInput['operation']): boolean {
+  return repoCollector.operations.includes(operation);
+}
+
+export function collectRepo(project: Project, input: ToolInput, secrets: SecretStore, signal: AbortSignal, environment?: string) {
+  return repoCollector.collect(project, input, secrets, signal, environment);
+}
 
 export function findRemoteCollector(resource: Resource, operation: ToolInput['operation']): Collector | undefined {
   return REMOTE_COLLECTORS.find(collector => collector.supports(resource) && collector.operations.includes(operation));

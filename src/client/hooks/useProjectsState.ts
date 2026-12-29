@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { DEFAULT_ENVIRONMENT, type Project, type ProjectSkill, type Resource } from '../../shared/contracts.js';
 import { request } from '../api.js';
+import { errorMessage } from '../errorMessage.js';
 import { readLastProject, rememberProject, resolveInitialProject } from '../lastProject.js';
 
 /** 项目列表、当前选中项目、代码仓表单与仓库/资源开关。 */
@@ -26,7 +27,7 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
       return resolveInitialProject(list, readLastProject());
     });
   }
-  useEffect(() => { void refresh().catch(reason => setError(reason.message)); }, []);
+  useEffect(() => { void refresh().catch(reason => setError(errorMessage(reason))); }, []);
   useEffect(() => { rememberProject(selected); }, [selected]);
 
   async function addRepository(event: React.FormEvent) {
@@ -42,15 +43,15 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
       }
       await refresh(); setSelected(projectId); setName(''); setPath(''); setDescription(''); setProductionCommit(''); setProjectName(''); setTargetProject('');
     }
-    catch (reason) { setError(String(reason)); } finally { setBusy(false); }
+    catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   }
   function applyRepositoryDirectorySelected(selectedPath: string) {
     setPath(selectedPath);
-    if (!name) setName(selectedPath.split(/[\\/]/).filter(Boolean).at(-1) || '项目');
+    if (!name) setName(selectedPath.split(/[\\/]/).filter(Boolean).at(-1) || 'project');
   }
   async function removeResource(projectId: string, resourceId: string) {
     try { await request(`/api/v1/projects/${projectId}/resources/${resourceId}`, { method: 'DELETE' }); await refresh(); }
-    catch (reason) { setError(String(reason)); }
+    catch (reason) { setError(errorMessage(reason)); }
   }
   async function duplicateResource(projectId: string, resourceId: string, environment: string) {
     setBusy(true); setError('');
@@ -58,13 +59,13 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
       const resource = await request<Resource>(`/api/v1/projects/${projectId}/resources/${resourceId}/duplicate`, { method: 'POST', body: JSON.stringify({ environment }) });
       await refresh(); setDuplicatingResource(undefined);
       return resource;
-    } catch (reason) { setError(String(reason)); } finally { setBusy(false); }
+    } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   }
   async function removeRepository(projectId: string, repoId: string) {
     try {
       await request(`/api/v1/projects/${projectId}/repositories/${repoId}`, { method: 'DELETE' });
       await refresh();
-    } catch (reason) { setError(String(reason)); }
+    } catch (reason) { setError(errorMessage(reason)); }
   }
   async function updateRepository(event: React.FormEvent) {
     event.preventDefault();
@@ -73,7 +74,7 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
     try {
       await request(`/api/v1/projects/${repoEditor.projectId}/repositories/${repoEditor.repoId}`, { method: 'PATCH', body: JSON.stringify({ description: repoEditor.description.trim(), productionCommits: repoEditor.productionCommits }) });
       await refresh(); setRepoEditor(undefined);
-    } catch (reason) { setError(String(reason)); } finally { setBusy(false); }
+    } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   }
   async function updateProjectKnowledge(event: React.FormEvent) {
     event.preventDefault();
@@ -82,14 +83,14 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
     try {
       await request(`/api/v1/projects/${knowledgeEditor.projectId}/knowledge`, { method: 'PATCH', body: JSON.stringify({ knowledge: knowledgeEditor.knowledge.trim() }) });
       await refresh(); setKnowledgeEditor(undefined);
-    } catch (reason) { setError(String(reason)); } finally { setBusy(false); }
+    } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   }
   async function openSkillsEditor(projectId: string) {
     setError('');
     try {
       const skills = await request<ProjectSkill[]>(`/api/v1/projects/${projectId}/skills`);
       setSkillsEditor({ projectId, skills });
-    } catch (reason) { setError(String(reason)); }
+    } catch (reason) { setError(errorMessage(reason)); }
   }
   async function saveProjectSkill(projectId: string, skill: { id?: string; name: string; description: string; content: string }) {
     setBusy(true); setError('');
@@ -103,7 +104,7 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
         : current);
       await refresh();
       return true;
-    } catch (reason) { setError(String(reason)); return false; } finally { setBusy(false); }
+    } catch (reason) { setError(errorMessage(reason)); return false; } finally { setBusy(false); }
   }
   async function deleteProjectSkill(projectId: string, skillId: string) {
     setBusy(true); setError('');
@@ -111,19 +112,19 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
       await request(`/api/v1/projects/${projectId}/skills/${skillId}`, { method: 'DELETE' });
       setSkillsEditor(current => current && current.projectId === projectId ? { ...current, skills: current.skills.filter(item => item.id !== skillId) } : current);
       await refresh();
-    } catch (reason) { setError(String(reason)); } finally { setBusy(false); }
+    } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   }
   async function toggleRepository(projectId: string, repoId: string, enabled: boolean) {
     try {
       await request(`/api/v1/projects/${projectId}/repositories/${repoId}`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
       await refresh();
-    } catch (reason) { setError(String(reason)); }
+    } catch (reason) { setError(errorMessage(reason)); }
   }
   async function toggleResource(projectId: string, resourceId: string, enabled: boolean) {
     try {
       await request(`/api/v1/projects/${projectId}/resources/${resourceId}`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
       await refresh();
-    } catch (reason) { setError(String(reason)); }
+    } catch (reason) { setError(errorMessage(reason)); }
   }
 
   return {

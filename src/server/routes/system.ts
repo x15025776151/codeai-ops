@@ -32,32 +32,34 @@ export function registerSystemRoutes(deps: RouteDeps) {
   app.get('/api/v1/storage', (_req, res) => res.json({ data: { dataDir: deps.dataDir(), defaultDir: bootstrapDir(), source: deps.storage.source, envLocked: deps.storage.envLocked } }));
   app.post('/api/v1/storage/migrate', async (req, res) => {
     if (deps.storage.envLocked) { res.status(409).json({ error: '当前数据目录由环境变量 CODEAI_OPS_HOME 指定，无法在页面更改' }); return; }
-    if (deps.controllers.size > 0 || deps.projectLock.hasAnyEdit() || (await deps.environment().status()).running) {
-      res.status(409).json({ error: '有诊断、环境修改或测试环境正在运行，请完成后重试' }); return;
-    }
-    const previousDir = deps.dataDir();
     let input: ReturnType<typeof storageMigrateInput.parse>;
     try { input = storageMigrateInput.parse(req.body ?? {}); }
     catch { res.status(400).json({ error: '请填写有效的目标目录' }); return; }
-    let target: string;
-    try { target = await validateTarget(previousDir, input.targetDir); }
-    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : '目标目录不可用' }); return; }
-    let migratedFiles: number;
-    try { migratedFiles = await copyAndVerify(previousDir, target); }
-    catch (error) { res.status(500).json({ error: error instanceof Error ? error.message : '数据迁移失败' }); return; }
-    try {
+    await deps.projectLock.runGlobal(async () => {
+      if ((await deps.environment().status()).running) {
+        res.status(409).json({ error: '有诊断、环境修改或测试环境正在运行，请完成后重试' }); return;
+      }
+      const previousDir = deps.dataDir();
+      let target: string;
+      try { target = await validateTarget(previousDir, input.targetDir); }
+      catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : '目标目录不可用' }); return; }
       await store.flush();
-      deps.rebindDataDir(target);
-      await persist();
-      await writeLocationPointer(bootstrapDir(), target);
-    } catch (error) {
-      deps.rebindDataDir(previousDir);
-      await persist().catch(() => undefined);
-      res.status(500).json({ error: `切换数据目录失败：${error instanceof Error ? error.message : String(error)}` });
-      return;
-    }
-    deps.storage.source = target === path.resolve(bootstrapDir()) ? 'default' : 'pointer';
-    res.json({ data: { dataDir: target, previousDir, keptOldCopy: true, migratedFiles } });
+      let migratedFiles: number;
+      try { migratedFiles = await copyAndVerify(previousDir, target); }
+      catch (error) { res.status(500).json({ error: error instanceof Error ? error.message : '数据迁移失败' }); return; }
+      try {
+        deps.rebindDataDir(target);
+        await persist();
+        await writeLocationPointer(bootstrapDir(), target);
+      } catch (error) {
+        deps.rebindDataDir(previousDir);
+        await persist().catch(() => undefined);
+        res.status(500).json({ error: `切换数据目录失败：${error instanceof Error ? error.message : String(error)}` });
+        return;
+      }
+      deps.storage.source = target === path.resolve(bootstrapDir()) ? 'default' : 'pointer';
+      res.json({ data: { dataDir: target, previousDir, keptOldCopy: true, migratedFiles } });
+    }, '有诊断、环境修改或测试环境正在运行，请完成后重试');
   });
 
   app.get('/api/v1/model-config', async (_req, res) => res.json({ data: await deps.modelConfig().settings() }));
@@ -116,15 +118,16 @@ export function registerSystemRoutes(deps: RouteDeps) {
     } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : '环境文件校验失败' }); }
   });
   app.post('/api/v1/env/import', async (req, res) => {
-    if (deps.controllers.size > 0 || deps.projectLock.hasAnyEdit()) { res.status(409).json({ error: '有诊断或环境修改正在进行，请完成后重试' }); return; }
-    try {
-      const input = envImportInput.parse(req.body ?? {});
-      const { bundle, secretValues } = await analyzeEnvBundle(input.bundle, input.passphrase);
-      const result = await applyEnvBundle({
-        bundle, secretValues, mode: input.mode, repoPaths: input.repoPaths,
-        existing: store, secrets, modelConfig: deps.modelConfig(), persist, dataDir: deps.dataDir(),
-      });
-      res.json({ data: result });
-    } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : '环境导入失败' }); }
+    await deps.projectLock.runGlobal(async () => {
+      try {
+        const input = envImportInput.parse(req.body ?? {});
+        const { bundle, secretValues } = await analyzeEnvBundle(input.bundle, input.passphrase);
+        const result = await applyEnvBundle({
+          bundle, secretValues, mode: input.mode, repoPaths: input.repoPaths,
+          existing: store, secrets, modelConfig: deps.modelConfig(), persist, dataDir: deps.dataDir(),
+        });
+        res.json({ data: result });
+      } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : '环境导入失败' }); }
+    }, '有诊断或环境修改正在进行，请完成后重试');
   });
 }

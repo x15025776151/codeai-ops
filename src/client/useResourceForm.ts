@@ -4,8 +4,11 @@ import { DEFAULT_ENVIRONMENT, HTTP_HEADER_NAME_REGEX, normalizeEnvironmentName }
 import { runtimeDefaultBasePath, type RuntimeProviderId } from '../shared/runtime.js';
 import type { K8sApiType } from '../shared/kubernetes.js';
 import { DOCKER_DEFAULT_SOCKET_PATH, RESOURCE_DEFAULT_PORTS, RESOURCE_FORM_DEFAULTS } from '../shared/resourceKinds.js';
+import { errorMessage } from './errorMessage.js';
 
 export type ApiRequest = <T>(url: string, init?: RequestInit) => Promise<T>;
+export type ResourceValidationKey = 'validating' | 'validating-edit' | 'fingerprint-progress' | 'fingerprint-done';
+export type ResourceValidationStatus = { kind: 'status'; key: ResourceValidationKey } | { kind: 'error'; message: string } | null;
 
 function parseRedisSeeds(value: string) {
   return value.split(/[\s,]+/).map(item => item.trim()).filter(Boolean).map(item => {
@@ -82,7 +85,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [nginxStubPath, setNginxStubPath] = useState('');
   const [nginxLogFiles, setNginxLogFiles] = useState('');
   const [nginxBinary, setNginxBinary] = useState('nginx');
-  const [resourceValidation, setResourceValidation] = useState('');
+  const [resourceValidation, setResourceValidation] = useState<ResourceValidationStatus>(null);
   const [environmentFormProject, setEnvironmentFormProject] = useState('');
   const [editingResource, setEditingResource] = useState<Resource>();
   const [resourceGroup, setResourceGroup] = useState('');
@@ -223,13 +226,13 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     try {
       const config = buildConfig();
       const secret = submittedSecret();
-      setResourceValidation('validating');
+      setResourceValidation({ kind: 'status', key: 'validating' });
       await request(`/api/v1/projects/${targetProject.id}/resources`, { method: 'POST', body: JSON.stringify({ config, ...(secret ? { secret } : {}) }) });
       await refresh(); resetResourceForm(); setEnvironmentFormProject('');
-    } catch (reason) { setError(String(reason)); setResourceValidation(String(reason)); } finally { setBusy(false); }
+    } catch (reason) { const msg = errorMessage(reason); setError(msg); setResourceValidation({ kind: 'error', message: msg }); } finally { setBusy(false); }
   }
   function resetResourceForm() {
-    setResourceKind(RESOURCE_FORM_DEFAULTS.kind); setResourcePort(RESOURCE_DEFAULT_PORTS.ssh); setEditingResource(undefined); setResourceName(''); setResourceHost(''); setResourceUser(''); setResourceSecret(''); setFingerprint(''); setLogs(''); setUnits(''); setVia(''); setDatabase(''); setResourceSchema(''); setResourceDb(0); setResourceRedisMode('standalone'); setResourceRedisSeeds(''); setResourceValidation('');
+    setResourceKind(RESOURCE_FORM_DEFAULTS.kind); setResourcePort(RESOURCE_DEFAULT_PORTS.ssh); setEditingResource(undefined); setResourceName(''); setResourceHost(''); setResourceUser(''); setResourceSecret(''); setFingerprint(''); setLogs(''); setUnits(''); setVia(''); setDatabase(''); setResourceSchema(''); setResourceDb(0); setResourceRedisMode('standalone'); setResourceRedisSeeds(''); setResourceValidation(null);
     setResourceProvider(RESOURCE_FORM_DEFAULTS.provider); setResourceScheme(RESOURCE_FORM_DEFAULTS.scheme); setResourceBasePath(runtimeDefaultBasePath(RESOURCE_FORM_DEFAULTS.provider)); setResourceAuth(RESOURCE_FORM_DEFAULTS.auth);
     setResourceNamespace(RESOURCE_FORM_DEFAULTS.namespace); setResourceWorkloads(''); setResourceTlsServerName(''); setResourceCaCert('');
     setResourceApi(RESOURCE_FORM_DEFAULTS.api); setResourceLogFiles('');
@@ -315,32 +318,32 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       setNginxLogFiles(resource.logFiles.join('\n'));
       setNginxBinary(resource.nginxBinary ?? 'nginx');
     }
-    setResourceSecret(''); setDockerSshSecret(''); setResourceValidation('');
+    setResourceSecret(''); setDockerSshSecret(''); setResourceValidation(null);
   }
   async function updateResource(event: React.FormEvent) {
     event.preventDefault();
     const targetProject = projects.find(item => item.id === environmentFormProject);
     if (!targetProject || !editingResource) return;
-    setBusy(true); setResourceValidation('validating-edit'); setError('');
+    setBusy(true); setResourceValidation({ kind: 'status', key: 'validating-edit' }); setError('');
     try {
       const config = buildConfig();
       const secret = submittedSecret();
       await request(`/api/v1/projects/${targetProject.id}/resources/${editingResource.id}`, { method: 'PUT', body: JSON.stringify({ config, ...(secret ? { secret } : {}) }) });
       await refresh(); resetResourceForm(); setEnvironmentFormProject('');
-    } catch (reason) { setError(String(reason)); setResourceValidation(String(reason)); }
+    } catch (reason) { const msg = errorMessage(reason); setError(msg); setResourceValidation({ kind: 'error', message: msg }); }
     finally { setBusy(false); }
   }
   async function fetchSshFingerprint() {
-    setResourceValidation('fingerprint-progress');
+    setResourceValidation({ kind: 'status', key: 'fingerprint-progress' });
     const host = resourceKind === 'docker' ? dockerSshHost : resourceHost;
     const port = resourceKind === 'docker' ? dockerSshPort : resourcePort;
     try {
       const result = await request<{ fingerprint: string }>('/api/v1/ssh/fingerprint', { method: 'POST', body: JSON.stringify({ host, port }) });
       if (resourceKind === 'docker') setDockerSshFingerprint(result.fingerprint);
       else setFingerprint(result.fingerprint);
-      setResourceValidation('fingerprint-done');
+      setResourceValidation({ kind: 'status', key: 'fingerprint-done' });
     } catch (reason) {
-      setResourceValidation(String(reason));
+      setResourceValidation({ kind: 'error', message: errorMessage(reason) });
     }
   }
 
@@ -389,3 +392,5 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     addResource, resetResourceForm, editResource, updateResource, fetchSshFingerprint,
   };
 }
+
+export type ResourceFormState = ReturnType<typeof useResourceForm>;

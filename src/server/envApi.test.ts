@@ -106,7 +106,11 @@ test('env export, validate and replace-import round trip with encrypted secrets'
 
   const projects = await request<Project[]>('GET', '/api/v1/projects');
   assert.deepEqual(projects.data.map(project => project.name), ['first']);
-  assert.equal(secretValues.get(MODEL_SECRET_ID), 'model-key-123');
+  const modelSettings = await request<PublicModelSettings>('GET', '/api/v1/model-config');
+  assert.equal(modelSettings.status, 200);
+  assert.ok(modelSettings.data.activeId);
+  assert.equal(secretValues.get(`${MODEL_SECRET_ID}:${modelSettings.data.activeId}`), 'model-key-123');
+  assert.equal(secretValues.has(MODEL_SECRET_ID), false);
 });
 
 test('import returns 409 while a diagnostic is running and accepts remapped repository paths', async () => {

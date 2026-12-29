@@ -1,16 +1,16 @@
 import { Fingerprint } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { OpsState } from '../useOpsApp.js';
+import type { ResourceFormState } from '../useResourceForm.js';
 import { btnSecondary, hint, input, label, textarea } from '../styles.js';
 
 /** nginx 资源的专属表单字段：SSH 主机指纹、stub_status 端点、日志白名单与二进制名。 */
-export function NginxResourceFields({ ops }: { ops: OpsState }) {
+export function NginxResourceFields({ form, busy }: { form: ResourceFormState; busy: boolean }) {
   const { t } = useTranslation();
   return (
     <>
       <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 md:col-span-2">
-        <input aria-label={t('ops.environments.fingerprint')} className={input} placeholder={t('ops.environments.fingerprint')} value={ops.fingerprint} onChange={event => ops.setFingerprint(event.target.value)} required />
-        <button type="button" className={`${btnSecondary} whitespace-nowrap`} disabled={!ops.resourceHost || ops.busy} onClick={() => void ops.fetchSshFingerprint()}>
+        <input aria-label={t('ops.environments.fingerprint')} className={input} placeholder={t('ops.environments.fingerprint')} value={form.fingerprint} onChange={event => form.setFingerprint(event.target.value)} required />
+        <button type="button" className={`${btnSecondary} whitespace-nowrap`} disabled={!form.resourceHost || busy} onClick={() => void form.fetchSshFingerprint()}>
           <Fingerprint size={12} />
           {t('ops.environments.fetchFingerprint')}
         </button>
@@ -25,15 +25,15 @@ export function NginxResourceFields({ ops }: { ops: OpsState }) {
           min="1"
           max="65535"
           placeholder={t('ops.environments.nginxStubStatusPortPlaceholder')}
-          value={ops.nginxStubPort}
-          onChange={event => ops.setNginxStubPort(event.target.value)}
+          value={form.nginxStubPort}
+          onChange={event => form.setNginxStubPort(event.target.value)}
         />
         <input
           aria-label={t('ops.environments.nginxStubStatusPath')}
           className={`${input} font-mono`}
           placeholder={t('ops.environments.nginxStubStatusPathPlaceholder')}
-          value={ops.nginxStubPath}
-          onChange={event => ops.setNginxStubPath(event.target.value)}
+          value={form.nginxStubPath}
+          onChange={event => form.setNginxStubPath(event.target.value)}
         />
       </div>
       <small className={`${hint} md:col-span-2`}>{t('ops.environments.nginxStubStatusHelp')}</small>
@@ -44,8 +44,8 @@ export function NginxResourceFields({ ops }: { ops: OpsState }) {
           aria-label={t('ops.environments.nginxLogFiles')}
           className={`${textarea} min-h-20 font-mono`}
           placeholder={'/var/log/nginx/access.log\n/var/log/nginx/error.log'}
-          value={ops.nginxLogFiles}
-          onChange={event => ops.setNginxLogFiles(event.target.value)}
+          value={form.nginxLogFiles}
+          onChange={event => form.setNginxLogFiles(event.target.value)}
         />
         <small className={hint}>{t('ops.environments.nginxLogFilesHelp')}</small>
       </label>
@@ -56,8 +56,8 @@ export function NginxResourceFields({ ops }: { ops: OpsState }) {
           aria-label={t('ops.environments.nginxBinary')}
           className={`${input} font-mono`}
           placeholder="nginx"
-          value={ops.nginxBinary}
-          onChange={event => ops.setNginxBinary(event.target.value)}
+          value={form.nginxBinary}
+          onChange={event => form.setNginxBinary(event.target.value)}
         />
         <small className={hint}>{t('ops.environments.nginxBinaryHelp')}</small>
       </label>

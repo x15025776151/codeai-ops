@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import type { AgentEngineId } from './contracts.js';
+import { CONTEXT_WINDOW_TOKENS, httpBaseUrl, type AgentEngineId } from './contracts.js';
 
 export const modelProtocol = z.enum(['anthropic-messages', 'openai-chat']);
 export type ModelProtocol = z.infer<typeof modelProtocol>;
 
-export const DEFAULT_CONTEXT_WINDOW_TOKENS = 200_000;
+export const DEFAULT_CONTEXT_WINDOW_TOKENS = CONTEXT_WINDOW_TOKENS;
 export const MIN_CONTEXT_WINDOW_TOKENS = 1_000;
 export const MAX_CONTEXT_WINDOW_TOKENS = 10_000_000;
 
@@ -42,7 +42,7 @@ export const modelProfileInput = z.object({
   name: z.string().trim().min(1).max(120),
   provider: z.string().trim().min(1).max(120),
   protocol: modelProtocol.optional(),
-  baseUrl: z.string().trim().url().max(500),
+  baseUrl: httpBaseUrl('Base URL', 500),
   model: z.string().trim().min(1).max(180),
   apiKey: z.string().max(1800).optional(),
   contextWindow: contextWindowField.optional(),
@@ -53,7 +53,7 @@ export const modelTestInput = z.object({
   name: z.string().trim().max(120).optional(),
   provider: z.string().trim().max(120).optional(),
   protocol: modelProtocol.optional(),
-  baseUrl: z.string().trim().max(500).optional(),
+  baseUrl: z.union([z.literal(''), httpBaseUrl('Base URL', 500)]).optional(),
   model: z.string().trim().max(180).optional(),
   apiKey: z.string().max(1800).optional(),
 }).strict();

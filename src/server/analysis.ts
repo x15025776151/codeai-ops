@@ -27,7 +27,7 @@ function matches(row: Row, filter: NonNullable<AnalyzeInput['filters']>[number])
   switch (filter.op) {
     case 'isNull': return cell === null || cell === undefined;
     case 'notNull': return cell !== null && cell !== undefined;
-    case 'in': return Array.isArray(filter.value) && filter.value.map(String).includes(String(cell));
+    case 'in': return cell !== null && cell !== undefined && Array.isArray(filter.value) && filter.value.map(String).includes(String(cell));
     case 'contains': return typeof cell === 'string' && typeof filter.value === 'string' && cell.includes(filter.value);
     case 'notContains': return typeof cell === 'string' && typeof filter.value === 'string' && !cell.includes(filter.value);
     case '=': return cell === null || filter.value === null ? cell === filter.value : String(cell) === String(filter.value);
@@ -140,29 +140,35 @@ export function applyAnalyze(table: ResultTable, input: AnalyzeInput): ResultTab
     return finish(sortRows(out, resolved.orderBy, columns), columns, resolved, table.truncated, table.note);
   }
 
-  // compare：基准组 = orderBy 首列 asc 的第一组（无 orderBy 时取分组键字典序第一组）；每个 metric 输出 value / _baseline / _deltaPct
-  const orderedKeys = sortRows([...groups.keys()].map(groupRow), resolved.orderBy, groupColumns).map(row => groupKey(row, groupBy));
-  const baseline = groups.get(orderedKeys[0] ?? '') ?? [];
+  // compare：先算各组指标，再按 orderBy（或默认分组键升序）排序；首组作为基准组，输出 value / _baseline / _deltaPct
+  const metricNames = metrics.map((metric, index) => metricName(metric, index));
+  const metricColumns: ResultColumn[] = metricNames.map(name => ({ name, type: 'number' }));
+  const rawGrouped = [...groups.entries()].map(([key, bucket]) => {
+    const record = groupRow(key);
+    metrics.forEach((metric, index) => { record[metricNames[index]] = valueOf(metric, bucket); });
+    return record;
+  });
+  const defaultOrder = groupBy.map(column => ({ column, direction: 'asc' as const }));
+  const sortedGrouped = sortRows(rawGrouped, resolved.orderBy?.length ? resolved.orderBy : defaultOrder, [...groupColumns, ...metricColumns]);
+  const baselineRecord = sortedGrouped[0];
+  const baselineKey = baselineRecord ? groupKey(baselineRecord, groupBy) : '(none)';
   const columns: ResultColumn[] = [...groupColumns];
-  metrics.forEach((metric, index) => {
-    const name = metricName(metric, index);
+  metricNames.forEach(name => {
     columns.push({ name, type: 'number' }, { name: `${name}_baseline`, type: 'number' }, { name: `${name}_deltaPct`, type: 'number' });
   });
   const deltaPct = (value: number | null, base: number | null) => value === null || base === null || base === 0 ? null : Math.round(((value - base) / base) * 10_000) / 100;
-  const out = orderedKeys.map(key => {
-    const record = groupRow(key);
-    const bucket = groups.get(key) ?? [];
-    metrics.forEach((metric, index) => {
-      const name = metricName(metric, index);
-      const value = valueOf(metric, bucket);
-      const base = valueOf(metric, baseline);
-      record[name] = value;
-      record[`${name}_baseline`] = base;
-      record[`${name}_deltaPct`] = deltaPct(value, base);
+  const out = sortedGrouped.map(record => {
+    const next: Row = { ...record };
+    metricNames.forEach(name => {
+      const value = typeof record[name] === 'number' ? record[name] : null;
+      const base = baselineRecord && typeof baselineRecord[name] === 'number' ? baselineRecord[name] : null;
+      next[name] = value;
+      next[`${name}_baseline`] = base;
+      next[`${name}_deltaPct`] = deltaPct(value, base);
     });
-    return record;
+    return next;
   });
-  return finish(out, columns, resolved, table.truncated, `baseline group ${orderedKeys[0] ?? '(none)'}`);
+  return finish(out, columns, resolved, table.truncated, `baseline group ${baselineKey}`);
 }
 
 export function describeAnalyzeTool(): string {

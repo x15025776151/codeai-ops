@@ -128,9 +128,8 @@ test('codeai engine aborts a stalled model request after the idle timeout', asyn
         yield { type: 'message_start', id: 'm', model: req.model };
         yield { type: 'text_delta', index: 0, text: '正在分析' };
         await new Promise<void>(resolve => {
-          let keep: ReturnType<typeof setTimeout> | undefined;
-          req.signal?.addEventListener('abort', () => { if (keep) clearTimeout(keep); resolve(); }, { once: true });
-          keep = setTimeout(resolve, 5_000);
+          const keep = setTimeout(resolve, 5_000);
+          req.signal?.addEventListener('abort', () => { clearTimeout(keep); resolve(); }, { once: true });
         });
       },
     };

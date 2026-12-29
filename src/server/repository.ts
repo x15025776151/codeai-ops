@@ -1,5 +1,5 @@
 import type { Dirent } from 'node:fs';
-import { lstat, open, readFile, readdir, realpath, stat } from 'node:fs/promises';
+import { lstat, open, readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -215,6 +215,28 @@ export async function readSource(root: string, argument: string, _signal: AbortS
   if (range) return `${relative} (lines ${range.start}-${range.end})\n${await readLines(resolved, range)}`;
   return `${relative}\n${await readBounded(resolved, SOURCE_LIMIT)}`;
 }
+/** 过滤 git diff / git show patch 输出中的非白名单/敏感文件分块，避免 .env 或密钥文件经 diff 泄漏。 */
+function filterGitPatch(raw: string): string {
+  const marker = /^diff --git a\/(.+?) b\/(.+)$/gm;
+  const matches = [...raw.matchAll(marker)];
+  if (!matches.length) return raw;
+  const prefix = raw.slice(0, matches[0].index);
+  const chunks: string[] = [];
+  if (prefix) chunks.push(prefix);
+  for (let index = 0; index < matches.length; index++) {
+    const start = matches[index].index!;
+    const end = index + 1 < matches.length ? matches[index + 1].index! : raw.length;
+    const fileA = matches[index][1];
+    const fileB = matches[index][2];
+    if (isSource(fileA) && isSource(fileB)) {
+      chunks.push(raw.slice(start, end));
+    } else {
+      chunks.push(`diff --git a/${fileA} b/${fileB}\n[redacted non-source or sensitive file]\n`);
+    }
+  }
+  return chunks.join('');
+}
+
 export async function diffSource(root: string, productionCommit: string, signal: AbortSignal, pathFilter?: string) {
   if (!/^[0-9a-fA-F]{7,40}$/.test(productionCommit)) throw new Error('生产 commit 必须是 7–40 位十六进制 SHA');
   const filter = normalizeRepoArgument(pathFilter ?? '') || undefined;
@@ -232,7 +254,7 @@ export async function diffSource(root: string, productionCommit: string, signal:
     if (/maxBuffer/i.test(error instanceof Error ? error.message : String(error))) return '[DIFF TRUNCATED: output too large, use a path filter]';
     throw error;
   });
-  return truncateText(`${stat}\n\n${diff}`, DIFF_LIMIT);
+  return truncateText(`${stat}\n\n${filterGitPatch(diff)}`, DIFF_LIMIT);
 }
 function visibleEntries(entries: Dirent[]) {
   // 目录列举的可见性规则：跳过符号链接、隐藏项、依赖与 vendor、敏感名；目录排在文件前。
@@ -325,15 +347,18 @@ async function grepUntracked(root: string, pattern: string, options: { regex?: b
     const needle = pattern.toLowerCase();
     matcher = line => line.toLowerCase().includes(needle);
   }
+  const canonicalRoot = await realpath(root);
   const listed = await git(root, ['ls-files', '-z', '--others', '--exclude-standard'], signal);
   const files = listed.split('\0').filter(file => isSource(file) && (!options.pathGlob || matchesPathGlob(options.pathGlob, file)));
   const out: string[] = [];
   let total = 0;
   for (const file of files) {
     signal.throwIfAborted();
-    const resolved = path.join(root, file);
-    const info = await stat(resolved).catch(() => undefined);
-    if (!info || !info.isFile() || info.size > SCAN_LIMIT) continue;
+    const candidate = path.join(canonicalRoot, file);
+    const linkInfo = await lstat(candidate).catch(() => undefined);
+    if (!linkInfo || linkInfo.isSymbolicLink() || !linkInfo.isFile() || linkInfo.size > SCAN_LIMIT) continue;
+    const resolved = await realpath(candidate).catch(() => undefined);
+    if (!resolved || path.relative(canonicalRoot, resolved).split(path.sep).join('/') !== file) continue;
     const buffer = await readFile(resolved).catch(() => undefined);
     if (!buffer || buffer.includes(0)) continue;
     const lines = buffer.toString('utf8').split(/\r?\n/);
@@ -434,7 +459,7 @@ export async function showSource(root: string, argument: string, signal: AbortSi
     return truncateText(content);
   }
   const output = await git(root, ['show', '--no-color', '--format=fuller', '--stat', '--patch', sha], signal, options);
-  return truncateText(output);
+  return truncateText(filterGitPatch(output));
 }
 export async function blameSource(root: string, argument: string, signal: AbortSignal): Promise<string> {
   const parsed = parseSourceArgument(argument.trim());

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import type { SecretStore } from './collectors/connection.js';
 
 const KEY_BYTES = 32;
@@ -51,10 +51,15 @@ export function encryptingSecretStore(dataDir: string): SecretStore {
 
   const readState = async (): Promise<ReadResult> => {
     let raw: string;
-    try { raw = await readFile(secretsPath, 'utf8'); } catch { return { format: 'empty' }; }
+    try { raw = await readFile(secretsPath, 'utf8'); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return { format: 'empty' };
+      throw error;
+    }
     let parsed: unknown;
-    try { parsed = JSON.parse(raw); } catch { return { format: 'empty' }; }
-    if (!isPlainObject(parsed)) return { format: 'empty' };
+    try { parsed = JSON.parse(raw); }
+    catch { throw new Error('凭据文件 secrets.json 已损坏（JSON 解析失败），已拒绝写入以防覆盖已有凭据'); }
+    if (!isPlainObject(parsed)) throw new Error('凭据文件 secrets.json 格式无效，已拒绝写入以防覆盖已有凭据');
     if (parsed.version === 2 && isPlainObject(parsed.entries)) {
       const entries: Record<string, EncryptedEntry> = {};
       for (const [id, entry] of Object.entries(parsed.entries)) if (isEncryptedEntry(entry)) entries[id] = entry;
@@ -78,7 +83,7 @@ export function encryptingSecretStore(dataDir: string): SecretStore {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
     const generated = randomBytes(KEY_BYTES);
     const handle = await open(keyPath, 'wx', 0o600);
-    try { await handle.writeFile(generated.toString('base64')); }
+    try { await handle.writeFile(generated.toString('base64')); await handle.sync(); }
     finally { await handle.close(); }
     return generated;
   };
@@ -94,10 +99,15 @@ export function encryptingSecretStore(dataDir: string): SecretStore {
   const writeFileAtomic = async (file: SecretsFile) => {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
     const temp = `${secretsPath}.${randomUUID()}.tmp`;
-    const handle = await open(temp, 'wx', 0o600);
-    try { await handle.writeFile(JSON.stringify(file, null, 2)); await handle.sync(); }
-    finally { await handle.close(); }
-    await rename(temp, secretsPath);
+    try {
+      const handle = await open(temp, 'wx', 0o600);
+      try { await handle.writeFile(JSON.stringify(file, null, 2)); await handle.sync(); }
+      finally { await handle.close(); }
+      await rename(temp, secretsPath);
+    } catch (error) {
+      await unlink(temp).catch(() => undefined);
+      throw error;
+    }
   };
 
   /** 把当前状态展开为可修改的 v2 条目集合（旧明文条目在此迁移加密），写回 secrets.json。 */

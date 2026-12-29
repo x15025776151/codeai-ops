@@ -34,7 +34,7 @@ export const EVAL_TRIGGER_RULES: EvalTriggerRule[] = [
   },
   {
     id: 'collector-ssh', kind: 'lab', scenarios: '*',
-    patterns: ['src/server/collectors/ssh.ts', 'src/server/collectors/connection.ts'],
+    patterns: ['src/server/collectors/ssh.ts', 'src/server/collectors/connection.ts', 'src/server/logGuard.ts'],
     reason: 'SSH 采集是所有场景的必备证据来源',
   },
   {
@@ -79,8 +79,13 @@ export const EVAL_TRIGGER_RULES: EvalTriggerRule[] = [
   },
   {
     id: 'collector-nginx', kind: 'lab', scenarios: ['nginx-502'],
-    patterns: ['src/server/collectors/nginx.ts', 'src/server/nginxConnection.ts'],
+    patterns: ['src/server/collectors/nginx.ts', 'src/server/nginxConnection.ts', 'src/server/logGuard.ts'],
     reason: 'nginx 采集变更（nginx 场景）',
+  },
+  {
+    id: 'collector-skywalking', kind: 'unit',
+    patterns: ['src/server/collectors/skywalking.ts', 'src/server/resourceKinds/skywalking.ts'],
+    reason: 'SkyWalking 采集变更（无 lab 夹具，执行单测验证）',
   },
   {
     id: 'lab-fixture', kind: 'lab', scenarios: '*',

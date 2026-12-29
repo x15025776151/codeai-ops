@@ -158,7 +158,7 @@ export function TransferPage({ ops }: { ops: OpsState }) {
         body: JSON.stringify({ bundle, ...(importPassphrase ? { passphrase: importPassphrase } : {}), mode, repoPaths: paths }),
       });
       setResult(imported);
-      await ops.refresh();
+      await ops.onImportApplied(mode);
     } catch (reason) {
       setImportError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -363,11 +363,11 @@ export function TransferPage({ ops }: { ops: OpsState }) {
               <div className="space-y-2">
                 <span className={eyebrow}>{t('ops.transfer.modeLabel')}</span>
                 <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
-                  <input type="radio" className={checkbox} checked={mode === 'merge'} onChange={() => setMode('merge')} />
+                  <input type="radio" name="import-mode" className={checkbox} checked={mode === 'merge'} onChange={() => setMode('merge')} />
                   {t('ops.transfer.modeMerge')}
                 </label>
                 <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
-                  <input type="radio" className={checkbox} checked={mode === 'replace'} onChange={() => setMode('replace')} />
+                  <input type="radio" name="import-mode" className={checkbox} checked={mode === 'replace'} onChange={() => setMode('replace')} />
                   {t('ops.transfer.modeReplace')}
                 </label>
                 {mode === 'replace' && (

@@ -55,12 +55,14 @@ CLIENT --> SH
 | `src/server/scenarios.ts` | 诊断场景注册表：`ScenarioSpec`（角色、采集策略、报告语义、文案） |
 | `src/server/prompts.ts` | 仅模板拼装，不写场景分支 |
 | `src/server/diagnosis.ts` | 单轮诊断编排（工具调用管线、证据、报告清洗） |
-| `src/server/routes/*` | HTTP 适配层：`system.ts` / `projects.ts` / `runs.ts` / `lab.ts`，依赖经 `routes/deps.ts` 注入 |
+| `src/server/projectService.ts` / `runService.ts` / `resourceService.ts` | 领域服务：项目/仓库/资源互斥与回滚、诊断启动/追问/重试与评估编排 |
+| `src/server/routes/*` | 纯 HTTP/SSE 适配层：`system.ts` / `projects.ts` / `runs.ts` / `lab.ts` 等，依赖经 `routes/deps.ts` 注入 |
 | `src/server/store.ts` | 项目/诊断/评估状态 + `state.json` 持久化/恢复/迁移 |
 | `src/server/runEvents.ts` | 诊断事件发布与 SSE 订阅（`RunEventBus`） |
-| `src/server/projectLock.ts` | 项目级互斥（诊断 ↔ 环境/资源修改；诊断之间不互斥） |
-| `src/server/main.ts` | 仅装配：状态初始化、鉴权中间件、注册路由、静态资源、启动与关停 |
-| `src/client/useOpsApp.ts` | 组合域 hooks（`useNavigation` / `useModelSettings` / `useProjectsState` / `useDiagnosisRun` / `useResourceForm`）并派生跨域数据 |
+| `src/server/projectLock.ts` | 项目级原子互斥锁与全局维护屏障（诊断 ↔ 环境/资源修改；全局迁移/导入与所有读写互斥） |
+| `src/server/main.ts` | 仅装配：状态初始化、鉴权与全局 JSON 错误中间件、注册路由、静态资源、启动与优雅关停 |
+| `src/client/resourceKinds.tsx` | 客户端资源类型 UI 注册表（选项文案、徽标、图标、端点格式化） |
+| `src/client/useOpsApp.ts` | 组合跨域 hooks（`useNavigation` / `useModelSettings` / `useProjectsState` / `useDiagnosisRun`）；资源表单状态局部留在 `EnvironmentsPage` |
 | `src/client/api.ts` | `request` 封装（鉴权头、401 重登） |
 
 ---
@@ -75,7 +77,7 @@ CLIENT --> SH
 4. `src/shared/resourceKinds.ts` · `RESOURCE_KINDS`、`RESOURCE_DEFAULT_PORTS`、`RESOURCE_FORM_DEFAULTS` 补默认值。
 5. 新建 `src/server/collectors/<kind>.ts`：实现 `Collector`（`id` / `operations` / `supports` / `describe` / `describeTool` / `collect`）。
 6. `src/server/collectors/index.ts` · `COLLECTORS` 注册该采集器。
-7. `src/client/useResourceForm.ts` + `src/client/components/EnvironmentsPage.tsx` 补表单字段与 `KIND_BADGE`。
+7. `src/client/resourceKinds.tsx` 补齐 `RESOURCE_KIND_UI` 注册项（文案、徽标、图标、端点格式化），并在 `src/client/useResourceForm.ts` + 独立 `*ResourceFields.tsx` 补齐表单字段。
 8. `src/server/architecture.test.ts` 的 fixtures 列表补该 kind 的样例。
 9. 运行 `pnpm verify`。
 
@@ -164,17 +166,17 @@ CLIENT --> SH
 | 规则 ID | 检查内容 | 级别 |
 |---------|---------|------|
 | R1 | shared 不得依赖 server/client；第三方仅允许 `zod` | error |
-| R2 | client 不得依赖 server | error |
+| R2 | client 不得依赖 server、Node 内置模块（`node:*`）或服务端包 | error |
 | R3 | server 不得依赖 client | error |
 | R4 | routes 文件不得互相 import（仅允许 `routes/deps.ts`） | error |
 | R5 | routes 不得直接 import 驱动库（`ssh2`/`pg`/`mysql2`/`mysql2/promise`/`ioredis`） | error |
 | R6 | routes 不得直接 import `collectors/<具体实现>.ts`（只允许 `collectors/index.ts`） | error |
 | R7 | resourceKinds 不得依赖 routes 或顶层编排模块（store/runEvents/projectLock/main/diagnosis） | error |
 | R8 | collectors 不得依赖 routes 或顶层编排模块（store/runEvents/projectLock/main/diagnosis） | error |
-| R9 | 顶层服务模块（`src/server/*.ts` 除 `main.ts`）不得依赖 routes | error |
+| R9 | 顶层服务模块（`src/server/*.ts` 除 `main.ts`）不得依赖 routes，且只能经 `collectors/index.ts` 或 `collectors/connection.ts` 访问采集器 | error |
 | R10 | `src/**` 不允许循环依赖 | error |
 | R11 | 文件行数预算（见 `scripts/arch-allowlist.json` 的 `budgets`） | error |
-| R12 | `package.json` `dependencies` 必须与 `scripts/arch-allowlist.json` 的 `runtimeDeps` 完全一致 | error |
+| R12 | `package.json` `dependencies` 必须与 `scripts/arch-allowlist.json` 的 `runtimeDeps` 完全一致，且无未被 `src/` 导入的死依赖 | error |
 | R13 | 例外只能来自 `scripts/arch-allowlist.json` 的 `exceptions`，每条必须含 `file`/`rule`/`reason` | guard 自检 |
 | `--report` | 打印行数 Top 20、预算余量、TODO/FIXME 计数、运行时依赖、例外清单；退出码 0 | 仅输出 |
 | `--quick` | 只跑 import 规则 + 预算/白名单，静默成功（供编辑器 hook 用） | — |

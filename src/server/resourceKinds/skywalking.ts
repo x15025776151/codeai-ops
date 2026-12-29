@@ -16,6 +16,7 @@ function graphqlUrl(baseUrl: string): URL {
 export const skywalkingKind: ResourceKindModule<'skywalking'> = {
   kind: 'skywalking',
   publicKeys: ['id', 'kind', 'name', 'environment', 'baseUrl', 'auth', 'insecureTls', 'caCert'],
+  requiresSecret: resource => resource.auth !== 'none',
   async validate(_project, resource, secret, _secrets, signal) {
     let response;
     try {

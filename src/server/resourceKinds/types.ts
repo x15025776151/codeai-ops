@@ -13,6 +13,8 @@ export interface ResourceKindModule<K extends Resource['kind'] = Resource['kind'
   readonly kind: K;
   /** 对外返回字段（不含 enabled，由 publicResource 统一追加）。 */
   readonly publicKeys: readonly string[];
+  /** 该资源配置是否要求必须存在凭据；省略时默认返回 true。 */
+  requiresSecret?(resource: ResourceOf<K>): boolean;
   validate(project: Project, resource: ResourceOf<K>, secret: string, secrets: SecretStore, signal: AbortSignal): Promise<ResourceValidation>;
   /** 诊断 inventory 中该资源的摘要（含 id/kind/name/environment 基础字段）。 */
   inventory(resource: ResourceOf<K>): Record<string, unknown>;

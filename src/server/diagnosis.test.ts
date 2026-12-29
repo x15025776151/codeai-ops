@@ -864,20 +864,25 @@ test('grafana_query evidence keeps a result table and evidence_read pages it by 
     } };
     const status = await diagnose(run, { ...project, resources: [grafana] }, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
     assert.equal(status, 'completed');
-    const firstEvidence = JSON.parse(first) as { id: string; operation: string; table: ResultTable; excerpt: string };
+    const firstEvidence = JSON.parse(first) as { id: string; operation: string; excerpt: string; table?: unknown; tableMeta?: { rows: number; columns: string[]; truncated: boolean } };
     assert.equal(firstEvidence.operation, 'grafana_query');
-    assert.deepEqual(firstEvidence.table.columns.map(column => column.name), ['time', 'p99', 'errors']);
-    // 时间点 1、2、3 对齐成 3 行；p99 在 t=2 缺失、errors 在 t=3 缺失，都填 null
-    assert.deepEqual(firstEvidence.table.rows, [[1, 10, 1], [2, null, 2], [3, 30, null]]);
+    assert.equal('table' in firstEvidence, false, 'tool return to LLM must strip raw table');
+    assert.deepEqual(firstEvidence.tableMeta, { rows: 3, columns: ['time', 'p99', 'errors'], truncated: false });
     assert.match(firstEvidence.excerpt, /"columns":\["time","p99","errors"\]/);
     assert.match(firstEvidence.excerpt, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/, 'time column is rendered as ISO string');
-    assert.ok(run.events.some(event => event.type === 'evidence' && event.evidence.table?.rows.length === 3), 'evidence event carries the table');
-    const page = JSON.parse(second) as { operation: string; table: ResultTable };
+    const hostEvent = run.events.find(event => event.type === 'evidence' && event.evidence.id === firstEvidence.id);
+    assert.ok(hostEvent && hostEvent.type === 'evidence' && hostEvent.evidence.table, 'evidence event carries the table');
+    assert.deepEqual(hostEvent.evidence.table.columns.map(column => column.name), ['time', 'p99', 'errors']);
+    // 时间点 1、2、3 对齐成 3 行；p99 在 t=2 缺失、errors 在 t=3 缺失，都填 null
+    assert.deepEqual(hostEvent.evidence.table.rows, [[1, 10, 1], [2, null, 2], [3, 30, null]]);
+    const page = JSON.parse(second) as { operation: string; evidenceId: string; table: ResultTable };
     assert.equal(page.operation, 'evidence_read');
+    assert.equal(page.evidenceId, firstEvidence.id);
     assert.deepEqual(page.table.columns, [{ name: 'errors', type: 'number' }]);
     assert.deepEqual(page.table.rows, [[1], [2], [null]]);
     assert.equal(page.table.truncated, false);
     assert.match(page.table.note!, /rows 0-3 of 3/);
+    assert.equal(run.events.filter(event => event.type === 'evidence' && event.evidence.operation === 'evidence_read').length, 0, 'evidence_read does not register duplicate evidence');
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
@@ -919,14 +924,17 @@ test('analyze callback transforms a previous result table and registers an analy
     } };
     const status = await diagnose(run, { ...project, resources: [grafana] }, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
     assert.equal(status, 'completed');
-    const result = JSON.parse(analyzed) as { id: string; operation: string; resourceId?: string; table: ResultTable };
+    const result = JSON.parse(analyzed) as { id: string; operation: string; resourceId?: string; table?: unknown; tableMeta?: { rows: number; columns: string[]; truncated: boolean } };
     assert.equal(result.operation, 'analyze');
     assert.equal(result.resourceId, 'graf-1', 'analyze evidence inherits the source resourceId');
-    assert.deepEqual(result.table.columns.map(column => column.name), ['count_rows0', 'max_p99']);
-    assert.deepEqual(result.table.rows, [[3, 30]]);
+    assert.equal('table' in result, false, 'analyze tool return to LLM must strip raw table');
+    assert.deepEqual(result.tableMeta, { rows: 1, columns: ['count_rows0', 'max_p99'], truncated: false });
     const starts = run.events.filter(event => event.type === 'tool_start' && event.operation === 'analyze');
     assert.equal(starts.length, 1);
-    assert.ok(run.events.some(event => event.type === 'evidence' && event.evidence.id === result.id && event.evidence.table), 'analyze evidence is registered in run events');
+    const analyzeEvent = run.events.find(event => event.type === 'evidence' && event.evidence.id === result.id);
+    assert.ok(analyzeEvent && analyzeEvent.type === 'evidence' && analyzeEvent.evidence.table, 'analyze evidence is registered in run events');
+    assert.deepEqual(analyzeEvent.evidence.table.columns.map(column => column.name), ['count_rows0', 'max_p99']);
+    assert.deepEqual(analyzeEvent.evidence.table.rows, [[3, 30]]);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }

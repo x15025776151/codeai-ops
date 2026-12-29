@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronRight, Loader2, Minus, X } from 'lucide-react';
-import type { DiagnosticEvent, Resource, RunMode } from '../shared/contracts.js';
+import type { DiagnosticEvent, EvidenceOperation, Resource, RunMode } from '../shared/contracts.js';
 import { modeVariant } from './modeCopy.js';
 import {
   buildTrace, formatDuration, groupTrace, oneLine, operationMeta,
@@ -20,6 +20,7 @@ const CATEGORY_STYLE: Record<TraceCategory, string> = {
   k8s: 'border-blue-200 text-blue-600 dark:border-blue-500/30 dark:text-blue-400',
   docker: 'border-cyan-200 text-cyan-600 dark:border-cyan-500/30 dark:text-cyan-400',
   http: 'border-teal-200 text-teal-600 dark:border-teal-500/30 dark:text-teal-400',
+  nginx: 'border-lime-200 text-lime-600 dark:border-lime-500/30 dark:text-lime-400',
   grafana: 'border-orange-200 text-orange-600 dark:border-orange-500/30 dark:text-orange-400',
   skywalking: 'border-indigo-200 text-indigo-600 dark:border-indigo-500/30 dark:text-indigo-400',
   other: 'border-slate-200 text-slate-500 dark:border-slate-700/50 dark:text-slate-400',
@@ -34,12 +35,13 @@ const CATEGORY_KEYS: Record<TraceCategory, string> = {
   k8s: 'categoryKubernetes',
   docker: 'categoryDocker',
   http: 'categoryHttp',
+  nginx: 'categoryNginx',
   grafana: 'categoryGrafana',
   skywalking: 'categorySkywalking',
   other: 'categoryOther',
 };
 
-const OPERATION_KEYS: Record<string, string> = {
+const OPERATION_KEYS: Record<EvidenceOperation, string> = {
   inventory: 'opInventory',
   repo_list: 'opRepoList',
   repo_search: 'opRepoSearch',
@@ -52,6 +54,8 @@ const OPERATION_KEYS: Record<string, string> = {
   repo_trace: 'opRepoTrace',
   repo_architecture: 'opRepoArchitecture',
   skill_read: 'opSkillRead',
+  evidence_read: 'opEvidenceRead',
+  analyze: 'opAnalyze',
   host_status: 'opHostStatus',
   host_read: 'opHostRead',
   log_tail: 'opLogTail',
@@ -69,6 +73,8 @@ const OPERATION_KEYS: Record<string, string> = {
   docker_read: 'opDockerRead',
   http_doc: 'opHttpDoc',
   http_call: 'opHttpCall',
+  nginx_status: 'opNginxStatus',
+  nginx_read: 'opNginxRead',
   grafana_status: 'opGrafanaStatus',
   grafana_read: 'opGrafanaRead',
   grafana_query: 'opGrafanaQuery',
@@ -89,17 +95,17 @@ export function CollectionTrace({ events, resources, running, mode }: {
   mode: RunMode;
 }) {
   const { t } = useTranslation();
-  const allRows = groupTrace(buildTrace(events, running));
+  const allRows = useMemo(() => groupTrace(buildTrace(events, running)), [events, running]);
   const [category, setCategory] = useState<TraceCategory | 'all'>('all');
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [follow, setFollow] = useState(true);
   const [now, setNow] = useState(() => Date.now());
   const scroller = useRef<HTMLDivElement>(null);
   // 叙述行（note）不绑定类别，过滤时始终保留
-  const rows = category === 'all'
+  const rows = useMemo(() => category === 'all'
     ? allRows
-    : allRows.filter(row => row.kind === 'note' || row.category === category);
-  const categories = Array.from(new Set(allRows.flatMap(row => row.kind === 'note' ? [] : [row.category])));
+    : allRows.filter(row => row.kind === 'note' || row.category === category), [allRows, category]);
+  const categories = useMemo(() => Array.from(new Set(allRows.flatMap(row => row.kind === 'note' ? [] : [row.category]))), [allRows]);
   useEffect(() => { if (category !== 'all' && !categories.includes(category)) setCategory('all'); }, [categories, category]);
   const hasRunning = allRows.some(row => row.kind === 'action'
     ? row.status === 'running'
@@ -225,7 +231,7 @@ function ActionRow({ action, resources, isOpen, onToggle, elapsedOf }: {
   const meta = operationMeta(action.operation);
   const expandable = action.detail.length > 0;
   const elapsed = elapsedOf(action);
-  const opKey = OPERATION_KEYS[action.operation];
+  const opKey = (OPERATION_KEYS as Record<string, string | undefined>)[action.operation];
   const label = action.denied
     ? t('ops.trace.permissionDenied', { tool: action.operation })
     : opKey ? t(`ops.trace.${opKey}`) : meta.label;

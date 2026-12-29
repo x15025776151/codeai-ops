@@ -29,11 +29,11 @@ export function formatRemoteFailure(code: number | null | undefined, stderr: str
 }
 export function readCommand(ssh: Client, command: string, signal: AbortSignal) {
   return new Promise<string>((resolve, reject) => {
-    const abort = () => reject(new Error(
-      signal.reason?.name === 'TimeoutError'
-        ? 'SSH collection timed out after 60s. Retry with a lighter recipe (e.g. host_read processes/load instead of docker_stats or journal, or a narrower grep_log pattern).'
-        : 'SSH collection was cancelled'
-    ));
+    const abortMessage = () => signal.reason?.name === 'TimeoutError'
+      ? 'SSH collection timed out after 60s. Retry with a lighter recipe (e.g. host_read processes/load instead of docker_stats or journal, or a narrower grep_log pattern).'
+      : 'SSH collection was cancelled';
+    if (signal.aborted) { reject(new Error(abortMessage())); return; }
+    const abort = () => reject(new Error(abortMessage()));
     signal.addEventListener('abort', abort, { once: true });
     ssh.exec(command, (err, stream) => {
       if (err) { signal.removeEventListener('abort', abort); reject(err); return; }
@@ -53,7 +53,10 @@ export function readCommand(ssh: Client, command: string, signal: AbortSignal) {
         if (length > 0) errors.push(data.subarray(0, length));
         errSize += length;
       });
-      stream.on('error', reject).on('close', (code: number | null) => {
+      stream.on('error', (error: unknown) => {
+        signal.removeEventListener('abort', abort);
+        reject(error);
+      }).on('close', (code: number | null) => {
         signal.removeEventListener('abort', abort);
         const stderr = Buffer.concat(errors).toString('utf8').trim();
         const stdout = `${Buffer.concat(chunks).toString('utf8')}${truncated ? '\n[OUTPUT TRUNCATED]' : ''}`;
@@ -166,13 +169,19 @@ export function parseClusterSlots(raw: unknown, fallbackHost: string) {
   return [...nodes.values()];
 }
 
-async function openDirectClusterSession(resource: RedisClusterResource, password: string): Promise<RedisSession> {
+async function openDirectClusterSession(resource: RedisClusterResource, password: string, signal: AbortSignal): Promise<RedisSession> {
+  signal.throwIfAborted();
   const cluster = createClusterClient(resource.seeds, resource, password);
+  const stop = () => cluster.disconnect();
+  signal.addEventListener('abort', stop, { once: true });
   try {
     await cluster.connect();
+    signal.throwIfAborted();
   } catch (error) {
     cluster.disconnect();
     throw error;
+  } finally {
+    signal.removeEventListener('abort', stop);
   }
   return buildClusterSession(cluster, () => undefined, new Map());
 }
@@ -247,7 +256,7 @@ export async function openRedisSession(project: Project, resource: RedisResource
     const clusterResource: RedisClusterResource = resource;
     return clusterResource.via
       ? openSshClusterSession(project, clusterResource, password, secrets, signal)
-      : openDirectClusterSession(clusterResource, password);
+      : openDirectClusterSession(clusterResource, password, signal);
   }
   const connection = await openResourceConnection(project, resource, secrets, signal);
   const redis = createRedisClient(connection.host, connection.port, { username: resource.username, password, db: resource.db ?? 0 });
@@ -284,6 +293,7 @@ export async function localForward(ssh: Client, target: { host: string; port: nu
   if (!address || typeof address === 'string') { server.close(); throw new Error('Could not allocate a local SSH forwarding port'); }
   const close = () => server.close();
   signal.addEventListener('abort', close, { once: true });
+  server.once('close', () => signal.removeEventListener('abort', close));
   return { server, host: '127.0.0.1', port: address.port };
 }
 export async function openResourceConnection(project: Project, resource: { host: string; port: number; via?: string }, secrets: SecretStore, signal: AbortSignal) {

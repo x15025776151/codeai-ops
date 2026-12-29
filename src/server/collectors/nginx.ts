@@ -1,29 +1,26 @@
 import { NGINX_READ_RECIPES, type ToolInput } from '../../shared/contracts.js';
+import {
+  CONCRETE_LOG_PATH,
+  isGlobPattern,
+  logEntryMatches,
+  logStaticRoot,
+  resolvePathSnippet,
+  rootContainmentGuard,
+  shellQuote,
+} from '../logGuard.js';
 import { nginxSshHost, type NginxResource } from '../nginxConnection.js';
 import { openSsh, readCommand, SSH_COLLECTION_TIMEOUT_MS } from './connection.js';
-import { shellQuote } from './ssh.js';
 import type { Collector } from './types.js';
 
-const GLOB = /[*?]/;
 const PATTERN = /^[A-Za-z0-9][A-Za-z0-9 _.:/@,%+-]{0,199}$/;
 const MAX_LOG_MATCHES = 50;
-
-/** 白名单条目匹配：glob 按 `*`/`?` 转正则，非 glob 支持目录前缀。 */
-function logEntryMatches(entry: string, candidate: string) {
-  if (GLOB.test(entry)) {
-    let source = '^';
-    for (const char of entry) source += char === '*' ? '[^/]*' : char === '?' ? '[^/]' : char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`${source}$`).test(candidate);
-  }
-  return candidate === entry || candidate.startsWith(entry.endsWith('/') ? entry : `${entry}/`);
-}
 
 function requirePattern(value: string) {
   if (!PATTERN.test(value)) throw new Error(`Invalid grep pattern: ${value.slice(0, 60)}。pattern 只能包含字母、数字与空白及 :./@,%+-`);
   return value;
 }
 function requireLogPath(resource: NginxResource, candidate: string) {
-  if (!candidate.startsWith('/') || candidate.split('/').includes('..')) throw new Error(`Invalid log path: ${candidate}`);
+  if (!candidate.startsWith('/') || !CONCRETE_LOG_PATH.test(candidate) || candidate.split('/').includes('..')) throw new Error(`Invalid log path: ${candidate}`);
   const entry = resource.logFiles.find(item => logEntryMatches(item, candidate));
   if (!entry) throw new Error(`Log path not allowed: ${candidate}。Configured log entries: ${resource.logFiles.join(', ') || '(none)'}`);
   return entry;
@@ -32,12 +29,9 @@ function requireLogPath(resource: NginxResource, candidate: string) {
 /** 与 ssh collector 的 logFilePrelude 同范式：先解析软链并校验未逃出白名单根目录。 */
 function logFilePrelude(entry: string, candidate: string) {
   const file = shellQuote(candidate);
-  if (!GLOB.test(entry) && entry === candidate) return `f=${file}; r="$f"; [ -f "$r" ] || { echo "not a regular file: $f" >&2; exit 3; }; `;
-  const root = (() => { if (!GLOB.test(entry)) return entry.replace(/\/+$/, '') || '/'; const index = entry.search(GLOB); const slash = entry.lastIndexOf('/', index); return entry.slice(0, slash) || '/'; })();
-  const guard = root === '/'
-    ? 'case "$r" in /*) ;; *) echo "log path outside configured root /" >&2; exit 4;; esac'
-    : `case "$r" in ${shellQuote(root)}|${shellQuote(root)}/*) ;; *) echo "log path outside configured root ${root}" >&2; exit 4;; esac`;
-  return `f=${file}; r=$(readlink -f -- "$f" 2>/dev/null || printf '%s' "$f"); ${guard}; [ -f "$r" ] || { echo "not a regular file: $r" >&2; exit 3; }; `;
+  if (!isGlobPattern(entry) && entry === candidate) return `f=${file}; r="$f"; [ -f "$r" ] || { echo "not a regular file: $f" >&2; exit 3; }; `;
+  const root = logStaticRoot(entry);
+  return `f=${file}; ${resolvePathSnippet('f')}; ${rootContainmentGuard(root)}; [ -f "$r" ] || { echo "not a regular file: $r" >&2; exit 3; }; `;
 }
 
 function grepCommand(entry: string, candidate: string, pattern: string) {

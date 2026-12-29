@@ -71,6 +71,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
       : 'border-slate-200 text-slate-400 dark:border-slate-700/50 dark:text-slate-500';
   const confidenceLabel = (value: Report['findings'][number]['confidence']) =>
     value === 'high' ? t('ops.diagnosis.confidenceHigh') : value === 'medium' ? t('ops.diagnosis.confidenceMedium') : t('ops.diagnosis.confidenceLow');
+  const resourceNameById = new Map((ops.project?.resources ?? []).map(resource => [resource.id, resource.name]));
   const evidenceById = new Map(ops.events
     .filter((event): event is Extract<DiagnosticEvent, { type: 'evidence' }> => event.type === 'evidence')
     .map(event => [event.evidence.id, event.evidence]));
@@ -361,7 +362,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                                     const evidence = evidenceById.get(id);
                                     return evidence ? (
                                       <div key={id} className="rounded-md border border-slate-200 bg-white p-1.5 dark:border-slate-700/40 dark:bg-obsidian-800">
-                                        <b className="block font-mono text-[10px] text-slate-500 dark:text-slate-400">{`${evidence.operation}${evidence.resourceId ? ` · ${evidence.resourceId}` : ''}`}</b>
+                                        <b className="block font-mono text-[10px] text-slate-500 dark:text-slate-400">{`${evidence.operation}${evidence.resourceId ? ` · ${resourceNameById.get(evidence.resourceId) ?? evidence.resourceId}` : ''}`}</b>
                                         <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-slate-600 dark:text-slate-300">{evidence.excerpt}</pre>
                                       </div>
                                     ) : null;
@@ -428,7 +429,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
           </section>
         ) : null}
 
-        <CollectionTrace events={ops.events} resources={ops.environmentResources} running={running} mode={ops.activeMode} />
+        <CollectionTrace events={ops.events} resources={ops.project?.resources ?? []} running={running} mode={ops.activeMode} />
       </div>
 
       <ContextSidebar ops={ops} />

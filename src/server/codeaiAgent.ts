@@ -1,5 +1,5 @@
 import { AnthropicMessagesProvider, OpenAIChatProvider } from '@codeai/agent-core';
-import { AgentHost, createDefaultHostDeps, type AgentEventName, type AgentEventMap, type ModelProviderResolver } from '@codeai/agent-runtime';
+import { AgentHost, createDefaultHostDeps, type AgentEventMap, type ModelProviderResolver } from '@codeai/agent-runtime';
 import type { AgentRunOptions, DiagnosticAgentPort } from './agent.js';
 import type { ModelProtocol } from '../shared/modelConfig.js';
 import { log } from './log.js';
@@ -16,6 +16,9 @@ const REPORT_REPAIR_PROMPT = '你刚才没有调用 StructuredOutput 工具，�
 /** 这些工具的失败已走各自上报路径（collect / analyze 回调、headlessRun 错误），不作为权限拒绝上报。 */
 const ALLOWED_TOOL_NAMES = new Set(['ops_collect', 'ops_analyze', STRUCTURED_OUTPUT_TOOL]);
 const ANALYZE_TOOL = 'ops_analyze';
+/** 报告格式修复最多追跑轮数，避免模型持续拒交结构化报告导致无限消耗 Token。 */
+const MAX_REPAIR_ROUNDS = 2;
+const CLOSE_WAIT_TIMEOUT_MS = 5_000;
 /** 与运行时默认解析器（`defaults/modelResolver.ts`）相同的保守值：这里没有 providers.json 可读。 */
 const MAX_OUTPUT_TOKENS = 32_000;
 /** 模型请求长时间无任何活动（文本/工具/用量/重试）时的兜底上限，防止上游请求悬挂让会话永远停在 running；0 关闭。 */
@@ -150,10 +153,11 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       toolCalls.set(event.toolCallId, { name: event.toolName, ...(event.toolInput ? { input: event.toolInput } : {}) });
     };
     const onToolResult = (event: AgentEventMap['tool_use_result']) => {
-      if (!sessions.has(event.sessionId) || !event.isError) return;
+      if (!sessions.has(event.sessionId)) return;
       touch();
       const call = toolCalls.get(event.toolCallId);
       toolCalls.delete(event.toolCallId);
+      if (!event.isError) return;
       // ops_collect / StructuredOutput 的失败已由 collect 回调或 headlessRun 错误路径上报。
       if (!call || ALLOWED_TOOL_NAMES.has(call.name)) return;
       onDenied?.({ toolName: call.name, ...(call.input ? { toolInput: call.input } : {}), reason: event.result });
@@ -177,7 +181,24 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       for (const resolve of waiters) resolve();
     };
     const waitForClose = async (id: string, expected: number) => {
-      while ((closeCounts.get(id) ?? 0) < expected) await new Promise<void>(resolve => closeWaiters.push(resolve));
+      const deadline = Date.now() + CLOSE_WAIT_TIMEOUT_MS;
+      while ((closeCounts.get(id) ?? 0) < expected) {
+        stopSignal.signal.throwIfAborted();
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        await new Promise<void>((resolve, reject) => {
+          const onWaitAbort = () => { cleanup(); reject(stopSignal.signal.reason ?? new Error('Aborted')); };
+          const timer = setTimeout(() => { cleanup(); resolve(); }, remaining);
+          const wake = () => { cleanup(); resolve(); };
+          const cleanup = () => {
+            clearTimeout(timer);
+            stopSignal.signal.removeEventListener('abort', onWaitAbort);
+            closeWaiters = closeWaiters.filter(item => item !== wake);
+          };
+          closeWaiters.push(wake);
+          stopSignal.signal.addEventListener('abort', onWaitAbort, { once: true });
+        });
+      }
     };
     this.host.on('context_usage', onContextUsage);
     this.host.on('tool_use_start', onToolStart);
@@ -210,8 +231,11 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
         }
         if (result.structured !== undefined) return JSON.stringify(result.structured);
         try { return JSON.stringify(parseReportJson(result.text)); }
-        catch { log('warn', 'codeai.run.repair', { sessionId: activeSession, subtype: result.subtype, textLength: result.text.length }); }
-        signal.throwIfAborted();
+        catch { log('warn', 'codeai.run.repair', { sessionId: activeSession, round: rounds, subtype: result.subtype, textLength: result.text.length }); }
+        if (rounds > MAX_REPAIR_ROUNDS) {
+          throw new Error(`模型连续 ${MAX_REPAIR_ROUNDS} 次修复仍未返回合法的结构化报告 JSON`);
+        }
+        stopSignal.signal.throwIfAborted();
         if (activeSession) await waitForClose(activeSession, rounds);
         result = await startSession(REPORT_REPAIR_PROMPT);
       }
@@ -231,15 +255,5 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       for (const id of created) { this.collectors.delete(id); this.analyzers.delete(id); }
       await Promise.all(created.map(id => this.host.dispose(id).catch(() => undefined)));
     }
-  }
-}
-
-export function normalizeCodeAIEvent(event: AgentEventName, payload: AgentEventMap[AgentEventName]) {
-  switch (event) {
-    case 'assistant_text': return { type: 'text', text: (payload as AgentEventMap['assistant_text']).text };
-    case 'tool_use_start': return { type: 'tool', name: (payload as AgentEventMap['tool_use_start']).toolName };
-    case 'task_complete': return { type: 'complete' };
-    case 'error': return { type: 'error', message: (payload as AgentEventMap['error']).message };
-    default: return null;
   }
 }

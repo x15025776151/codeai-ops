@@ -1,42 +1,37 @@
 import { HOST_READ_RECIPES, type ToolInput } from '../../shared/contracts.js';
+import { dockerSshHost } from '../dockerConnection.js';
+import {
+  CONCRETE_LOG_PATH,
+  SAFE_GLOB_ENTRY,
+  globToRegExp,
+  isGlobPattern,
+  logEntryMatches,
+  logStaticRoot,
+  resolvePathSnippet,
+  rootContainmentGuard,
+  shellQuote,
+} from '../logGuard.js';
 import { openSsh, readCommand, SSH_COLLECTION_TIMEOUT_MS, type Host } from './connection.js';
 import type { Collector } from './types.js';
 
-const GLOB = /[*?]/;
+export { globToRegExp, logEntryMatches, logStaticRoot, shellQuote };
+
 const PATH_LIKE = /^(?:\/|~\/|\.\.?\/)/;
 const UNIT_NAME = /^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,199}$/;
 const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
-const CONCRETE_LOG_PATH = /^\/[A-Za-z0-9_./-]+$/;
 
-export function shellQuote(value: string) {
-  if (/[\x00-\x1f'\\]/.test(value)) throw new Error('Invalid argument characters');
-  return `'${value}'`;
-}
-export function globToRegExp(pattern: string) {
-  let source = '^';
-  for (const char of pattern) {
-    if (char === '*') source += '[^/]*';
-    else if (char === '?') source += '[^/]';
-    else source += char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-  return new RegExp(`${source}$`);
-}
-export function logEntryMatches(entry: string, candidate: string) {
-  if (GLOB.test(entry)) return globToRegExp(entry).test(candidate);
-  return candidate === entry || candidate.startsWith(entry.endsWith('/') ? entry : `${entry}/`);
-}
-export function logStaticRoot(entry: string) {
-  if (!GLOB.test(entry)) return entry.replace(/\/+$/, '') || '/';
-  const index = entry.search(GLOB);
-  const slash = entry.lastIndexOf('/', index);
-  return entry.slice(0, slash) || '/';
-}
-function requireUnit(value: string) {
+function requireUnit(host: Host, value: string) {
   if (!UNIT_NAME.test(value)) throw new Error(`Invalid systemd unit: ${value}`);
+  if (host.units.length > 0 && !host.units.includes(value)) {
+    throw new Error(`Systemd unit not configured. Configured units: ${host.units.join(', ')}`);
+  }
   return value;
 }
-function requireContainer(value: string) {
+function requireContainer(value: string, allowedContainers?: readonly string[]) {
   if (!CONTAINER_NAME.test(value)) throw new Error(`Invalid container name: ${value}`);
+  if (allowedContainers && allowedContainers.length > 0 && !allowedContainers.includes(value)) {
+    throw new Error(`Container not allowed. Configured containers: ${allowedContainers.join(', ')}`);
+  }
   return value;
 }
 function requireLogEntry(host: Host, candidate: string) {
@@ -53,14 +48,11 @@ function logFilePrelude(entry: string, candidate: string, mode: 'tail' | 'grep' 
   const listing = mode === 'tail'
     ? `if [ -d "$r" ]; then echo ${shellQuote(LOG_DIR_LISTING_HINT)}; find "$r" -maxdepth 1 -type f -print 2>/dev/null | sort -u | head -n 80 | cut -c 1-400; exit 0; fi; `
     : '';
-  if (!GLOB.test(entry) && entry === candidate) {
+  if (!isGlobPattern(entry) && entry === candidate) {
     return `f=${file}; r="$f"; ${listing}${missing}`;
   }
   const root = logStaticRoot(entry);
-  const guard = root === '/'
-    ? 'case "$r" in /*) ;; *) echo "log path outside configured root /" >&2; exit 4;; esac'
-    : `case "$r" in ${shellQuote(root)}|${shellQuote(root)}/*) ;; *) echo "log path outside configured root ${root}" >&2; exit 4;; esac`;
-  return `f=${file}; r=$(readlink -f -- "$f" 2>/dev/null || printf '%s' "$f"); ${guard}; ${listing}${missing}`;
+  return `f=${file}; ${resolvePathSnippet('f')}; ${rootContainmentGuard(root)}; ${listing}${missing}`;
 }
 function tailCommand(entry: string, candidate: string) {
   return `${logFilePrelude(entry, candidate, 'tail')}tail -c 8192 -- "$r"`;
@@ -71,8 +63,8 @@ function grepCommand(entry: string, candidate: string, pattern: string) {
 function listLogsCommand(host: Host) {
   if (!host.logs.length) return "echo 'No log entries configured' >&2; exit 3";
   const parts = host.logs.map(entry => {
-    if (GLOB.test(entry)) {
-      if (!/^\/[A-Za-z0-9_./*?-]+$/.test(entry)) throw new Error(`Invalid log glob: ${entry}`);
+    if (isGlobPattern(entry)) {
+      if (!SAFE_GLOB_ENTRY.test(entry)) throw new Error(`Invalid log glob: ${entry}`);
       return `for f in ${entry}; do [ -f "$f" ] && printf '%s\\n' "$f"; done`;
     }
     const quoted = shellQuote(entry);
@@ -89,7 +81,7 @@ function httpProbe(target: string) {
   if (path.split('/').includes('..')) throw new Error('http_probe path must not contain ..');
   return `curl -sS -m 5 -i -- ${shellQuote(`http://127.0.0.1:${port}${path}`)}`;
 }
-function hostReadCommand(host: Host, argument: string) {
+function hostReadCommand(host: Host, argument: string, allowedContainers?: readonly string[]) {
   const tokens = argument.trim().split(/\s+/).filter(Boolean);
   if (!tokens.length) throw new Error(`host_read requires a recipe. Recipes: ${HOST_READ_RECIPES.join(', ')}`);
   const [recipe, ...rest] = tokens;
@@ -102,11 +94,11 @@ function hostReadCommand(host: Host, argument: string) {
     case 'memory': noTarget(); return 'free -m; echo; head -n 30 /proc/meminfo';
     case 'load': noTarget(); return 'uptime; cat /proc/loadavg';
     case 'sysinfo': noTarget(); return 'uname -a; date -Is; hostname; nproc';
-    case 'systemd_status': return `systemctl status --no-pager -l ${shellQuote(requireUnit(target))}`;
-    case 'journal': return `journalctl --no-pager -n 80 --since '2 hours ago' -u ${shellQuote(requireUnit(target))}`;
+    case 'systemd_status': return `systemctl status --no-pager -l ${shellQuote(requireUnit(host, target))}`;
+    case 'journal': return `journalctl --no-pager -n 80 --since '2 hours ago' -u ${shellQuote(requireUnit(host, target))}`;
     case 'docker_ps': noTarget(); return 'docker ps --no-trunc';
     case 'docker_stats': noTarget(); return 'docker stats --no-stream';
-    case 'docker_logs': return `docker logs --tail 80 --timestamps ${shellQuote(requireContainer(target))}`;
+    case 'docker_logs': return `docker logs --tail 80 --timestamps ${shellQuote(requireContainer(target, allowedContainers))}`;
     case 'http_probe': return httpProbe(target);
     case 'list_logs': noTarget(); return listLogsCommand(host);
     case 'tail_log': return tailCommand(requireLogEntry(host, target), target);
@@ -120,13 +112,13 @@ function hostReadCommand(host: Host, argument: string) {
       const [unit, ...patternParts] = rest;
       const pattern = patternParts.join(' ');
       if (!unit || !pattern) throw new Error('journal_grep expects "<unit> <pattern>"');
-      return `journalctl --no-pager -r -n 2000 --since '2 hours ago' -u ${shellQuote(requireUnit(unit))} | LC_ALL=C grep -F -n -i -m 50 -- ${shellQuote(pattern)}; c=$?; [ "$c" -le 1 ] || exit "$c"`;
+      return `journalctl --no-pager -r -n 2000 --since '2 hours ago' -u ${shellQuote(requireUnit(host, unit))} | LC_ALL=C grep -F -n -i -m 50 -- ${shellQuote(pattern)}; c=$?; [ "$c" -le 1 ] || exit "$c"`;
     }
     case 'docker_grep_logs': {
       const [container, ...patternParts] = rest;
       const pattern = patternParts.join(' ');
       if (!container || !pattern) throw new Error('docker_grep_logs expects "<container> <pattern>"');
-      return `docker logs --tail 2000 --timestamps ${shellQuote(requireContainer(container))} 2>&1 | LC_ALL=C grep -F -i -- ${shellQuote(pattern)} | tail -n 50`;
+      return `docker logs --tail 2000 --timestamps ${shellQuote(requireContainer(container, allowedContainers))} 2>&1 | LC_ALL=C grep -F -i -- ${shellQuote(pattern)} | tail -n 50`;
     }
     case 'npu_smi': noTarget(); return "command -v npu-smi >/dev/null 2>&1 || { echo 'npu-smi not found on this host' >&2; exit 127; }; npu-smi info 2>&1 | head -n 200";
     default:
@@ -136,16 +128,16 @@ function hostReadCommand(host: Host, argument: string) {
       throw new Error(`Unknown host_read recipe "${recipe}". Recipes: ${HOST_READ_RECIPES.join(', ')}`);
   }
 }
-export function hostCommand(host: Host, input: ToolInput) {
+export function hostCommand(host: Host, input: ToolInput, options?: { allowedContainers?: readonly string[] }) {
   switch (input.operation) {
-    case 'host_status': return "LC_ALL=C; export LC_ALL; uptime; free -m; df -hP; df -hP /var/tmp/opsdemo 2>/dev/null || true; if [ -r /proc/loadavg ]; then awk '{print \"loadavg=\"$0}' /proc/loadavg; fi; ps -eo pid,ppid,comm,args,pcpu,pmem --sort=-pcpu 2>/dev/null | head -n 24 || true; for f in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max; do if [ -r \"$f\" ]; then printf '\\n--- %s ---\\n' \"$f\"; cat \"$f\"; fi; done; if [ -e /var/tmp/opsdemo/opsdemo-fill ]; then stat -c 'file=%n size=%s bytes' /var/tmp/opsdemo/opsdemo-fill 2>/dev/null || ls -l /var/tmp/opsdemo/opsdemo-fill; du -h /var/tmp/opsdemo/opsdemo-fill; fi";
+    case 'host_status': return "LC_ALL=C; export LC_ALL; uptime; free -m; df -hP; if [ -r /proc/loadavg ]; then awk '{print \"loadavg=\"$0}' /proc/loadavg; fi; ps -eo pid,ppid,comm,args,pcpu,pmem --sort=-pcpu 2>/dev/null | head -n 24 || true; for f in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max; do if [ -r \"$f\" ]; then printf '\\n--- %s ---\\n' \"$f\"; cat \"$f\"; fi; done";
     case 'log_tail': return tailCommand(requireLogEntry(host, input.argument ?? ''), input.argument ?? '');
     case 'journal_tail': {
       const unit = host.units.find(entry => entry === input.argument);
       if (!unit) throw new Error(`Systemd unit not configured. Configured units: ${host.units.join(', ') || '(none)'}`);
       return `journalctl --no-pager -n 60 --since '2 hours ago' -u ${shellQuote(unit)}`;
     }
-    case 'host_read': return hostReadCommand(host, input.argument ?? '');
+    case 'host_read': return hostReadCommand(host, input.argument ?? '', options?.allowedContainers);
     default: throw new Error(`Operation ${input.operation} is not supported on SSH hosts`);
   }
 }
@@ -158,11 +150,9 @@ export const sshCollector: Collector = {
   describeTool: () => `host_status (resourceId=<SSH resource id from inventory>); host_read (resourceId=<SSH resource id from inventory>, argument="<recipe> [target]"); log_tail (resourceId=<SSH resource id from inventory>, argument=concrete path covered by a configured log entry); journal_tail (resourceId=<SSH resource id from inventory>, argument=configured systemd unit). host_read recipes: ${HOST_READ_RECIPES.join(', ')}. systemd_status/journal take a unit, docker_logs takes a container name, http_probe takes port[/path], tail_log takes a concrete log path, grep_log takes "<path> <literal pattern>", journal_grep takes "<unit> <literal pattern>", docker_grep_logs takes "<container> <literal pattern>", npu_smi takes no argument. grep recipes are literal, case-insensitive and return at most 50 matching lines. Configured log entries may be exact files, directories, or globs using * and ?; call host_read list_logs to discover concrete files. argument is plain tokens: no quotes, pipes, redirection, or writes; host_read argument starts with a recipe name and is never a file path. A failed collection returns the real exit code and stderr; correct the argument and retry.`,
   async collect(project, input, secrets, parent) {
     const resource = project.resources.find(entry => entry.id === input.resourceId);
-    const host = !resource ? undefined : resource.kind === 'ssh' ? resource : resource.kind === 'docker' && resource.ssh
-      ? { id: resource.id, kind: 'ssh' as const, name: resource.name, environment: resource.environment, host: resource.ssh.host, port: resource.ssh.port, username: resource.ssh.username, fingerprint: resource.ssh.fingerprint, logs: [], units: [] }
-      : undefined;
+    const host = !resource ? undefined : resource.kind === 'ssh' ? resource : resource.kind === 'docker' ? dockerSshHost(resource) : undefined;
     if (!resource || !host) throw new Error('Resource does not belong to this project');
-    const command = hostCommand(host, input);
+    const command = hostCommand(host, input, resource.kind === 'docker' ? { allowedContainers: resource.containers } : undefined);
     const signal = AbortSignal.any([parent, AbortSignal.timeout(SSH_COLLECTION_TIMEOUT_MS)]);
     const ssh = await openSsh(host, await secrets.get(resource.id), signal);
     try { return await readCommand(ssh, command, signal); }

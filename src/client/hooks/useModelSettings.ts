@@ -3,8 +3,11 @@ import type { AgentEngineId, RunMode } from '../../shared/contracts.js';
 import type { ModelProtocol, PublicModelConfig, PublicModelSettings } from '../../shared/modelConfig.js';
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, formatContextWindow, parseContextWindow, preferredProfileIdForEngine } from '../../shared/modelConfig.js';
 import { request } from '../api.js';
+import { errorMessage } from '../errorMessage.js';
 
 export type ModelProfileDraft = { name: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string; contextWindow: string };
+export type ModelMessageKey = 'saving' | 'saved' | 'testing' | 'removed' | 'contextWindowInvalid';
+export type ModelMessage = { kind: 'status'; key: ModelMessageKey } | { kind: 'detail'; text: string } | { kind: 'error'; message: string } | null;
 
 const EMPTY_CONFIG: PublicModelConfig = { provider: '', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: '', contextWindow: DEFAULT_CONTEXT_WINDOW_TOKENS, keyConfigured: false, source: 'missing' };
 const EMPTY_SETTINGS: PublicModelSettings = { profiles: [], activeId: '', active: EMPTY_CONFIG };
@@ -21,7 +24,7 @@ export function useModelSettings(setError: (error: string) => void) {
   const [mode, setMode] = useState<RunMode>('general');
   const [modelApiKey, setModelApiKey] = useState('');
   const [modelBusy, setModelBusy] = useState(false);
-  const [modelMessage, setModelMessage] = useState('');
+  const [modelMessage, setModelMessage] = useState<ModelMessage>(null);
 
   useEffect(() => {
     void (async () => {
@@ -30,10 +33,7 @@ export function useModelSettings(setError: (error: string) => void) {
           request<PublicModelSettings>('/api/v1/model-config'),
           request<{ default: AgentEngineId }>('/api/v1/agent-engine'),
         ]);
-        let resolved = settings;
-        const targetId = preferredProfileIdForEngine(settings.profiles, settings.activeId, engineInfo.default);
-        if (targetId) resolved = await request<PublicModelSettings>(`/api/v1/model-config/profiles/${targetId}/activate`, { method: 'POST' });
-        setModelSettings(resolved);
+        setModelSettings(settings);
         setEngineDefault(engineInfo.default);
         setEngine(engineInfo.default);
       } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
@@ -46,9 +46,9 @@ export function useModelSettings(setError: (error: string) => void) {
     setModelApiKey('');
   }
   function startNewModelProfile() {
-    if (modelFormOpen && !editingProfileId) { resetDraft(); setModelMessage(''); setModelFormOpen(false); return; }
+    if (modelFormOpen && !editingProfileId) { resetDraft(); setModelMessage(null); setModelFormOpen(false); return; }
     resetDraft();
-    setModelMessage('');
+    setModelMessage(null);
     setModelFormOpen(true);
   }
   function editModelProfile(id: string) {
@@ -57,12 +57,12 @@ export function useModelSettings(setError: (error: string) => void) {
     setModelDraft({ name: profile.name, provider: profile.provider, protocol: profile.protocol, baseUrl: profile.baseUrl, model: profile.model, contextWindow: formatContextWindow(profile.contextWindow) });
     setEditingProfileId(id);
     setModelApiKey('');
-    setModelMessage('');
+    setModelMessage(null);
     setModelFormOpen(true);
   }
   function cancelModelEdit() {
     resetDraft();
-    setModelMessage('');
+    setModelMessage(null);
     setModelFormOpen(false);
   }
 
@@ -70,19 +70,19 @@ export function useModelSettings(setError: (error: string) => void) {
     event.preventDefault();
     const rawContextWindow = modelDraft.contextWindow.trim();
     const contextWindow = rawContextWindow ? parseContextWindow(rawContextWindow) : DEFAULT_CONTEXT_WINDOW_TOKENS;
-    if (contextWindow === undefined) { setModelMessage('contextWindowInvalid'); return; }
-    setModelBusy(true); setModelMessage('saving');
+    if (contextWindow === undefined) { setModelMessage({ kind: 'status', key: 'contextWindowInvalid' }); return; }
+    setModelBusy(true); setModelMessage({ kind: 'status', key: 'saving' });
     try {
       const body = JSON.stringify({ ...modelDraft, contextWindow, ...(modelApiKey ? { apiKey: modelApiKey } : {}) });
       const saved = editingProfileId
         ? await request<PublicModelSettings>(`/api/v1/model-config/profiles/${editingProfileId}`, { method: 'PUT', body })
         : await request<PublicModelSettings>('/api/v1/model-config/profiles', { method: 'POST', body });
-      setModelSettings(saved); resetDraft(); setModelFormOpen(false); setModelMessage('saved');
-    } catch (reason) { setModelMessage(String(reason)); }
+      setModelSettings(saved); resetDraft(); setModelFormOpen(false); setModelMessage({ kind: 'status', key: 'saved' });
+    } catch (reason) { setModelMessage({ kind: 'error', message: errorMessage(reason) }); }
     finally { setModelBusy(false); }
   }
   async function testModelConfig(profileId?: string) {
-    setModelBusy(true); setModelMessage('testing');
+    setModelBusy(true); setModelMessage({ kind: 'status', key: 'testing' });
     try {
       const draftHasInput = !!modelDraft.provider.trim() || !!modelDraft.model.trim();
       const payload = profileId
@@ -96,14 +96,14 @@ export function useModelSettings(setError: (error: string) => void) {
             }
           : modelSettings.activeId ? { id: modelSettings.activeId } : {};
       const result = await request<{ connected: boolean; detail: string }>('/api/v1/model-config/test', { method: 'POST', body: JSON.stringify(payload) });
-      setModelMessage(result.detail);
-    } catch (reason) { setModelMessage(String(reason)); }
+      setModelMessage({ kind: 'detail', text: result.detail });
+    } catch (reason) { setModelMessage({ kind: 'error', message: errorMessage(reason) }); }
     finally { setModelBusy(false); }
   }
   async function activateModelProfile(id: string) {
     setModelBusy(true);
     try { setModelSettings(await request<PublicModelSettings>(`/api/v1/model-config/profiles/${id}/activate`, { method: 'POST' })); }
-    catch (reason) { setModelMessage(String(reason)); }
+    catch (reason) { setModelMessage({ kind: 'error', message: errorMessage(reason) }); }
     finally { setModelBusy(false); }
   }
   /** 切换引擎时自动激活该引擎偏好协议的模型配置（有则切，无则保持现状）。 */
@@ -117,15 +117,15 @@ export function useModelSettings(setError: (error: string) => void) {
     try {
       setModelSettings(await request<PublicModelSettings>(`/api/v1/model-config/profiles/${id}`, { method: 'DELETE' }));
       if (editingProfileId === id) { resetDraft(); setModelFormOpen(false); }
-      setModelMessage('removed');
-    } catch (reason) { setModelMessage(String(reason)); }
+      setModelMessage({ kind: 'status', key: 'removed' });
+    } catch (reason) { setModelMessage({ kind: 'error', message: errorMessage(reason) }); }
     finally { setModelBusy(false); }
   }
 
   return {
     modelConfig: modelSettings.active, modelProfiles: modelSettings.profiles, activeModelProfileId: modelSettings.activeId,
     modelDraft, setModelDraft, editingProfileId, modelFormOpen,
-    engineDefault, engine, setEngine: selectEngine, mode, setMode,
+    engineDefault, engine, setEngine: selectEngine, syncEngine: setEngine, mode, setMode,
     modelApiKey, setModelApiKey, modelBusy, modelMessage, setModelMessage,
     startNewModelProfile, editModelProfile, cancelModelEdit, saveModelProfile, testModelConfig, activateModelProfile, deleteModelProfile,
   };

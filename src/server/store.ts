@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { DEFAULT_ENVIRONMENT, normalizeEnvironmentName, type Project, type Repository, type Resource, type Run, type RunSummary } from '../shared/contracts.js';
 import { sumUsage } from '../shared/usage.js';
 import { appendEvent, restoreConversation } from './diagnosis.js';
@@ -60,18 +60,33 @@ export function createStore({ getDataDir, isTestProject }: OpsStoreDeps) {
   const evaluations = new Map<string, Run>();
   let persistQueue = Promise.resolve();
 
+  function pruneMemory(map: Map<string, Run>) {
+    if (map.size <= MAX_PERSISTED_RUNS * 2) return;
+    const removable = [...map.entries()].filter(([, run]) => run.status !== 'running' && !isTestProject(run.projectId));
+    const excess = removable.length - MAX_PERSISTED_RUNS;
+    for (let index = 0; index < excess; index++) map.delete(removable[index][0]);
+  }
+
   async function persist() {
+    pruneMemory(runs);
+    pruneMemory(evaluations);
     const persisted = [...runs.values()].filter(run => !isTestProject(run.projectId));
     const kept = persisted.slice(-MAX_PERSISTED_RUNS);
     if (persisted.length > kept.length) log('warn', 'persist.trim', { dropped: persisted.length - kept.length, kept: kept.length });
-    const payload = JSON.stringify({ version: STATE_VERSION, projects: [...projects.values()].filter(project => !isTestProject(project.id)), runs: kept, evaluations: [...evaluations.values()].slice(0, 100) });
+    const keptEvals = [...evaluations.values()].slice(-MAX_PERSISTED_RUNS);
+    const payload = JSON.stringify({ version: STATE_VERSION, projects: [...projects.values()].filter(project => !isTestProject(project.id)), runs: kept, evaluations: keptEvals });
     const dir = getDataDir();
     const write = async () => {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       const temp = path.join(dir, `state.${randomUUID()}.tmp`);
-      const handle = await open(temp, 'wx', 0o600);
-      try { await handle.writeFile(payload); await handle.sync(); } finally { await handle.close(); }
-      await rename(temp, path.join(dir, 'state.json'));
+      try {
+        const handle = await open(temp, 'wx', 0o600);
+        try { await handle.writeFile(payload); await handle.sync(); } finally { await handle.close(); }
+        await rename(temp, path.join(dir, 'state.json'));
+      } catch (error) {
+        await unlink(temp).catch(() => undefined);
+        throw error;
+      }
     };
     persistQueue = persistQueue.then(write, write);
     try { await persistQueue; }
@@ -81,34 +96,45 @@ export function createStore({ getDataDir, isTestProject }: OpsStoreDeps) {
     }
   }
 
+  function hydrateRun(run: Run) {
+    if (!run.environment) run.environment = DEFAULT_ENVIRONMENT;
+    run.environment = normalizeEnvironmentName(run.environment);
+    restoreConversation(run);
+    if (run.status === 'running') {
+      run.status = 'cancelled';
+      appendEvent(run, { type: 'error', message: '服务重启中断了上一轮诊断，可以继续追问' });
+      appendEvent(run, { type: 'state', status: 'cancelled' });
+    }
+  }
+
   async function restore() {
     const dir = getDataDir();
     await mkdir(dir, { recursive: true, mode: 0o700 });
+    let rawText: string;
     try {
-      const state = JSON.parse(await readFile(path.join(dir, 'state.json'), 'utf8')) as { version?: number; projects: LegacyProject[]; runs: Run[]; evaluations?: Run[] };
-      for (const raw of state.projects) {
-        const project = migrateProject(raw);
-        if (!project) continue;
-        const reachable: Repository[] = [];
-        for (const repository of project.repositories) {
-          if (await repoRoot(repository.path).then(root => root === repository.path, () => false)) reachable.push(repository);
-          else log('warn', 'restore.repository.dropped', { projectId: project.id, repositoryId: repository.id, path: repository.path });
-        }
-        if (reachable.length) projects.set(project.id, { ...project, repositories: reachable });
+      rawText = await readFile(path.join(dir, 'state.json'), 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+      throw error;
+    }
+    const state = JSON.parse(rawText) as { version?: number; projects?: LegacyProject[]; runs?: Run[]; evaluations?: Run[] };
+    for (const raw of state.projects ?? []) {
+      const project = migrateProject(raw);
+      if (!project) continue;
+      for (const repository of project.repositories) {
+        const ok = await repoRoot(repository.path).then(root => root === repository.path, () => false);
+        if (!ok) log('warn', 'restore.repository.unreachable', { projectId: project.id, repositoryId: repository.id, path: repository.path });
       }
-      for (const run of state.runs) if (projects.has(run.projectId)) {
-        if (!run.environment) run.environment = DEFAULT_ENVIRONMENT;
-        run.environment = normalizeEnvironmentName(run.environment);
-        restoreConversation(run);
-        if (run.status === 'running') {
-          run.status = 'cancelled';
-          appendEvent(run, { type: 'error', message: '服务重启中断了上一轮诊断，可以继续追问' });
-          appendEvent(run, { type: 'state', status: 'cancelled' });
-        }
-        runs.set(run.id, run);
-      }
-      for (const run of state.evaluations ?? []) evaluations.set(run.id, run);
-    } catch { /* first run */ }
+      if (project.repositories.length) projects.set(project.id, project);
+    }
+    for (const run of state.runs ?? []) if (projects.has(run.projectId)) {
+      hydrateRun(run);
+      runs.set(run.id, run);
+    }
+    for (const run of state.evaluations ?? []) {
+      hydrateRun(run);
+      evaluations.set(run.id, run);
+    }
   }
 
   async function flush() {

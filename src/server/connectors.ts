@@ -5,8 +5,9 @@ import { findRemoteCollector } from './collectors/index.js';
 import { SSH_COLLECTION_TIMEOUT_MS, type SecretStore } from './collectors/connection.js';
 
 export { openResourceConnection, formatRemoteFailure, type SecretStore } from './collectors/connection.js';
-export { publicResource, validateResource } from './collectors/resourceMeta.js';
-export { globToRegExp, hostCommand, logEntryMatches, logStaticRoot, shellQuote } from './collectors/ssh.js';
+export { publicResource, validateResource } from './resourceKinds/index.js';
+export { hostCommand } from './collectors/index.js';
+export { globToRegExp, logEntryMatches, logStaticRoot, shellQuote } from './logGuard.js';
 
 export async function readSshHostFingerprint(host: string, port: number, signal: AbortSignal) {
   signal.throwIfAborted();

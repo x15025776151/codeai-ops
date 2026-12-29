@@ -1,17 +1,17 @@
 import { useTranslation } from 'react-i18next';
-import type { OpsState } from '../useOpsApp.js';
+import type { ResourceFormState } from '../useResourceForm.js';
 import { hint, input, label, textarea } from '../styles.js';
 
 const AUTH_OPTIONS = ['none', 'bearer', 'cookie', 'basic'] as const;
 
 /** HTTP 接口资源的专属表单字段：接口地址、鉴权、固定请求头、方法/路径白名单与接口文档。 */
-export function HttpResourceFields({ ops }: { ops: OpsState }) {
+export function HttpResourceFields({ form }: { form: ResourceFormState }) {
   const { t } = useTranslation();
   const toggleMethod = (method: 'GET' | 'POST') => {
-    const next = ops.httpAllowedMethods.includes(method)
-      ? ops.httpAllowedMethods.filter(item => item !== method)
-      : [...ops.httpAllowedMethods, method];
-    ops.setHttpAllowedMethods(next);
+    const next = form.httpAllowedMethods.includes(method)
+      ? form.httpAllowedMethods.filter(item => item !== method)
+      : [...form.httpAllowedMethods, method];
+    form.setHttpAllowedMethods(next);
   };
   return (
     <>
@@ -19,26 +19,26 @@ export function HttpResourceFields({ ops }: { ops: OpsState }) {
         aria-label={t('ops.environments.httpBaseUrl')}
         className={`${input} font-mono md:col-span-2`}
         placeholder={t('ops.environments.httpBaseUrlPlaceholder')}
-        value={ops.httpBaseUrl}
-        onChange={event => ops.setHttpBaseUrl(event.target.value)}
+        value={form.httpBaseUrl}
+        onChange={event => form.setHttpBaseUrl(event.target.value)}
         required
       />
       <label className={`${label} space-y-1.5`}>
         <span>{t('ops.environments.httpAuth')}</span>
-        <select aria-label={t('ops.environments.httpAuth')} className={input} value={ops.httpAuth} onChange={event => ops.setHttpAuth(event.target.value as typeof ops.httpAuth)}>
+        <select aria-label={t('ops.environments.httpAuth')} className={input} value={form.httpAuth} onChange={event => form.setHttpAuth(event.target.value as typeof form.httpAuth)}>
           {AUTH_OPTIONS.map(option => <option key={option} value={option}>{t(`ops.environments.httpAuth_${option}`)}</option>)}
         </select>
       </label>
-      {ops.httpAuth !== 'none' && (
+      {form.httpAuth !== 'none' && (
         <input
           aria-label={t('ops.environments.httpSecret')}
           autoComplete="new-password"
           className={input}
           type="password"
-          placeholder={ops.editingResource ? t('ops.environments.secretKeep') : ops.httpAuth === 'basic' ? t('ops.environments.httpSecretBasic') : t('ops.environments.httpSecret')}
-          value={ops.resourceSecret}
-          onChange={event => ops.setResourceSecret(event.target.value)}
-          required={!ops.editingResource}
+          placeholder={form.editingResource ? t('ops.environments.secretKeep') : form.httpAuth === 'basic' ? t('ops.environments.httpSecretBasic') : t('ops.environments.httpSecret')}
+          value={form.resourceSecret}
+          onChange={event => form.setResourceSecret(event.target.value)}
+          required={!form.editingResource}
         />
       )}
       <label className={`${label} space-y-1.5 md:col-span-2`}>
@@ -47,8 +47,8 @@ export function HttpResourceFields({ ops }: { ops: OpsState }) {
           aria-label={t('ops.environments.httpHeaders')}
           className={`${textarea} min-h-16 font-mono`}
           placeholder='{"X-Api-Key": "..."}'
-          value={ops.httpHeaders}
-          onChange={event => ops.setHttpHeaders(event.target.value)}
+          value={form.httpHeaders}
+          onChange={event => form.setHttpHeaders(event.target.value)}
         />
         <small className={hint}>{t('ops.environments.httpHeadersHelp')}</small>
       </label>
@@ -60,7 +60,7 @@ export function HttpResourceFields({ ops }: { ops: OpsState }) {
               <input
                 type="checkbox"
                 className="h-3.5 w-3.5 accent-blue-600"
-                checked={ops.httpAllowedMethods.includes(method)}
+                checked={form.httpAllowedMethods.includes(method)}
                 onChange={() => toggleMethod(method)}
               />
               {method}
@@ -75,8 +75,8 @@ export function HttpResourceFields({ ops }: { ops: OpsState }) {
           aria-label={t('ops.environments.httpAllowedPaths')}
           className={`${textarea} min-h-20 font-mono`}
           placeholder={'/api/v1/query\n/api/v1/metrics/*'}
-          value={ops.httpAllowedPaths}
-          onChange={event => ops.setHttpAllowedPaths(event.target.value)}
+          value={form.httpAllowedPaths}
+          onChange={event => form.setHttpAllowedPaths(event.target.value)}
         />
         <small className={hint}>{t('ops.environments.httpAllowedPathsHelp')}</small>
       </label>
@@ -87,22 +87,22 @@ export function HttpResourceFields({ ops }: { ops: OpsState }) {
             aria-label={t('ops.environments.httpDocs')}
             className={`${textarea} min-h-40 font-mono`}
             placeholder={t('ops.environments.httpDocsPlaceholder')}
-            value={ops.httpDocs}
-            onChange={event => ops.setHttpDocs(event.target.value)}
+            value={form.httpDocs}
+            onChange={event => form.setHttpDocs(event.target.value)}
           />
           <small className={hint}>{t('ops.environments.httpDocsHelp')}</small>
         </div>
       </details>
       <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 md:col-span-2">
-        <input type="checkbox" className="h-3.5 w-3.5 accent-blue-600" checked={ops.httpInsecureTls} onChange={event => ops.setHttpInsecureTls(event.target.checked)} />
+        <input type="checkbox" className="h-3.5 w-3.5 accent-blue-600" checked={form.httpInsecureTls} onChange={event => form.setHttpInsecureTls(event.target.checked)} />
         {t('ops.environments.httpInsecure')}
       </label>
       <textarea
         aria-label={t('ops.environments.httpCaCert')}
         className={`${textarea} min-h-16 font-mono md:col-span-2`}
         placeholder={t('ops.environments.httpCaCert')}
-        value={ops.httpCaCert}
-        onChange={event => ops.setHttpCaCert(event.target.value)}
+        value={form.httpCaCert}
+        onChange={event => form.setHttpCaCert(event.target.value)}
       />
       <p className={`${hint} md:col-span-2`}>{t('ops.environments.httpHelp')}</p>
     </>

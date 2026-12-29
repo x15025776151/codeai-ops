@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, parseContextWindow } from '../shared/modelConfig.js';
 import type { ModelProfileInput, ModelProtocol, ModelTestInput, PublicModelConfig, PublicModelProfile, PublicModelSettings } from '../shared/modelConfig.js';
 import type { SecretStore } from './connectors.js';
@@ -82,9 +82,16 @@ function parseProfile(raw: unknown): StoredModelProfile | undefined {
 
 export class ModelConfigService {
   private configPath: string;
+  private writeQueue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly dataDir: string, private readonly secrets: SecretStore) {
     this.configPath = path.join(dataDir, 'model-config.json');
+  }
+
+  private serialize<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.writeQueue.then(task, task);
+    this.writeQueue = next.catch(() => undefined);
+    return next;
   }
 
   private async load(): Promise<StoredModelConfigFile> {
@@ -120,7 +127,18 @@ export class ModelConfigService {
 
   private async persist(file: StoredModelConfigFile) {
     await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
-    await writeFile(this.configPath, JSON.stringify({ version: 2, activeId: file.activeId, profiles: file.profiles }, null, 2), { mode: 0o600 });
+    const temp = `${this.configPath}.${randomUUID()}.tmp`;
+    try {
+      const handle = await open(temp, 'wx', 0o600);
+      try {
+        await handle.writeFile(JSON.stringify({ version: 2, activeId: file.activeId, profiles: file.profiles }, null, 2));
+        await handle.sync();
+      } finally { await handle.close(); }
+      await rename(temp, this.configPath);
+    } catch (error) {
+      await unlink(temp).catch(() => undefined);
+      throw error;
+    }
   }
 
   private activeProfile(file: StoredModelConfigFile): StoredModelProfile | undefined {
@@ -168,83 +186,93 @@ export class ModelConfigService {
     return { profiles, activeId: this.activeProfile(file)?.id ?? '', active: (await this.read()).config };
   }
 
-  async create(input: ModelProfileInput): Promise<PublicModelSettings> {
-    if (!input.apiKey) throw new Error('新增模型配置必须填写 API Key');
-    const file = await this.load();
-    const id = randomUUID();
-    const profile: StoredModelProfile = {
-      id, name: input.name, provider: input.provider,
-      protocol: input.protocol ?? 'anthropic-messages', baseUrl: input.baseUrl, model: input.model,
-      contextWindow: input.contextWindow ?? DEFAULT_CONTEXT_WINDOW_TOKENS,
-    };
-    file.profiles.push(profile);
-    if (!file.activeId || !file.profiles.some(item => item.id === file.activeId)) file.activeId = id;
-    await this.secrets.set(secretIdOf(id), input.apiKey);
-    await this.persist(file);
-    return this.settings();
+  create(input: ModelProfileInput): Promise<PublicModelSettings> {
+    return this.serialize(async () => {
+      if (!input.apiKey) throw new Error('新增模型配置必须填写 API Key');
+      const file = await this.load();
+      const id = randomUUID();
+      const profile: StoredModelProfile = {
+        id, name: input.name, provider: input.provider,
+        protocol: input.protocol ?? 'anthropic-messages', baseUrl: input.baseUrl, model: input.model,
+        contextWindow: input.contextWindow ?? DEFAULT_CONTEXT_WINDOW_TOKENS,
+      };
+      file.profiles.push(profile);
+      if (!file.activeId || !file.profiles.some(item => item.id === file.activeId)) file.activeId = id;
+      await this.secrets.set(secretIdOf(id), input.apiKey);
+      await this.persist(file);
+      return this.settings();
+    });
   }
 
-  async update(id: string, input: ModelProfileInput): Promise<PublicModelSettings> {
-    const file = await this.load();
-    const index = file.profiles.findIndex(profile => profile.id === id);
-    if (index < 0) throw new Error('模型配置不存在');
-    const existing = file.profiles[index];
-    file.profiles[index] = {
-      id, name: input.name, provider: input.provider,
-      protocol: input.protocol ?? existing.protocol, baseUrl: input.baseUrl, model: input.model,
-      contextWindow: input.contextWindow ?? effectiveContextWindow(existing),
-    };
-    if (input.apiKey) await this.secrets.set(secretIdOf(id), input.apiKey);
-    await this.persist(file);
-    return this.settings();
+  update(id: string, input: ModelProfileInput): Promise<PublicModelSettings> {
+    return this.serialize(async () => {
+      const file = await this.load();
+      const index = file.profiles.findIndex(profile => profile.id === id);
+      if (index < 0) throw new Error('模型配置不存在');
+      const existing = file.profiles[index];
+      file.profiles[index] = {
+        id, name: input.name, provider: input.provider,
+        protocol: input.protocol ?? existing.protocol, baseUrl: input.baseUrl, model: input.model,
+        contextWindow: input.contextWindow ?? effectiveContextWindow(existing),
+      };
+      if (input.apiKey) await this.secrets.set(secretIdOf(id), input.apiKey);
+      await this.persist(file);
+      return this.settings();
+    });
   }
 
-  async remove(id: string): Promise<PublicModelSettings> {
-    const file = await this.load();
-    if (!file.profiles.some(profile => profile.id === id)) throw new Error('模型配置不存在');
-    file.profiles = file.profiles.filter(profile => profile.id !== id);
-    if (file.activeId === id) file.activeId = file.profiles[0]?.id ?? '';
-    await this.secrets.delete(secretIdOf(id)).catch(() => undefined);
-    await this.persist(file);
-    return this.settings();
+  remove(id: string): Promise<PublicModelSettings> {
+    return this.serialize(async () => {
+      const file = await this.load();
+      if (!file.profiles.some(profile => profile.id === id)) throw new Error('模型配置不存在');
+      file.profiles = file.profiles.filter(profile => profile.id !== id);
+      if (file.activeId === id) file.activeId = file.profiles[0]?.id ?? '';
+      await this.secrets.delete(secretIdOf(id)).catch(() => undefined);
+      await this.persist(file);
+      return this.settings();
+    });
   }
 
-  async activate(id: string): Promise<PublicModelSettings> {
-    const file = await this.load();
-    if (!file.profiles.some(profile => profile.id === id)) throw new Error('模型配置不存在');
-    file.activeId = id;
-    await this.persist(file);
-    return this.settings();
+  activate(id: string): Promise<PublicModelSettings> {
+    return this.serialize(async () => {
+      const file = await this.load();
+      if (!file.profiles.some(profile => profile.id === id)) throw new Error('模型配置不存在');
+      file.activeId = id;
+      await this.persist(file);
+      return this.settings();
+    });
   }
 
   /** 环境导入兼容入口：更新当前激活配置；没有任何配置时新建一份并设为当前。 */
-  async save(stored: { provider: string; name?: string; protocol?: ModelProtocol; baseUrl: string; model: string; contextWindow?: number }, apiKey?: string) {
-    const file = await this.load();
-    const active = this.activeProfile(file);
-    if (active) {
-      const index = file.profiles.findIndex(profile => profile.id === active.id);
-      file.profiles[index] = {
-        ...active,
-        name: stored.name ?? active.name,
-        provider: stored.provider,
-        protocol: stored.protocol ?? active.protocol,
-        baseUrl: stored.baseUrl,
-        model: stored.model,
-        contextWindow: stored.contextWindow ?? effectiveContextWindow(active),
-      };
-      if (apiKey) await this.secrets.set(secretIdOf(active.id), apiKey);
-    } else {
-      const id = randomUUID();
-      file.profiles.push({
-        id, name: stored.name ?? (stored.provider || stored.model), provider: stored.provider,
-        protocol: stored.protocol ?? 'anthropic-messages', baseUrl: stored.baseUrl, model: stored.model,
-        contextWindow: stored.contextWindow ?? DEFAULT_CONTEXT_WINDOW_TOKENS,
-      });
-      file.activeId = id;
-      if (apiKey) await this.secrets.set(secretIdOf(id), apiKey);
-    }
-    await this.persist(file);
-    return (await this.read()).config;
+  save(stored: { provider: string; name?: string; protocol?: ModelProtocol; baseUrl: string; model: string; contextWindow?: number }, apiKey?: string) {
+    return this.serialize(async () => {
+      const file = await this.load();
+      const active = this.activeProfile(file);
+      if (active) {
+        const index = file.profiles.findIndex(profile => profile.id === active.id);
+        file.profiles[index] = {
+          ...active,
+          name: stored.name ?? active.name,
+          provider: stored.provider,
+          protocol: stored.protocol ?? active.protocol,
+          baseUrl: stored.baseUrl,
+          model: stored.model,
+          contextWindow: stored.contextWindow ?? effectiveContextWindow(active),
+        };
+        if (apiKey) await this.secrets.set(secretIdOf(active.id), apiKey);
+      } else {
+        const id = randomUUID();
+        file.profiles.push({
+          id, name: stored.name ?? (stored.provider || stored.model), provider: stored.provider,
+          protocol: stored.protocol ?? 'anthropic-messages', baseUrl: stored.baseUrl, model: stored.model,
+          contextWindow: stored.contextWindow ?? DEFAULT_CONTEXT_WINDOW_TOKENS,
+        });
+        file.activeId = id;
+        if (apiKey) await this.secrets.set(secretIdOf(id), apiKey);
+      }
+      await this.persist(file);
+      return (await this.read()).config;
+    });
   }
 
   async runtimeEnv(profileId?: string): Promise<Record<string, string>> {
@@ -303,9 +331,15 @@ export class ModelConfigService {
   async test(input?: ModelTestInput) {
     const current = await this.read(input?.id);
     const protocol = input?.protocol ?? current.config.protocol;
-    const baseUrl = input?.baseUrl || current.stored?.baseUrl || current.config.baseUrl;
+    const storedBaseUrl = (current.stored?.baseUrl || current.config.baseUrl || '').replace(/\/+$/, '');
+    const requestedBaseUrl = input?.baseUrl?.trim().replace(/\/+$/, '');
+    const baseUrl = requestedBaseUrl || storedBaseUrl;
     const model = input?.model || current.stored?.model || current.config.model;
-    const token = input?.apiKey || current.apiKey;
+    const baseUrlChanged = Boolean(requestedBaseUrl && storedBaseUrl && requestedBaseUrl.toLowerCase() !== storedBaseUrl.toLowerCase());
+    if (baseUrlChanged && !input?.apiKey && current.apiKey) {
+      throw new Error('修改 Base URL 后请重新填写 API Key，不能复用原地址的已存凭据');
+    }
+    const token = input?.apiKey || (baseUrlChanged ? '' : current.apiKey);
     if (!baseUrl) throw new Error('请填写 Base URL');
     if (!model) throw new Error('请填写模型名称');
     if (!token) throw new Error(current.secretError ? `模型 API Key 读取失败：${current.secretError}` : '请先填写 API Key');

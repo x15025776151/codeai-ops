@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, FolderGit2, GitCommitHorizontal, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_ENVIRONMENT, PROJECT_KNOWLEDGE_MAX, projectEnvironmentNames, type CbmStatus, type Repository } from '../../shared/contracts.js';
@@ -19,13 +19,22 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
   const environmentOf = (repository: Repository) => cbmEnv[repository.id] ?? DEFAULT_ENVIRONMENT;
   const cbmKey = (repository: Repository) => `${repository.id}:${environmentOf(repository)}`;
 
+  const loadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; loadSeqRef.current++; };
+  }, []);
+
   async function loadCbmStatus() {
+    const seq = ++loadSeqRef.current;
     const loaded = await Promise.all(repoEntries.map(async ({ projectId, repository }) => {
       try {
         const status = await request<CbmStatus>(`/api/v1/projects/${projectId}/repositories/${repository.id}/codebase-memory?environment=${encodeURIComponent(environmentOf(repository))}`);
         return [cbmKey(repository), status] as const;
       } catch { return undefined; }
     }));
+    if (!mountedRef.current || seq !== loadSeqRef.current) return;
     const entries = loaded.filter((item): item is readonly [string, CbmStatus] => !!item);
     if (entries.length) setCbm(previous => ({ ...previous, ...Object.fromEntries(entries) }));
   }
@@ -128,7 +137,7 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                   <BookOpen size={12} />
                   {t('ops.repositories.skills')}
                 </button>
-                <button className={btnDanger} onClick={() => { if (window.confirm(t('ops.repositories.confirmRemoveProject', { name: item.name }))) void ops.removeProject(item.id); }}>
+                <button disabled={ops.busy} className={btnDanger} onClick={() => { if (window.confirm(t('ops.repositories.confirmRemoveProject', { name: item.name }))) void ops.removeProject(item.id); }}>
                   <Trash2 size={12} />
                   {t('ops.common.remove')}
                 </button>

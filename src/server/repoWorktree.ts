@@ -34,6 +34,25 @@ async function canonical(value: string) {
   try { return normalize(await realpath(value)); } catch { return normalize(path.resolve(value)); }
 }
 
+/** 计算指定 commit 的 worktree 目录路径（只读不创建，供 GET 状态探测与 inventory 使用）。 */
+export async function worktreePathForCommit(root: string, commit: string, signal?: AbortSignal, directory?: string): Promise<string> {
+  const full = await resolveCommit(root, commit, signal);
+  const base = directory ?? worktreeBaseDir();
+  return path.join(base, repositoryHash(root), full);
+}
+
+/** 若指定 commit 的 worktree 已存在则返回其目录，否则返回 undefined（不触发磁盘写入）。 */
+export async function existingWorktreeForCommit(root: string, commit: string, signal?: AbortSignal, directory?: string): Promise<string | undefined> {
+  const full = await resolveCommit(root, commit, signal);
+  const base = directory ?? worktreeBaseDir();
+  const dir = path.join(base, repositoryHash(root), full);
+  if (!(await gitAtLeast(2, 5))) {
+    return (await hasCheckedOutCommit(dir, full)) ? dir : undefined;
+  }
+  const target = await canonical(dir);
+  return (await Promise.all((await registeredWorktrees(root, signal)).map(canonical))).includes(target) ? dir : undefined;
+}
+
 /** 为仓库的指定 commit 创建（或复用）只读 detached worktree，返回目录路径；不触碰用户工作区。 */
 export async function worktreeForCommit(root: string, commit: string, signal?: AbortSignal, directory?: string): Promise<string> {
   const full = await resolveCommit(root, commit, signal);

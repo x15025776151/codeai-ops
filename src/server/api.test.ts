@@ -10,6 +10,7 @@ import type { Project, Repository, Run } from '../shared/contracts.js';
 let startServer: typeof import('./main.js').startServer;
 
 let appServer: Server;
+let flushStore: () => Promise<void>;
 let url: string;
 let root: string;
 let repo: string;
@@ -55,6 +56,7 @@ before(async () => {
   process.env.NODE_ENV = 'test';
   ({ startServer } = await import('./main.js'));
   const runtime = await startServer({ restoreState: false, agent, token: false });
+  flushStore = runtime.flush;
   appServer = runtime.app.listen(0, '127.0.0.1');
   await new Promise<void>(resolve => appServer.once('listening', resolve));
   const address = appServer.address();
@@ -422,8 +424,8 @@ test('restart restores an interrupted legacy conversation for a new follow-up', 
   const headers = { 'Content-Type': 'application/json' };
   const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
   const interrupted: Run = { id: 'a82f8cb4-4f47-407f-8781-4f0ea76484ea', projectId: projects[0].id, symptom: '重启前的诊断', engine: 'claude', createdAt: new Date().toISOString(), status: 'running', events: [] };
-  // 等待上一轮诊断收尾时排队的 persist 落盘，避免它在本例写入 state.json 之后把文件覆盖回去
-  await new Promise(resolve => setTimeout(resolve, 100));
+  // 等待上一轮诊断收尾时排队的 persist 全部落盘，避免它在本例写入 state.json 之后把文件覆盖回去
+  await flushStore();
   await writeFile(path.join(root, 'data/state.json'), JSON.stringify({ projects, runs: [interrupted] }));
   await startServer({ restoreState: true, agent });
   const restored = (await (await fetch(`${url}/api/v1/runs/${interrupted.id}`, { headers })).json() as { data: Run }).data;
@@ -441,6 +443,7 @@ test('legacy single-repository state migrates to a repositories array', async ()
   const legacyId = 'b4b0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a11';
   const legacyPath = await realpath(repo);
   const legacyProject = { id: legacyId, name: 'legacy', path: legacyPath, productionCommit: 'abcdef1', resources: [] };
+  await flushStore();
   await writeFile(path.join(root, 'data/state.json'), JSON.stringify({ version: 2, projects: [legacyProject], runs: [] }));
   await startServer({ restoreState: true, agent });
   const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
@@ -551,6 +554,7 @@ test('ssh jump host with an enabled dependent cannot be disabled', async () => {
   const ssh = { id: sshId, kind: 'ssh', name: 'jump-host', host: '127.0.0.1', port: 22222, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, logs: ['/var/log/app.log'], units: [], environment: 'default' };
   const dependent = { id: depId, kind: 'mysql', name: 'orders-db', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders', via: sshId, environment: 'default' };
   const savedProject = { id: projectId, name: 'ssh-deps', repositories: [{ id: 'b1b2c3d4-1111-4222-8333-444455556669', name: 'repo', path: projectPath }], resources: [ssh, dependent] };
+  await flushStore();
   await writeFile(path.join(root, 'data/state.json'), JSON.stringify({ version: 4, projects: [savedProject], runs: [] }));
   await startServer({ restoreState: true, agent });
   const blocked = await fetch(`${url}/api/v1/projects/${projectId}/resources/${sshId}`, { method: 'PATCH', headers, body: JSON.stringify({ enabled: false }) });
@@ -589,7 +593,7 @@ test('legacy resources and runs without an environment default to default', asyn
   const legacyProject = { id: legacyProjectId, name: 'legacy-env', repositories: [{ id: 'e7e0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a44', name: 'legacy-env', path: legacyPath }], resources: [resource, legacyK8s] };
   const legacyRun = { id: 'f8f0aa55-8a3d-4d0f-9a2d-4b0f0f4f5a55', projectId: legacyProjectId, symptom: '旧版诊断', engine: 'claude', createdAt: new Date().toISOString(), status: 'completed', events: [] };
   // 等待上一轮诊断收尾时排队的 persist 落盘，避免它在本例写入 state.json 之后把文件覆盖回去
-  await new Promise(resolve => setTimeout(resolve, 100));
+  await flushStore();
   await writeFile(path.join(root, 'data/state.json'), JSON.stringify({ version: 3, projects: [legacyProject], runs: [legacyRun] }));
   await startServer({ restoreState: true, agent });
   const restoredProject = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data.find(item => item.id === legacyProjectId)!;
@@ -622,7 +626,7 @@ test('legacy skill bindings, skills and skill events are dropped on restore', as
     ],
   };
   // 等待上一轮诊断收尾时排队的 persist 落盘，避免它在本例写入 state.json 之后把文件覆盖回去
-  await new Promise(resolve => setTimeout(resolve, 100));
+  await flushStore();
   await writeFile(path.join(root, 'data/state.json'), JSON.stringify({
     version: 5, projects: [legacyProject], runs: [legacyRun],
     skills: [{ id: 'fb0aa55-8a3d-4d0f-9a2d-4b0f0f4f5bb1', name: 'api-metrics', description: 'legacy', instructions: 'x', createdAt: at }],
