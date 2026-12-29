@@ -1,0 +1,110 @@
+{
+  "generatedAt": "2026-12-29T17:12:11.053Z",
+  "base": "http://127.0.0.1:38871",
+  "engine": "codeai",
+  "iterations": 1,
+  "summary": {
+    "total": 15,
+    "evaluated": 15,
+    "passed": 5,
+    "passRate": 33.3,
+    "judgeInvocations": 4,
+    "avgScore": 87.1,
+    "avgToolCalls": 25.6,
+    "avgDurationMs": 30702.9,
+    "avgInputTokens": 12268.8,
+    "avgOutputTokens": 8723.3,
+    "byScenario": [
+      {
+        "scenarioId": "app-config",
+        "runs": 1,
+        "passed": 1,
+        "avgScore": 100
+      },
+      {
+        "scenarioId": "app-exception",
+        "runs": 1,
+        "passed": 1,
+        "avgScore": 100
+      },
+      {
+        "scenarioId": "host-cpu",
+        "runs": 1,
+        "passed": 0,
+        "avgScore": 73
+      },
+      {
+        "scenarioId": "host-disk",
+        "runs": 1,
+        "passed": 0,
+        "avgScore": 80
+      },
+      {
+        "scenarioId": "mysql-slow",
+        "runs": 1,
+        "passed": 0,
+        "avgScore": 83
+      },
+      {
+        "scenarioId": "mysql-auth",
+        "runs": 1,
+        "passed": 0,
+        "avgScore": 90
+      },
+      {
+        "scenarioId": "postgres-deadlock",
+        "runs": 1,
+        "passed": 1,
+        "avgScore": 100
+      },
+      {
+        "scenarioId": "redis-oom",
+        "runs": 1,
+        "passed": 0,
+        "avgScore": 90
+      },
+      {
+        "scenarioId": "http-upstream-502",
+        "runs": 1,
+        "passed": 0,
+        "avgScore": 80
+      },
+      {
+        "scenarioId": "grafana-p99-spike",
+        "runs": 1,
+        "passed": 0,
+        "avgScore": 50
+      },
+      {
+        "scenarioId": "vllm-queue-pressure",
+        "runs": 1,
+        "passed": 0,
+        "avgScore": 90
+      },
+      {
+        "scenarioId": "pprof-goroutine-leak",
+        "runs": 1,
+        "passed": 0,
+        "avgScore": 80
+      },
+      {
+        "scenarioId": "docker-container-oom",
+        "runs": 1,
+        "passed": 1,
+        "avgScore": 100
+      },
+      {
+        "scenarioId": "k8s-pod-crashloop",
+        "runs": 1,
+        "passed": 1,
+        "avgScore": 100
+      },
+      {
+        "scenarioId": "nginx-502",
+        "runs": 1,
+        "passed": 0,
+        "avgScore": 90
+      }
+    ]
+  }
+}
