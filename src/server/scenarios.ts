@@ -1,4 +1,5 @@
 import type { RunMode } from '../shared/contracts.js';
+import { sqlTimeoutLabel } from './dbDiagnostics.js';
 
 /** 场景（诊断模式）规格：角色、采集策略、报告语义与界面文案全部配置化。新增场景只需追加一份规格。 */
 export interface ScenarioSpec {
@@ -62,7 +63,7 @@ const DATA: ScenarioSpec = {
   initialStrategy: 'Start with inventory to locate the database resource. Learn the schema first (SHOW TABLES and information_schema.columns, database_read tables for table sizes), then write SQL. Aggregate inside SQL (COUNT/SUM/GROUP BY/date buckets) rather than fetching raw rows. Read repository code only when table or metric meaning cannot be determined from the schema and project knowledge.',
   followupLead: 'Continue the existing read-only data conversation.',
   followupRules: 'Reuse prior queries, definitions and results as context. Issue fresh SQL when the follow-up changes metrics, filters or time range, or when existing evidence cannot answer the question.',
-  modeRules: 'Answer with numbers, not process descriptions. If a query result is marked truncated or hits the 15s timeout, do not guess: aggregate more in SQL, narrow the time range, page with ORDER BY + LIMIT/OFFSET, or split the question into several queries and combine the partial results. For multi-step questions, keep intermediate results as tables and refine them with the analyze tool (filter / aggregate / compare) instead of issuing near-duplicate SQL. Use plain COUNT(*) first when a dataset may be large. State the definitions and assumptions you used (time range, filters, deduplication, units) in summary and gaps. Never SELECT * from a large table. Do not propose code or schema changes unless explicitly asked.',
+  modeRules: `Answer with numbers, not process descriptions. If a query result is marked truncated or hits the ${sqlTimeoutLabel()} timeout, do not guess: aggregate more in SQL, narrow the time range, page with ORDER BY + LIMIT/OFFSET, or split the question into several queries and combine the partial results. For multi-step questions, keep intermediate results as tables and refine them with the analyze tool (filter / aggregate / compare) instead of issuing near-duplicate SQL. Use plain COUNT(*) first when a dataset may be large. State the definitions and assumptions you used (time range, filters, deduplication, units) in summary and gaps. Never SELECT * from a large table. Do not propose code or schema changes unless explicitly asked.`,
   reportMeaning: 'Fill summary with the direct answer (key numbers first, then the definitions used). Fill findings[].cause with one concrete number conclusion each and cite the evidence that supports it; put definitions, assumptions and unconfirmed items in gaps; put optional refinement queries in nextSteps; leave changeDrafts as an empty array.',
   followupClosing: 'Answer with updated numbers and state any changed definitions or assumptions.',
   subject: 'Data question',

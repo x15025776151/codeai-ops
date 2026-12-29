@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DATABASE_READ_SECTIONS } from '../shared/contracts.js';
-import { databaseSectionSql, formatSqlFailure, PG_SLOW_QUERIES_FALLBACK_SQL, PG_STAT_STATEMENTS_AVAILABLE_SQL } from './dbDiagnostics.js';
+import { databaseSectionSql, formatSqlFailure, PG_SLOW_QUERIES_FALLBACK_SQL, PG_STAT_STATEMENTS_AVAILABLE_SQL, sqlTimeoutLabel, sqlTimeoutMs } from './dbDiagnostics.js';
 
 test('maps every database section for both dialects to read-only queries', () => {
   const expected = {
@@ -43,10 +43,37 @@ test('scopes PostgreSQL tables and indexes to the configured schema', () => {
 });
 
 test('formats SQL statement timeouts with an actionable hint and passes other errors through', () => {
-  const mysql = formatSqlFailure('mysql', Object.assign(new Error('Query execution was interrupted, maximum statement execution time exceeded'), { errno: 3024 }));
-  assert.match(mysql.message, /SQL query timed out: .*maximum statement execution time.*15s.*aggregate in SQL/i);
-  const pg = formatSqlFailure('postgresql', Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }));
-  assert.match(pg.message, /SQL query timed out: .*statement timeout.*15s.*aggregate in SQL/i);
-  const other = formatSqlFailure('mysql', new Error('Unknown column'));
-  assert.equal(other.message, 'Unknown column');
+  const previous = process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+  try {
+    delete process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+    const mysql = formatSqlFailure('mysql', Object.assign(new Error('Query execution was interrupted, maximum statement execution time exceeded'), { errno: 3024 }));
+    assert.match(mysql.message, /SQL query timed out: .*maximum statement execution time.*60s.*aggregate in SQL/i);
+    const pg = formatSqlFailure('postgresql', Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }));
+    assert.match(pg.message, /SQL query timed out: .*statement timeout.*60s.*aggregate in SQL/i);
+    const other = formatSqlFailure('mysql', new Error('Unknown column'));
+    assert.equal(other.message, 'Unknown column');
+    process.env.CODEAI_OPS_SQL_TIMEOUT_MS = '90000';
+    assert.match(formatSqlFailure('mysql', Object.assign(new Error('maximum statement execution time exceeded'), { errno: 3024 })).message, /90s/);
+  } finally {
+    if (previous === undefined) delete process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+    else process.env.CODEAI_OPS_SQL_TIMEOUT_MS = previous;
+  }
+});
+
+test('sqlTimeoutMs defaults to 60s and honors CODEAI_OPS_SQL_TIMEOUT_MS', () => {
+  const previous = process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+  try {
+    delete process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+    assert.equal(sqlTimeoutMs(), 60_000);
+    process.env.CODEAI_OPS_SQL_TIMEOUT_MS = '90000';
+    assert.equal(sqlTimeoutMs(), 90_000);
+    assert.equal(sqlTimeoutLabel(), '90s');
+    for (const bad of ['abc', '', '0', '-5']) {
+      process.env.CODEAI_OPS_SQL_TIMEOUT_MS = bad;
+      assert.equal(sqlTimeoutMs(), 60_000, `invalid value "${bad}" falls back to default`);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+    else process.env.CODEAI_OPS_SQL_TIMEOUT_MS = previous;
+  }
 });

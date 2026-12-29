@@ -133,7 +133,21 @@ export function databaseSectionSql(section: string | undefined, dialect: SqlDial
   return sql;
 }
 
-export const SQL_TIMEOUT_NOTE = 'Statement exceeded the 15s read-only timeout. Narrow it: aggregate in SQL (COUNT/SUM/GROUP BY), narrow the time range, add ORDER BY ... LIMIT/OFFSET, or start with a COUNT(*) to size the dataset.';
+/** 单条只读 SQL 语句的超时毫秒数：默认 60s，可由 CODEAI_OPS_SQL_TIMEOUT_MS 覆盖（正整数毫秒，非法值回退默认）。 */
+export const DEFAULT_SQL_TIMEOUT_MS = 60_000;
+export function sqlTimeoutMs(): number {
+  const raw = process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+  const n = Number(raw);
+  return raw && Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_SQL_TIMEOUT_MS;
+}
+/** 面向模型与报错文案的秒数标签，如 "60s"。 */
+export function sqlTimeoutLabel(): string {
+  return `${Math.round(sqlTimeoutMs() / 1000)}s`;
+}
+
+export function sqlTimeoutNote(): string {
+  return `Statement exceeded the ${sqlTimeoutLabel()} read-only timeout. Narrow it: aggregate in SQL (COUNT/SUM/GROUP BY), narrow the time range, add ORDER BY ... LIMIT/OFFSET, or start with a COUNT(*) to size the dataset.`;
+}
 
 /** 把语句超时包装成带缩放指引的错误；其它数据库错误原样返回。 */
 export function formatSqlFailure(dialect: SqlDialect, error: unknown) {
@@ -143,5 +157,5 @@ export function formatSqlFailure(dialect: SqlDialect, error: unknown) {
     ? failure?.errno === 3024 || /maximum statement execution time/i.test(message)
     : failure?.code === '57014' || /statement timeout|canceling statement/i.test(message);
   if (!timedOut) return error instanceof Error ? error : new Error(message);
-  return new Error(`SQL query timed out: ${message}. ${SQL_TIMEOUT_NOTE}`);
+  return new Error(`SQL query timed out: ${message}. ${sqlTimeoutNote()}`);
 }

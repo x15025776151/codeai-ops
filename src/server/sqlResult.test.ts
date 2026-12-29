@@ -11,16 +11,23 @@ test('boundedQuerySql pushes the row limit down only for PostgreSQL row queries'
 });
 
 test('boundSqlResult returns a result table with inferred columns and matrix rows', () => {
-  const table = boundSqlResult([{ id: 1, name: 'a', ok: true, meta: null }]);
-  assert.deepEqual(table.columns, [
-    { name: 'id', type: 'number' },
-    { name: 'name', type: 'string' },
-    { name: 'ok', type: 'boolean' },
-    { name: 'meta', type: 'null' },
-  ]);
-  assert.deepEqual(table.rows, [[1, 'a', true, null]]);
-  assert.equal(table.truncated, false);
-  assert.match(table.note!, /15s per statement/);
+  const previous = process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+  delete process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+  try {
+    const table = boundSqlResult([{ id: 1, name: 'a', ok: true, meta: null }]);
+    assert.deepEqual(table.columns, [
+      { name: 'id', type: 'number' },
+      { name: 'name', type: 'string' },
+      { name: 'ok', type: 'boolean' },
+      { name: 'meta', type: 'null' },
+    ]);
+    assert.deepEqual(table.rows, [[1, 'a', true, null]]);
+    assert.equal(table.truncated, false);
+    assert.match(table.note!, /60s per statement/);
+  } finally {
+    if (previous === undefined) delete process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+    else process.env.CODEAI_OPS_SQL_TIMEOUT_MS = previous;
+  }
 });
 
 test('boundSqlResult marks row overflow as truncated and records omittedRows in the note', () => {
