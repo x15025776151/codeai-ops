@@ -29,7 +29,7 @@ export const EVAL_TRIGGER_RULES: EvalTriggerRule[] = [
   },
   {
     id: 'skills', kind: 'lab', scenarios: '*',
-    patterns: ['src/server/skills.ts', 'src/shared/builtinSkills.ts'],
+    patterns: ['src/server/skills.ts', 'src/shared/builtinSkills.ts', 'src/shared/builtinSkills/*'],
     reason: '排查手册目录与正文注入变更，影响所有场景首轮行为',
   },
   {

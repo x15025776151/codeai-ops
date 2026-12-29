@@ -534,6 +534,31 @@ test('skill_read with an unknown skill reports a tool_error and lets the turn co
   assert.equal(run.events.filter(event => event.type === 'evidence').length, 0);
 });
 
+test('diagnose filters injected builtin skills by mode and enabled environment resources', async () => {
+  const mysqlEnabled = { id: '33333333-3333-4333-8333-333333333331', kind: 'mysql' as const, name: 'orders-db', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders', environment: 'default', enabled: true };
+  const redisDisabled = { id: '33333333-3333-4333-8333-333333333332', kind: 'redis' as const, mode: 'standalone' as const, name: 'cache', host: '127.0.0.1', port: 6379, environment: 'default', enabled: false };
+  const nginxOtherEnv = { id: '33333333-3333-4333-8333-333333333333', kind: 'nginx' as const, name: 'gw', host: '127.0.0.1', port: 22, username: 'ops', fingerprint: `SHA256:${'d'.repeat(43)}`, logFiles: [], nginxBinary: 'nginx', environment: 'staging', enabled: true };
+  const scoped: Project = { ...project, resources: [mysqlEnabled, redisDisabled, nginxOtherEnv] };
+
+  let incidentPrompt = '';
+  await diagnose(createRun(), scoped, {
+    engine: 'test',
+    async run({ prompt }) { incidentPrompt = prompt; return JSON.stringify(report); },
+  }, secrets, new AbortController().signal, () => undefined);
+  assert.match(incidentPrompt, /mysql-slow-query/);
+  assert.match(incidentPrompt, /app-exception/);
+  assert.doesNotMatch(incidentPrompt, /redis-memory-pressure/);
+  assert.doesNotMatch(incidentPrompt, /nginx-upstream-error/);
+
+  let dataPrompt = '';
+  await diagnose({ ...createRun(), mode: 'data' }, scoped, {
+    engine: 'test',
+    async run({ prompt }) { dataPrompt = prompt; return JSON.stringify(report); },
+  }, secrets, new AbortController().signal, () => undefined);
+  assert.doesNotMatch(dataPrompt, /Available troubleshooting skills/);
+  assert.doesNotMatch(dataPrompt, /mysql-slow-query/);
+});
+
 test('streaming text deltas are buffered at newline boundaries and flushed at run end', async () => {
   const run = createRun();
   const agent: DiagnosticAgentPort = {

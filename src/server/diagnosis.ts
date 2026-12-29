@@ -81,7 +81,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     emit({ type: 'context_truncated', turns: context.truncated.turns, evidence: context.truncated.evidence });
   }
   const prompt = buildPrompt({
-    mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '', skillsCatalog: skillsPromptSection(project), userMessage, isFollowup,
+    mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '', skillsCatalog: skillsPromptSection(project, { mode, resources: scopedProject.resources }), userMessage, isFollowup,
     history: context.history, lastReport: context.lastReport, previousEvidence: context.previousEvidence, tables: context.tables,
   });
   const userTurn: ConversationTurn = { id: randomUUID(), role: 'user', content: isFollowup ? userMessage : run.symptom, at: eventTime(), status: 'pending' };
