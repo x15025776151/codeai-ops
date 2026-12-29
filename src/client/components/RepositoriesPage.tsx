@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useState } from 'react';
 import { BookOpen, FolderGit2, GitCommitHorizontal, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { DEFAULT_ENVIRONMENT, PROJECT_KNOWLEDGE_MAX, projectEnvironmentNames, type CbmStatus, type Repository } from '../../shared/contracts.js';
-import { request } from '../api.js';
+import { DEFAULT_ENVIRONMENT, PROJECT_KNOWLEDGE_MAX, projectEnvironmentNames } from '../../shared/contracts.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnDanger, btnPrimary, btnSecondary, card, eyebrow, input, label } from '../styles.js';
 import { DirectoryPickerModal } from './DirectoryPickerModal.js';
@@ -10,49 +9,7 @@ import { ProjectSkillsEditor } from './ProjectSkillsEditor.js';
 
 export function RepositoriesPage({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
-  const [cbm, setCbm] = useState<Record<string, CbmStatus>>({});
-  const [cbmEnv, setCbmEnv] = useState<Record<string, string>>({});
-  const [cbmError, setCbmError] = useState('');
   const [showPicker, setShowPicker] = useState(false);
-  const repoEntries = useMemo(() => ops.projects.flatMap(project => project.repositories.map(repository => ({ projectId: project.id, repository }))), [ops.projects]);
-  const repositoryEnvironments = (repository: Repository) => Array.from(new Set([DEFAULT_ENVIRONMENT, ...Object.keys(repository.productionCommits ?? {})]));
-  const environmentOf = (repository: Repository) => cbmEnv[repository.id] ?? DEFAULT_ENVIRONMENT;
-  const cbmKey = (repository: Repository) => `${repository.id}:${environmentOf(repository)}`;
-
-  const loadSeqRef = useRef(0);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; loadSeqRef.current++; };
-  }, []);
-
-  async function loadCbmStatus() {
-    const seq = ++loadSeqRef.current;
-    const loaded = await Promise.all(repoEntries.map(async ({ projectId, repository }) => {
-      try {
-        const status = await request<CbmStatus>(`/api/v1/projects/${projectId}/repositories/${repository.id}/codebase-memory?environment=${encodeURIComponent(environmentOf(repository))}`);
-        return [cbmKey(repository), status] as const;
-      } catch { return undefined; }
-    }));
-    if (!mountedRef.current || seq !== loadSeqRef.current) return;
-    const entries = loaded.filter((item): item is readonly [string, CbmStatus] => !!item);
-    if (entries.length) setCbm(previous => ({ ...previous, ...Object.fromEntries(entries) }));
-  }
-  useEffect(() => { void loadCbmStatus(); }, [repoEntries, cbmEnv]);
-  const cbmRunning = repoEntries.some(({ repository }) => cbm[cbmKey(repository)]?.task?.state === 'running');
-  useEffect(() => {
-    if (!cbmRunning) return;
-    const timer = setInterval(() => { void loadCbmStatus(); }, 2000);
-    return () => clearInterval(timer);
-  }, [cbmRunning, repoEntries, cbmEnv]);
-
-  async function indexRepository(projectId: string, repository: Repository) {
-    setCbmError('');
-    try {
-      const status = await request<CbmStatus>(`/api/v1/projects/${projectId}/repositories/${repository.id}/codebase-memory/index?environment=${encodeURIComponent(environmentOf(repository))}`, { method: 'POST' });
-      setCbm(previous => ({ ...previous, [cbmKey(repository)]: status }));
-    } catch (reason) { setCbmError(reason instanceof Error ? reason.message : String(reason)); }
-  }
   return (
     <div className="mx-auto w-full max-w-5xl space-y-4">
       <div>
@@ -116,7 +73,6 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
       </form>
 
       <div className="space-y-3">
-        {cbmError && <p className="text-xs text-rose-600 dark:text-rose-400">{cbmError}</p>}
         {ops.projects.map(item => (
           <article key={item.id} className={`${card} p-4 ${item.id === ops.selected ? 'ring-1 ring-blue-200 dark:ring-blue-500/30' : ''}`}>
             <div className="flex items-start gap-3">
@@ -199,46 +155,6 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                           {t('ops.repositories.productionCommitValue', { commit: t('ops.common.notRecorded') })}
                         </p>
                       )}
-                      {(() => {
-                        const status = cbm[cbmKey(repository)];
-                        const running = status?.task?.state === 'running';
-                        const failed = status?.task?.state === 'error';
-                        return (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                            <span className={`text-[11px] ${failed ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}`}>
-                              {!status ? t('ops.repositories.cbmLoading')
-                                : !status.available ? t('ops.repositories.cbmUnavailable')
-                                : running ? t('ops.repositories.cbmIndexing')
-                                : status.indexed ? t('ops.repositories.cbmIndexed', { nodes: status.nodeCount ?? 0, edges: status.edgeCount ?? 0 })
-                                : t('ops.repositories.cbmNotIndexed')}
-                              {failed && status.task?.message ? `: ${status.task.message}` : ''}
-                            </span>
-                            {repositoryEnvironments(repository).length > 1 && (
-                              <select
-                                className={`${input} w-28 py-1 text-[10px]`}
-                                aria-label={t('ops.repositories.cbmEnvironment')}
-                                value={environmentOf(repository)}
-                                onChange={event => setCbmEnv(previous => ({ ...previous, [repository.id]: event.target.value }))}
-                              >
-                                {repositoryEnvironments(repository).map(group => <option key={group} value={group}>{group}</option>)}
-                              </select>
-                            )}
-                            {status?.available && (
-                              <button
-                                type="button"
-                                disabled={ops.busy || running}
-                                className={btnSecondary}
-                                onClick={() => void indexRepository(item.id, repository)}
-                              >
-                                {running ? t('ops.repositories.cbmIndexingButton') : status.indexed ? t('ops.repositories.cbmReindex') : t('ops.repositories.cbmIndex')}
-                              </button>
-                            )}
-                            {status && !status.available && status.message && (
-                              <span className="text-[10px] text-slate-400 dark:text-slate-500">{status.message}</span>
-                            )}
-                          </div>
-                        );
-                      })()}
                     </div>
                     <button
                       type="button"

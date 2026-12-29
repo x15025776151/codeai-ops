@@ -106,6 +106,7 @@ const LIST_LIMIT = 300;
 const LIST_DEPTH_MAX = 3;
 const LIST_TOTAL_LIMIT = 1200;
 const LAYOUT_LIMIT = 40;
+const FILES_LIMIT = 200;
 /** 解析 repo_read 参数：`path`、`path:start-end` 或 `path:start:end`（start 起、end 止，均为 1 起始行号）。 */
 export function parseSourceArgument(argument: string) {
   const match = /^([^:]+):(\d+)(?:[-:](\d+))?$/.exec(argument);
@@ -316,7 +317,7 @@ export async function repoLayout(root: string, signal: AbortSignal): Promise<{ t
   const names = Array.isArray(listing.entries) ? listing.entries.filter((item): item is string => typeof item === 'string') : [];
   return { top: names.slice(0, LAYOUT_LIMIT), truncated: names.length > LAYOUT_LIMIT };
 }
-function globToRegExp(glob: string) {
+function globToRegExp(glob: string, caseInsensitive = false) {
   const normalized = glob.replace(/^\.?\//, '').replace(/\/+$/, '');
   let out = '';
   for (let index = 0; index < normalized.length; index++) {
@@ -329,12 +330,38 @@ function globToRegExp(glob: string) {
     } else if (ch === '?') out += '[^/]';
     else out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
   }
-  return new RegExp(`^${out}(?:/.*)?$`);
+  return new RegExp(`^${out}(?:/.*)?$`, caseInsensitive ? 'i' : '');
+}
+function compilePathGlob(glob: string, caseInsensitive = false): (file: string) => boolean {
+  const pattern = glob.replace(/^\.?\//, '').replace(/\/+$/, '');
+  const direct = globToRegExp(pattern, caseInsensitive);
+  const nested = !pattern.includes('/') ? globToRegExp(`**/${pattern}`, caseInsensitive) : undefined;
+  return file => direct.test(file) || (nested ? nested.test(file) : false);
 }
 function matchesPathGlob(glob: string, file: string) {
-  const pattern = glob.replace(/^\.?\//, '').replace(/\/+$/, '');
-  if (globToRegExp(pattern).test(file)) return true;
-  return !pattern.includes('/') && globToRegExp(`**/${pattern}`).test(file);
+  return compilePathGlob(glob)(file);
+}
+/** 基于 git ls-files 按文件名/路径 glob 毫秒级定位可读源码文件（大小写不敏感，最多返回 200 条）。 */
+export async function findFiles(root: string, pattern: string, signal: AbortSignal): Promise<string> {
+  if (pattern.length > 300 || /[\r\n]/.test(pattern)) throw new Error('文件名匹配模式必须为单行且不超过 300 字符');
+  const glob = normalizeRepoArgument(pattern);
+  if (glob) {
+    const issue = directoryIssue(glob);
+    if (issue) throw new Error(`文件名匹配模式不可读取: ${glob}（${issue}）`);
+  }
+  const listed = await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], signal, { timeout: 5000, maxBuffer: 4 * 1024 * 1024 });
+  const readable = listed.split('\0').filter(file => Boolean(file) && isSource(file));
+  const matcher = glob ? compilePathGlob(glob, true) : undefined;
+  const matched = (matcher ? readable.filter(matcher) : readable).sort((a, b) => a.localeCompare(b));
+  const truncated = matched.length > FILES_LIMIT;
+  return JSON.stringify({
+    pattern: glob || '*',
+    total: matched.length,
+    truncated,
+    files: matched.slice(0, FILES_LIMIT),
+    ...(matched.length === 0 ? { scanned: readable.length, note: 'No matching files; try a broader glob like "*keyword*".' } : {}),
+    ...(truncated ? { note: `Showing first ${FILES_LIMIT} of ${matched.length} files; narrow the glob pattern.` } : {}),
+  });
 }
 /** git < 1.8.4 没有 grep --untracked：用 ls-files 列出未跟踪源码文件后在 JS 中匹配，输出与 git grep 相同的 file:line:text / file-line-text 格式。 */
 async function grepUntracked(root: string, pattern: string, options: { regex?: boolean; contextLines: number; pathGlob?: string }, signal: AbortSignal) {

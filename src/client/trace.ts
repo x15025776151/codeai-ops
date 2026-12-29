@@ -6,6 +6,7 @@ export type TraceStatus = 'running' | 'done' | 'error' | 'interrupted';
 export const OPERATION_META: Record<EvidenceOperation, { label: string; category: TraceCategory; short: string }> = {
   inventory: { label: '读取仓库与环境清单', category: 'repo', short: 'LIST' },
   repo_list: { label: '列出仓库目录', category: 'repo', short: 'LIST' },
+  repo_files: { label: '按文件名查找源码', category: 'repo', short: 'FILES' },
   repo_search: { label: '搜索仓库代码', category: 'repo', short: 'SEARCH' },
   repo_read: { label: '读取仓库文件', category: 'repo', short: 'READ' },
   repo_diff: { label: '对比生产版本差异', category: 'repo', short: 'DIFF' },

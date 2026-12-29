@@ -41,11 +41,7 @@ Access token: <43 位令牌>
     判断规则：写“我们系统是…”（固定事实）→ 项目知识；写“如果出现…就按…排查”（条件步骤）→ 排查手册。
 
     **从一次排障沉淀排查手册**：已完成的诊断在报告区提供「沉淀为排查手册」按钮。点击后服务端提取本次运行的最终报告、工具调用序列与关键证据摘要（脱敏截断，不含结果表原始行），按固定结构（Goal / Workflow / Synthesize Findings / Remediation Draft）调用一次当前模型生成草稿，并校验草稿只引用本次实际用过的只读操作；草稿在弹窗中可编辑，确认保存后才写入项目排查手册（`POST /api/v1/projects/:id/skills`），不会自动落库。按钮会根据本次排障路径与证据（调用步数、操作数与来源类型数、接地结论、是否已按现有手册执行等）做确定性规则评估，值得沉淀时显示「推荐」徽标，悬停可看原因；推荐仅是提示，不阻止手动沉淀，判定不调用模型。
-2. Agent 对仓库的只读能力包括 `repo_list`（浏览目录）、`repo_search`（字面量或扩展正则，支持 `regex` / `pathGlob` / `contextLines` 0–3）、`repo_read`（读取源码文件，含未跟踪文件，仍拒绝隐藏目录、依赖目录、敏感路径与仓库外符号链接；支持 `path:start-end` 或 `path:start:end` 行区间，单次输出上限 32 KiB）、`repo_diff`（对比所选资源组登记的生产 commit 与 HEAD，可带路径过滤）、`repo_log`（最近 20 条提交）、`repo_show`（提交 SHA 或 `SHA:path`）和 `repo_blame`（文件或行区间）；多仓库时通过 `repoId`（仓库 id 或唯一名称）指定目标仓库。诊断时的 inventory 会附带各仓库当前的 HEAD commit。所选资源组登记了生产 commit 时，仓库读取、搜索、历史与 Codebase Memory 查询都在该 commit 的 detached worktree 中执行；未登记时使用本地工作区。仓库路径参数一律相对仓库根目录（`.` 或 `./` 视为仓库根），绝对路径会被拒绝并提示改传相对路径。
-
-   已内置 [Codebase Memory](https://github.com/DeusData/codebase-memory-mcp)（CBM，单文件二进制；打包时内嵌压缩版，首次使用释放到数据目录的 `runtime/`）。在「仓库管理」中选择目标资源组并点击仓库的「建立索引」后，Agent 可使用 `repo_symbols`（按名称/正则查符号）、`repo_trace`（沿调用链查上下游，支持 direction 与 depth）和 `repo_architecture`（架构总览）；结果会按现有可读源码规则过滤路径并截断。未索引或 CBM 不可用时工具会给出提示，Agent 自动回退到原有的 git 工具。二进制解析顺序为 `CBM_PATH` → 内置二进制 → 系统 `PATH`；开发模式与 `pnpm start` 读取 `resources/codebase/` 下的当前平台二进制（可用 `CBM_BUNDLED_DIR` 覆盖）。`pnpm prepare-cbm` 下载当前平台二进制到 `resources/codebase/`（该目录已 gitignore；默认版本 `v0.13.0`，`--force` 重新下载，可用 `CBM_VERSION` / `CBM_DOWNLOAD_BASE` 覆盖）；`pnpm build:binary` 在存在该二进制时压缩内嵌，缺失时只打印 warning 不阻断构建。索引以所选资源组的生产 commit（若登记）对应 worktree 或工作区为根；索引库、配置与日志保存在数据目录的 `codebase-memory/` 下（随数据目录配置与迁移生效）；此前位于 `~/.cache/codebase-memory-mcp` 的索引不会自动迁移，需重新点击「建立索引」。
-
-   CBM 启动时会校验 `<数据目录>/codebase-memory` 及其每一级上级目录：须由当前用户或 root 拥有、非 world-writable、无 allow-ACL，路径中不能含符号链接，且 `codebase-memory` 与 `codebase-memory/runtime` 为 `0700`（应用每次执行 CBM 前会自动把这两个目录修正为 `0700`）。日志中的 `daemon.private_dir_group_writable_ancestor` 只是提示（group-writable 上级可被接受）；若仍报 `could not load saved runtime settings`，先在主机上执行 `namei -l <数据目录>/codebase-memory`、`ls -la <数据目录>/codebase-memory`、`getfacl` 检查上述条件，或在页面「数据存储」把数据目录迁移到合规的绝对路径。
+2. Agent 对仓库的只读能力包括 `repo_list`（浏览目录，支持 `listDepth` 1–3）、`repo_files`（基于 `git ls-files` 按文件名/路径 glob 毫秒级定位可读源码文件，大小写不敏感，最多 200 条）、`repo_search`（字面量或扩展正则，支持 `regex` / `pathGlob` / `contextLines` 0–3）、`repo_read`（读取源码文件，含未跟踪文件，仍拒绝隐藏目录、依赖目录、敏感路径与仓库外符号链接；支持 `path:start-end` 或 `path:start:end` 行区间，单次输出上限 32 KiB）、`repo_diff`（对比所选资源组登记的生产 commit 与 HEAD，可带路径过滤）、`repo_log`（最近 20 条提交）、`repo_show`（提交 SHA 或 `SHA:path`）和 `repo_blame`（文件或行区间）；多仓库时通过 `repoId`（仓库 id 或唯一名称）指定目标仓库。诊断时的 inventory 会附带各仓库当前的 HEAD commit 与顶层目录布局。所选资源组登记了生产 commit 时，仓库读取、搜索与历史查询都在该 commit 的 detached worktree 中执行；未登记时使用本地工作区。仓库路径参数一律相对仓库根目录（`.` 或 `./` 视为仓库根），绝对路径会被拒绝并提示改传相对路径。
 3. 在“环境管理”里补充资源连接信息：Linux 主机（SSH）、MySQL、PostgreSQL、Redis（单机/主从或 Redis Cluster）、运行时诊断（Go pprof / vLLM Metrics）、Kubernetes（Dashboard / kube-apiserver）、Docker（socket / tcp，可内嵌 SSH 主机）、HTTP 接口和 Grafana 监控。只有经过只读连接检查的资源才会保存并提供给 Agent。资源按“资源组”分组（默认 `default`，名称大小写不敏感、统一按小写保存；SSH 跳板机必须与依赖资源属于同一资源组）。每个资源有启用开关：关闭的资源不会出现在 Agent 的 inventory 中，工具也无法访问；关闭被其他启用资源用作跳板机的 SSH 主机前，需先关闭依赖资源。每个资源还支持「复制」到其他资源组：复制全部配置与凭据（名称加 `-copy`、默认关闭），保存前同样执行连接验证；通过 SSH 跳板机连接且带 `via` 的资源，目标资源组需先存在同组 SSH 跳板机。
 4. 在“模型设置”中管理多个模型配置（名称、服务商、协议、Base URL、模型名、API Key），并在诊断侧栏切换当前配置。
 5. 在“分析与诊断”选择项目与资源组（仅存在非 default 资源组时显示资源组选择器），并选择会话模式，以自然语言描述问题并获取证据、分析结论和建议。Agent 只看到所选资源组内已开启的资源，其它资源组与已关闭资源对本次诊断不可见；诊断台展示已验证环境，连接配置统一在环境管理中维护。
@@ -225,7 +221,7 @@ pnpm verify:binary   # 冒烟测试产出二进制
 
 - 构建环境需要 Node 22.x（打包脚本会校验主版本号；当前解释器不满足时用 `CODEAI_OPS_NODE_BIN=/path/to/node22` 指定），且每个平台需在对应平台上各自构建一次。
 - 运行：直接执行产物即可，自动打开浏览器；终端会打印访问令牌；数据仍保存在 `~/.codeai-ops`（可用 `CODEAI_OPS_HOME` 修改），启动参数（`CODEAI_OPS_PORT`、`CODEAI_OPS_HOST`、`CODEAI_OPS_NO_OPEN`、`CODEAI_OPS_AGENT_ENGINE`）与源码运行一致。
-- 二进制内嵌了前端资源（`web/**`）、Claude Agent SDK 的平台原生 CLI（`sdk/claude` 与 `sdk/claude.sha256`，首次使用 Claude 引擎或摘要变化时释放到数据目录的 `runtime/` 下），以及构建时存在的 CBM 压缩二进制（`resources/codebase/codebase-memory-mcp[.exe].gz`，首次使用释放到数据目录的 `runtime/`；缺失时只打印 warning）。
+- 二进制内嵌了前端资源（`web/**`）与 Claude Agent SDK 的平台原生 CLI（`sdk/claude` 与 `sdk/claude.sha256`，首次使用 Claude 引擎或摘要变化时释放到数据目录的 `runtime/` 下）。
 
 ### 凭据存储
 
@@ -241,14 +237,14 @@ pnpm verify:binary   # 冒烟测试产出二进制
 pnpm docker:build:linux
 ```
 
-构建在 `linux/amd64` 容器内完成（`node:22-bookworm-slim` 构建阶段执行 `prepare-cbm` + `build:binary`，`debian:bookworm-slim` 运行阶段只保留二进制与 git），产物：
+构建在 `linux/amd64` 容器内完成（`node:22-bookworm-slim` 构建阶段执行 `build:binary`，`debian:bookworm-slim` 运行阶段只保留二进制与 git），产物：
 
 - `release/codeai-ops-desk-linux-amd64-<version>.tar` — 离线镜像包（`docker save` 导出，可拷贝到无网的目标机 `docker load`）
 - `release/ops-desk-linux-x64` — 从镜像提取的单文件二进制（Ubuntu 24.04 可原生运行）
 
 镜像同时标记为 `codeai-ops-desk:linux-amd64-<version>` 和 `codeai-ops-desk:linux-amd64`。`<version>` 取 `package.json` 的 `version`，未设置时用 git 短提交号。
 
-构建期需要访问 npm 仓库与 GitHub 下载 CBM 二进制；内网环境可用 `CBM_VERSION` / `CBM_DOWNLOAD_BASE`（指向镜像源）覆盖。Apple Silicon 构建机依赖 QEMU 模拟 amd64，耗时较长。
+构建期需要访问 npm 仓库；Apple Silicon 构建机依赖 QEMU 模拟 amd64，耗时较长。
 
 ### 运行（CentOS 7 / Ubuntu 24.04）
 
@@ -263,7 +259,7 @@ docker logs ops-desk    # 打印 Access token，首次访问页面时输入
 ```
 
 - 或在仓库目录 `docker compose up -d`（`OPS_REPOS_DIR` 指定仓库挂载目录，默认 `./repos`；需要「Docker 诊断」本机 daemon 时再按 `docker-compose.yml` 注释挂载 `/var/run/docker.sock`）。
-- 数据保存在容器内 `/data`（`CODEAI_OPS_HOME`），务必用卷持久化；`state.json`、凭据、`codebase-memory/`、`runtime/`、`worktrees/` 都在其中。
+- 数据保存在容器内 `/data`（`CODEAI_OPS_HOME`），务必用卷持久化；`state.json`、凭据、`runtime/`、`worktrees/` 都在其中。
 - 被诊断的 Git 仓库需挂载进容器，并在页面「仓库管理」中填写容器内路径（如 `/repos/my-app`）；页面目录选择器浏览的也是容器内文件系统。
 - 访问令牌每次容器启动重新生成，通过 `docker logs` 查看；跨网络暴露请叠加 HTTPS / 反向代理。
 - 升级：`docker load` 新镜像包后 `docker rm -f ops-desk` 并以同一 `/data` 卷重建容器。
@@ -287,7 +283,7 @@ CODEAI_OPS_VERIFY_PORT=38791 pnpm docker:verify:linux   # 指定宿主端口
 
 ### CentOS 7 原生运行包（不使用 Docker 时）
 
-使用 unofficial-builds 的 **Node 22 glibc-217** 构建（CentOS 7 的 glibc 2.17 可原生运行），并内嵌静态链接的 CBM portable 二进制；Claude Code CLI 使用 **JS 版 2.1.112**（之后的版本为 Bun 原生二进制）并随包内嵌 glibc-217 Node 运行时，由数据目录 `runtime/` 下的包装脚本启动。
+使用 unofficial-builds 的 **Node 22 glibc-217** 构建（CentOS 7 的 glibc 2.17 可原生运行）；Claude Code CLI 使用 **JS 版 2.1.112**（之后的版本为 Bun 原生二进制）并随包内嵌 glibc-217 Node 运行时，由数据目录 `runtime/` 下的包装脚本启动。
 
 ```sh
 pnpm docker:build:centos7   # 产物：release/ops-desk-centos7-x64(.tar.gz) + .sha256
@@ -310,7 +306,7 @@ CODEAI_OPS_PORT=38771 CODEAI_OPS_HOME=~/.codeai-ops ./ops-desk-centos7-x64
 
 ## 数据存储
 
-页面「数据存储」显示当前数据目录、默认目录与来源（默认 / 自定义指针 / `CODEAI_OPS_HOME`），并可将数据目录迁移到新的空目录：目标必须是绝对路径、不能是当前目录或其子目录、必须是空目录（不存在时会创建）。迁移先复制全部数据并逐文件校验相对路径与大小，校验通过后立即切换并写入 `~/.codeai-ops/location.json` 指针；失败会清理新目录且不影响旧目录。旧目录会保留作为备份，确认无误后可手动删除。`CODEAI_OPS_HOME` 指定数据目录时页面不可更改；有诊断、环境修改或测试环境正在运行时会拒绝迁移（返回 409）。`state.json`、`codebase-memory/`、`runtime/`、`model-config.json` 与凭据文件都随数据目录迁移。
+页面「数据存储」显示当前数据目录、默认目录与来源（默认 / 自定义指针 / `CODEAI_OPS_HOME`），并可将数据目录迁移到新的空目录：目标必须是绝对路径、不能是当前目录或其子目录、必须是空目录（不存在时会创建）。迁移先复制全部数据并逐文件校验相对路径与大小，校验通过后立即切换并写入 `~/.codeai-ops/location.json` 指针；失败会清理新目录且不影响旧目录。旧目录会保留作为备份，确认无误后可手动删除。`CODEAI_OPS_HOME` 指定数据目录时页面不可更改；有诊断、环境修改或测试环境正在运行时会拒绝迁移（返回 409）。`state.json`、`runtime/`、`model-config.json` 与凭据文件都随数据目录迁移。
 
 ## 整体环境导入导出
 

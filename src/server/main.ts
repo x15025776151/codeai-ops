@@ -22,8 +22,6 @@ import { ModelConfigService } from './modelConfig.js';
 import type { RouteDeps, StorageState } from './routes/deps.js';
 import { registerLabRoutes } from './routes/lab.js';
 import { migrateDockerViaResources } from './resourceMigration.js';
-import { registerCodebaseMemoryRoutes } from './routes/codebaseMemory.js';
-import { configureCbmDataDir } from './codebaseMemory.js';
 import { configureWorktreeDir } from './repoWorktree.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerProjectSkillRoutes } from './routes/projectSkills.js';
@@ -63,7 +61,6 @@ const persist = store.persist;
 function bindDataDir(dir: string) {
   dataDir = dir;
   sharedCodeaiAgent = undefined;
-  configureCbmDataDir(() => dataDir);
   configureWorktreeDir(() => path.join(dataDir, 'worktrees'));
   if (!providedSecrets) secrets = createSecrets(dir);
   environment = new TestEnvironmentService(path.join(dir, 'test-environment'), secretsRef, projects);
@@ -101,7 +98,6 @@ registerSystemRoutes(deps);
 registerProjectRoutes(deps);
 registerProjectSkillRoutes(deps);
 registerSkillDraftRoutes(deps);
-registerCodebaseMemoryRoutes(deps);
 if (process.env.CODEAI_OPS_ENABLE_LAB === '1') registerLabRoutes(deps);
 registerRunRoutes(deps);
 

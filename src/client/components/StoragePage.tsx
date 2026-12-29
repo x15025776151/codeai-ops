@@ -28,7 +28,8 @@ export function StoragePage() {
     try {
       const migrated = await request<StorageMigrationResult>('/api/v1/storage/migrate', { method: 'POST', body: JSON.stringify({ targetDir: targetDir.trim() }) });
       setResult(migrated);
-      setInfo(previous => previous ? { ...previous, dataDir: migrated.dataDir, source: migrated.dataDir === previous.defaultDir ? 'default' : 'pointer' } : previous);
+      const refreshed = await request<StorageInfo>('/api/v1/storage').catch(() => undefined);
+      setInfo(previous => refreshed ?? (previous ? { ...previous, dataDir: migrated.dataDir, source: migrated.dataDir === previous.defaultDir ? 'default' : 'pointer' } : previous));
       setTargetDir('');
       setConfirming(false);
     } catch (reason) {

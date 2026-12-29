@@ -49,7 +49,7 @@ export const EVAL_TRIGGER_RULES: EvalTriggerRule[] = [
   },
   {
     id: 'collector-repo', kind: 'lab', scenarios: ['app-config', 'app-exception'],
-    patterns: ['src/server/collectors/repo.ts', 'src/server/repository.ts', 'src/server/repoWorktree.ts', 'src/server/codebaseMemory.ts'],
+    patterns: ['src/server/collectors/repo.ts', 'src/server/repository.ts', 'src/server/repoWorktree.ts'],
     reason: '仓库只读采集变更（依赖仓库代码的场景）',
   },
   {

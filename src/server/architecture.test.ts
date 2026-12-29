@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ANALYZE_ACTIONS, ANALYZE_INPUT_JSON_SCHEMA, ANALYZE_TOOL_NAME, RUN_MODES, TOOL_OPERATIONS, evidenceOperation, resourceInput, type Resource } from '../shared/contracts.js';
+import { ANALYZE_ACTIONS, ANALYZE_INPUT_JSON_SCHEMA, ANALYZE_TOOL_NAME, LEGACY_EVIDENCE_OPERATIONS, RUN_MODES, TOOL_OPERATIONS, evidenceOperation, resourceInput, type Resource } from '../shared/contracts.js';
 import { RUNTIME_PROVIDER_IDS, RUNTIME_PROVIDERS } from '../shared/runtime.js';
 import { dockerReadActionNames } from '../shared/docker.js';
 import { k8sReadActionNames } from '../shared/kubernetes.js';
@@ -55,6 +55,10 @@ test('collectors cover every tool operation exactly once (inventory, evidence_re
   const operations = COLLECTORS.flatMap(collector => collector.operations);
   assert.equal(new Set(operations).size, operations.length);
   assert.deepEqual([...operations, 'inventory', 'evidence_read', 'skill_read'].sort(), [...TOOL_OPERATIONS].sort());
+  for (const legacy of LEGACY_EVIDENCE_OPERATIONS) {
+    assert.ok((evidenceOperation.options as readonly string[]).includes(legacy), `legacy ${legacy} kept for historical runs`);
+    assert.ok(!(TOOL_OPERATIONS as readonly string[]).includes(legacy as never), `legacy ${legacy} excluded from tool input`);
+  }
 });
 
 test('analyze tool contract is exported from zod and covers filter, aggregate and compare', () => {

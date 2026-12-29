@@ -34,13 +34,6 @@ async function canonical(value: string) {
   try { return normalize(await realpath(value)); } catch { return normalize(path.resolve(value)); }
 }
 
-/** 计算指定 commit 的 worktree 目录路径（只读不创建，供 GET 状态探测与 inventory 使用）。 */
-export async function worktreePathForCommit(root: string, commit: string, signal?: AbortSignal, directory?: string): Promise<string> {
-  const full = await resolveCommit(root, commit, signal);
-  const base = directory ?? worktreeBaseDir();
-  return path.join(base, repositoryHash(root), full);
-}
-
 /** 若指定 commit 的 worktree 已存在则返回其目录，否则返回 undefined（不触发磁盘写入）。 */
 export async function existingWorktreeForCommit(root: string, commit: string, signal?: AbortSignal, directory?: string): Promise<string | undefined> {
   const full = await resolveCommit(root, commit, signal);

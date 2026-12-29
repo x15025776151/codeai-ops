@@ -16,8 +16,7 @@ import { scenarioFor } from './scenarios.js';
 import { parseReportJson } from './reportJson.js';
 import { groundReport } from './grounding.js';
 import { repoHead, repoLayout } from './repository.js';
-import { existingWorktreeForCommit, worktreePathForCommit } from './repoWorktree.js';
-import { cbmStatus } from './codebaseMemory.js';
+import { existingWorktreeForCommit } from './repoWorktree.js';
 import { inventoryEntry } from './resourceKinds/index.js';
 import { boundTable, isResultTable, renderTableExcerpt } from './tableOps.js';
 
@@ -220,18 +219,13 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
           case 'inventory': value = { resources: inventory, repositories: await Promise.all(enabledRepositories.map(async repository => {
             const commit = repositoryCommit(repository, environment);
             const summary = { id: repository.id, name: repository.name, ...(repository.description ? { description: repository.description } : {}), productionCommit: commit ?? null };
-            // 按环境生产 commit 对齐 worktree：CBM 按 worktree 路径查索引，layout 在已有 worktree 时读对应提交目录。
-            const cbmRoot = commit ? await worktreePathForCommit(repository.path, commit, signal).catch(() => repository.path) : repository.path;
+            // 按环境生产 commit 对齐 worktree：layout 在已有 worktree 时读对应提交目录。
             const layoutRoot = commit ? (await existingWorktreeForCommit(repository.path, commit, signal).catch(() => undefined)) ?? repository.path : repository.path;
-            const [layout, cbm] = await Promise.all([
-              repoLayout(layoutRoot, signal).catch(() => ({ top: [] as string[], truncated: false })),
-              cbmStatus(cbmRoot, signal).catch(() => ({ available: false, indexed: false })),
-            ]);
-            const cbmInfo = { indexed: cbm.indexed, ...(cbm.indexed ? { hint: 'CBM index available: prefer repo_architecture (aspect=structure, optional argument directory prefix) / repo_symbols / repo_trace over manual browsing.' } : {}) };
-            try { return { ...summary, head: await repoHead(repository.path, signal), layout, cbm: cbmInfo }; }
+            const layout = await repoLayout(layoutRoot, signal).catch(() => ({ top: [] as string[], truncated: false }));
+            try { return { ...summary, head: await repoHead(repository.path, signal), layout }; }
             catch (error) {
               signal.throwIfAborted();
-              return { ...summary, head: null, error: excerpt(error instanceof Error ? error.message : String(error), 500), layout, cbm: cbmInfo };
+              return { ...summary, head: null, error: excerpt(error instanceof Error ? error.message : String(error), 500), layout };
             }
           })) }; break;
           default: value = isRepoOperation(input.operation)

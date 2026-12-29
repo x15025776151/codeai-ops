@@ -13,7 +13,6 @@
     "dev:api": "node --watch --import tsx src/server/main.ts",
     "dev:web": "vite",
     "build:binary": "node scripts/build-binary.mjs",
-    "prepare-cbm": "node scripts/prepare-cbm.mjs",
     "verify:binary": "node scripts/smoke-binary.mjs",
     "docker:build:linux": "bash scripts/build-linux-docker.sh",
     "docker:verify:linux": "bash scripts/verify-linux-docker.sh",

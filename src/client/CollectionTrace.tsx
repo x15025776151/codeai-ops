@@ -44,6 +44,7 @@ const CATEGORY_KEYS: Record<TraceCategory, string> = {
 const OPERATION_KEYS: Record<EvidenceOperation, string> = {
   inventory: 'opInventory',
   repo_list: 'opRepoList',
+  repo_files: 'opRepoFiles',
   repo_search: 'opRepoSearch',
   repo_read: 'opRepoRead',
   repo_diff: 'opRepoDiff',

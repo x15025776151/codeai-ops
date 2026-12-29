@@ -31,12 +31,6 @@ fi
 if [[ -n "${CLAUDE_JS_URL:-}" ]]; then
   BUILD_ARGS+=(--build-arg "CLAUDE_JS_URL=${CLAUDE_JS_URL}")
 fi
-if [[ -n "${CBM_VERSION:-}" ]]; then
-  BUILD_ARGS+=(--build-arg "CBM_VERSION=${CBM_VERSION}")
-fi
-if [[ -n "${CBM_DOWNLOAD_BASE:-}" ]]; then
-  BUILD_ARGS+=(--build-arg "CBM_DOWNLOAD_BASE=${CBM_DOWNLOAD_BASE}")
-fi
 
 OUT="release/.centos7-out"
 rm -rf "${OUT}"

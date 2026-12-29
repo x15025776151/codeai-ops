@@ -203,19 +203,6 @@ if (claudeJsPath) {
   console.log(`[3/5] embedded Claude Code ${sdkPkg.claudeCodeVersion ?? 'unknown'} (SDK ${sdkPkg.version}) from ${path.relative(root, claudePath)}`);
 }
 
-const cbmBinary = process.platform === 'win32' ? 'codebase-memory-mcp.exe' : 'codebase-memory-mcp';
-const cbmPath = path.join(root, 'resources/codebase', cbmBinary);
-if (existsSync(cbmPath)) {
-  const gzDir = path.join(distSea, 'cbm');
-  mkdirSync(gzDir, { recursive: true });
-  const gzPath = path.join(gzDir, `${cbmBinary}.gz`);
-  writeFileSync(gzPath, gzipSync(readFileSync(cbmPath)));
-  addFile(`resources/codebase/${cbmBinary}.gz`, gzPath);
-  console.log(`[3/5] embedded CBM binary (${Math.round(statSync(gzPath).size / 1024 / 1024)} MB compressed)`);
-} else {
-  console.warn('[warn] resources/codebase CBM binary not found; run pnpm prepare-cbm to embed graph indexing');
-}
-
 const seaConfigPath = path.join(distSea, 'sea-config.json');
 writeFileSync(seaConfigPath, JSON.stringify({
   main: bundlePath,

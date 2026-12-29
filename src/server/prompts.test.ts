@@ -51,7 +51,7 @@ test('prompt lists configured repositories with descriptions and repoId guidance
 
 test('tool description and policy guide are aggregated from registered collectors', () => {
   const description = toolDescription();
-  for (const operation of ['inventory', 'repo_list', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'repo_symbols', 'repo_trace', 'repo_architecture', 'host_status', 'host_read', 'log_tail', 'journal_tail', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'filelogs', 'docker_status', 'docker_read']) {
+  for (const operation of ['inventory', 'repo_list', 'repo_files', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'host_status', 'host_read', 'log_tail', 'journal_tail', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'filelogs', 'docker_status', 'docker_read']) {
     assert.match(description, new RegExp(operation), operation);
   }
   const guide = toolPolicyGuide();
@@ -73,9 +73,9 @@ test('data mode is a read-only SQL query analyst that aggregates and never guess
   assert.match(toolPolicyGuide(), /never infer totals from rows marked truncated/i);
 });
 
-test('general mode guides the agent to browse, search with filters and use git history operations', () => {
+test('general mode guides the agent to browse, find files, search with filters and use git history operations', () => {
   const system = agentSystemPrompt('general');
-  for (const marker of ['repo_list', 'pathGlob', 'regex=true', 'repo_log', 'repo_show', 'repo_blame', 'repo_symbols', 'repo_trace', 'repo_architecture']) assert.match(system, new RegExp(marker), marker);
+  for (const marker of ['repo_list', 'repo_files', 'pathGlob', 'regex=true', 'repo_log', 'repo_show', 'repo_blame']) assert.match(system, new RegExp(marker), marker);
 });
 
 test('report schema requests a direct summary and titled, ordered findings', () => {

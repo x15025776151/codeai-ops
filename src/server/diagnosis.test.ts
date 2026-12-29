@@ -107,7 +107,7 @@ test('diagnosis prompt and inventory expose the production revision', async () =
   } finally { await rm(repo, { recursive: true, force: true }); }
 });
 
-test('inventory includes repository layout and CBM availability', async () => {
+test('inventory includes repository layout', async () => {
   const repo = await mkdtemp(path.join(os.tmpdir(), 'ops-inventory-layout-'));
   const git = (...args: string[]) => new Promise<void>((resolve, reject) => {
     const child = spawn('git', ['-C', repo, ...args], { stdio: 'ignore' });
@@ -125,11 +125,11 @@ test('inventory includes repository layout and CBM availability', async () => {
     let inventory = '';
     const agent: DiagnosticAgentPort = { engine: 'test', async run({ collect }) { inventory = await collect({ operation: 'inventory' }); return JSON.stringify(report); } };
     await diagnose(run, withRepo, agent, secrets, new AbortController().signal, event => { appendEvent(run, event); });
-    const value = JSON.parse(JSON.parse(inventory).excerpt) as { repositories: Array<{ layout?: { top?: string[]; truncated?: boolean }; cbm?: { indexed?: boolean; hint?: string } }> };
+    const value = JSON.parse(JSON.parse(inventory).excerpt) as { repositories: Array<{ layout?: { top?: string[]; truncated?: boolean }; cbm?: unknown }> };
     const entry = value.repositories[0];
     assert.deepEqual(entry.layout?.top, ['docs/', 'src/', 'README.md']);
     assert.equal(entry.layout?.truncated, false);
-    assert.equal(typeof entry.cbm?.indexed, 'boolean');
+    assert.equal(entry.cbm, undefined);
     assert.ok(!(entry.layout?.top ?? []).some(item => item.includes('.hidden')));
   } finally { await rm(repo, { recursive: true, force: true }); }
 });

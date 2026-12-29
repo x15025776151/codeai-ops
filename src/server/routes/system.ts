@@ -29,7 +29,16 @@ export function registerSystemRoutes(deps: RouteDeps) {
     try { res.json({ data: await listDirectory(input.path) }); }
     catch (error) { res.status(400).json({ error: `无法读取目录：${error instanceof Error ? error.message : String(error)}` }); }
   });
-  app.get('/api/v1/storage', (_req, res) => res.json({ data: { dataDir: deps.dataDir(), defaultDir: bootstrapDir(), source: deps.storage.source, envLocked: deps.storage.envLocked } }));
+  app.get('/api/v1/storage', (_req, res) => {
+    res.json({
+      data: {
+        dataDir: deps.dataDir(),
+        defaultDir: bootstrapDir(),
+        source: deps.storage.source,
+        envLocked: deps.storage.envLocked,
+      },
+    });
+  });
   app.post('/api/v1/storage/migrate', async (req, res) => {
     if (deps.storage.envLocked) { res.status(409).json({ error: '当前数据目录由环境变量 CODEAI_OPS_HOME 指定，无法在页面更改' }); return; }
     let input: ReturnType<typeof storageMigrateInput.parse>;

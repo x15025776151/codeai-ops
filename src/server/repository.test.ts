@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blameSource, diffSource, isSource, listSource, logSource, readSource, repoHead, repoLayout, resolveCommit, resolveRepositoryCommits, searchSource, showSource } from './repository.js';
+import { blameSource, diffSource, findFiles, isSource, listSource, logSource, readSource, repoHead, repoLayout, resolveCommit, resolveRepositoryCommits, searchSource, showSource } from './repository.js';
 import { configureWorktreeDir, removeWorktrees, worktreeForCommit } from './repoWorktree.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -295,5 +295,66 @@ test('worktreeForCommit checks out the given commit read-only and reuses it', as
     await removeWorktrees(repo);
     await assert.rejects(readSource(dir, 'src/app.js', signal), /文件不存在|ENOENT/);
     assert.doesNotMatch(await gitOut(repo, 'worktree', 'list'), new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('findFiles matches tracked and untracked readable sources by glob and filters sensitive paths', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-repo-files-'));
+  try {
+    await mkdir(path.join(root, 'src', 'services'), { recursive: true });
+    await mkdir(path.join(root, 'src', 'routes'), { recursive: true });
+    await mkdir(path.join(root, '.hidden'), { recursive: true });
+    await mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true });
+    await writeFile(path.join(root, 'src', 'services', 'OrderService.ts'), 'export {};\n');
+    await writeFile(path.join(root, 'src', 'routes', 'orders.ts'), 'export {};\n');
+    await writeFile(path.join(root, 'src', 'routes', 'payments.go'), 'package routes\n');
+    await writeFile(path.join(root, '.env'), 'SECRET=1\n');
+    await writeFile(path.join(root, '.hidden', 'order.ts'), 'export {};\n');
+    await writeFile(path.join(root, 'node_modules', 'pkg', 'order.js'), 'module.exports={};\n');
+    await writeFile(path.join(root, 'src', 'logo.png'), 'not-source');
+    await git(root, 'init');
+    await git(root, 'add', 'src/services/OrderService.ts', 'src/routes/payments.go', '.env', '.hidden/order.ts', 'node_modules/pkg/order.js', 'src/logo.png');
+    await git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
+    // src/routes/orders.ts 留作未跟踪文件，验证 --others 覆盖
+    const signal = new AbortController().signal;
+
+    const byName = JSON.parse(await findFiles(root, '*order*.ts', signal)) as { pattern: string; total: number; truncated: boolean; files: string[] };
+    assert.equal(byName.pattern, '*order*.ts');
+    assert.equal(byName.total, 2);
+    assert.equal(byName.truncated, false);
+    assert.deepEqual(byName.files, ['src/routes/orders.ts', 'src/services/OrderService.ts']);
+
+    const bySubtree = JSON.parse(await findFiles(root, 'src/routes/*.go', signal)) as { files: string[] };
+    assert.deepEqual(bySubtree.files, ['src/routes/payments.go']);
+
+    const all = JSON.parse(await findFiles(root, '', signal)) as { pattern: string; files: string[] };
+    assert.equal(all.pattern, '*');
+    assert.deepEqual(all.files, ['src/routes/orders.ts', 'src/routes/payments.go', 'src/services/OrderService.ts']);
+
+    const empty = JSON.parse(await findFiles(root, '*nonexistent*.rs', signal)) as { total: number; scanned: number; note: string };
+    assert.equal(empty.total, 0);
+    assert.equal(empty.scanned, 3);
+    assert.match(empty.note, /No matching files/);
+
+    await assert.rejects(findFiles(root, '../etc/*', signal), /不可读取/);
+    await assert.rejects(findFiles(root, '/etc/passwd', signal), /不可读取/);
+    await assert.rejects(findFiles(root, '.env', signal), /不可读取/);
+    await assert.rejects(findFiles(root, 'node_modules/*', signal), /不可读取/);
+    await assert.rejects(findFiles(root, 'a\nb', signal), /单行/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('findFiles caps output at 200 files and reports truncation', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-repo-files-cap-'));
+  try {
+    await mkdir(path.join(root, 'src'), { recursive: true });
+    await Promise.all(Array.from({ length: 205 }, (_, index) => writeFile(path.join(root, 'src', `mod-${String(index).padStart(3, '0')}.ts`), 'export {};\n')));
+    await git(root, 'init'); await git(root, 'add', '.');
+    await git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
+    const result = JSON.parse(await findFiles(root, '*.ts', new AbortController().signal)) as { total: number; truncated: boolean; files: string[]; note?: string };
+    assert.equal(result.total, 205);
+    assert.equal(result.truncated, true);
+    assert.equal(result.files.length, 200);
+    assert.match(result.note ?? '', /200/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
