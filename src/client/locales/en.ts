@@ -620,6 +620,7 @@ const en = {
       opRepoSymbols: 'Search code symbols',
       opRepoTrace: 'Trace call chain',
       opRepoArchitecture: 'View code architecture',
+      opSkillRead: 'Read troubleshooting skill',
       opHostStatus: 'Read host status',
       opHostRead: 'Read host information',
       opLogTail: 'Read logs',

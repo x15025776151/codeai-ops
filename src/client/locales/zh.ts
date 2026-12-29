@@ -620,6 +620,7 @@ const zh = {
       opRepoSymbols: '搜索代码符号',
       opRepoTrace: '追踪调用链',
       opRepoArchitecture: '查看代码架构',
+      opSkillRead: '读取排查手册',
       opHostStatus: '读取主机状态',
       opHostRead: '读取主机信息',
       opLogTail: '读取日志',

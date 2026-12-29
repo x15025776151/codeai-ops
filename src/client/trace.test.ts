@@ -162,3 +162,24 @@ test('evidence rows render the excerpt only and never need the result table payl
   // analyze 操作（非 collect 操作名）也能映射到可读的元信息，不会在时间线里崩掉
   assert.equal(typeof operationMeta('analyze').category, 'string');
 });
+
+test('tool_start + tool_done collapses into a completed row with elapsed time (skill_read)', () => {
+  const events: DiagnosticEvent[] = [
+    { seq: 1, at: at(0), type: 'tool_start', callId: 'c1', operation: 'skill_read', argument: 'builtin-mysql-slow-query' },
+    { seq: 2, at: at(1), type: 'tool_done', callId: 'c1' },
+  ];
+  const items = buildTrace(events);
+  assert.equal(items.length, 1);
+  const action = items[0];
+  assert.ok(action.kind === 'action');
+  assert.equal(action.status, 'done');
+  assert.equal(action.elapsedMs, 1000);
+  assert.equal(action.argument, 'builtin-mysql-slow-query');
+});
+
+test('skill_read has explicit operation metadata instead of the ERR fallback', () => {
+  const meta = operationMeta('skill_read');
+  assert.equal(meta.short, 'SKILL');
+  assert.notEqual(meta.short, 'ERR');
+  assert.equal(meta.category, 'other');
+});

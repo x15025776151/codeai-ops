@@ -512,6 +512,9 @@ test('skill_read returns the project skill body without registering evidence', a
   const start = run.events.find(event => event.type === 'tool_start' && event.operation === 'skill_read');
   assert.ok(start?.type === 'tool_start');
   assert.equal(start.argument, 'custom-skill');
+  const done = run.events.find(event => event.type === 'tool_done' && event.callId === start.callId);
+  assert.ok(done?.type === 'tool_done', 'skill_read 成功必须发 tool_done 收口 tool_start');
+  assert.equal(run.events.filter(event => event.type === 'tool_done').length, 1);
 });
 
 test('skill_read with an unknown skill reports a tool_error and lets the turn complete', async () => {

@@ -207,7 +207,9 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
         const argument = input.skillId ? excerpt(input.skillId, 300) : undefined;
         emit({ type: 'tool_start', callId, operation: 'skill_read', ...(argument ? { argument } : {}) });
         try {
-          return readProjectSkill(project, input.skillId);
+          const body = readProjectSkill(project, input.skillId);
+          emit({ type: 'tool_done', callId });
+          return body;
         } catch (error) {
           signal.throwIfAborted();
           const message = excerpt(error instanceof Error ? error.message : String(error), 1200);

@@ -16,6 +16,7 @@ export const OPERATION_META: Record<Operation, { label: string; category: TraceC
   repo_symbols: { label: '搜索代码符号', category: 'repo', short: 'SYMBOL' },
   repo_trace: { label: '追踪调用链', category: 'repo', short: 'TRACE' },
   repo_architecture: { label: '查看代码架构', category: 'repo', short: 'ARCH' },
+  skill_read: { label: '读取排查手册', category: 'other', short: 'SKILL' },
   host_status: { label: '读取主机状态', category: 'host', short: 'STATUS' },
   host_read: { label: '读取主机信息', category: 'host', short: 'HOST' },
   log_tail: { label: '读取日志', category: 'host', short: 'LOG' },
@@ -112,6 +113,14 @@ export function buildTrace(events: DiagnosticEvent[], live = true): TraceItem[] 
           ...(event.resourceId ? { resourceId: event.resourceId } : {}),
           status: 'error', at: event.at, detail: event.message,
         });
+      }
+      continue;
+    }
+    if (event.type === 'tool_done') {
+      const action = byCall.get(event.callId);
+      if (action) {
+        action.status = 'done'; action.at = event.at;
+        action.elapsedMs = action.startedAt ? elapsedBetween(action.startedAt, event.at) : undefined;
       }
       continue;
     }

@@ -51,6 +51,7 @@ const OPERATION_KEYS: Record<string, string> = {
   repo_symbols: 'opRepoSymbols',
   repo_trace: 'opRepoTrace',
   repo_architecture: 'opRepoArchitecture',
+  skill_read: 'opSkillRead',
   host_status: 'opHostStatus',
   host_read: 'opHostRead',
   log_tail: 'opLogTail',
