@@ -67,7 +67,6 @@ export function useOpsApp() {
     projects: proj.projects, selected: proj.selected, setSelected: proj.setSelected,
     path: proj.path, setPath: proj.setPath, name: proj.name, setName: proj.setName,
     description: proj.description, setDescription: proj.setDescription,
-    productionCommit: proj.productionCommit, setProductionCommit: proj.setProductionCommit,
     projectName: proj.projectName, setProjectName: proj.setProjectName, targetProject: proj.targetProject, setTargetProject: proj.setTargetProject,
     repoEditor: proj.repoEditor, setRepoEditor: proj.setRepoEditor,
     knowledgeEditor: proj.knowledgeEditor, setKnowledgeEditor: proj.setKnowledgeEditor, updateProjectKnowledge: proj.updateProjectKnowledge,

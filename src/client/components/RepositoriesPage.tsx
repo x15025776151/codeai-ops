@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { BookOpen, FolderGit2, GitCommitHorizontal, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { DEFAULT_ENVIRONMENT, PROJECT_KNOWLEDGE_MAX, projectEnvironmentNames } from '../../shared/contracts.js';
+import { PROJECT_KNOWLEDGE_MAX, projectEnvironmentNames } from '../../shared/contracts.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnDanger, btnPrimary, btnSecondary, card, eyebrow, input, label } from '../styles.js';
 import { DirectoryPickerModal } from './DirectoryPickerModal.js';
@@ -51,18 +51,6 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
             onClose={() => setShowPicker(false)}
           />
         )}
-        <label className="space-y-1.5">
-          <span className={label}>{t('ops.repositories.productionCommit')}</span>
-          <input
-            className={input}
-            placeholder={t('ops.repositories.productionCommitPlaceholder')}
-            title={t('ops.repositories.productionCommitTitle')}
-            value={ops.productionCommit}
-            maxLength={40}
-            pattern="[0-9a-fA-F]{7,40}"
-            onChange={event => ops.setProductionCommit(event.target.value)}
-          />
-        </label>
         <label className="space-y-1.5 md:col-span-2">
           <span className={label}>{t('ops.repositories.description')}</span>
           <input className={input} placeholder={t('ops.repositories.descriptionPlaceholder')} value={ops.description} maxLength={500} onChange={event => ops.setDescription(event.target.value)} />
@@ -146,15 +134,11 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                         {repository.description || t('ops.repositories.descriptionEmpty')}
                       </p>
                       <p className="mt-1 break-all font-mono text-[10px] text-slate-400 dark:text-slate-500">{repository.path}</p>
-                      {Object.entries(repository.productionCommits ?? {}).length ? Object.entries(repository.productionCommits ?? {}).map(([group, commit]) => (
+                      {Object.entries(repository.productionCommits ?? {}).map(([group, commit]) => (
                         <p key={group} className="mt-1 break-all text-[11px] text-slate-500 dark:text-slate-400">
                           {t('ops.repositories.productionCommitGroupValue', { group, commit })}
                         </p>
-                      )) : (
-                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                          {t('ops.repositories.productionCommitValue', { commit: t('ops.common.notRecorded') })}
-                        </p>
-                      )}
+                      ))}
                     </div>
                     <button
                       type="button"
@@ -198,7 +182,7 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                         onChange={event => ops.setRepoEditor({ ...ops.repoEditor!, description: event.target.value })}
                       />
                       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-                        {Array.from(new Set([DEFAULT_ENVIRONMENT, ...projectEnvironmentNames(item), ...Object.keys(repository.productionCommits ?? {})])).map(group => (
+                        {Array.from(new Set([...projectEnvironmentNames(item), ...Object.keys(repository.productionCommits ?? {})])).map(group => (
                           <label key={group} className="space-y-1">
                             <span className={label}>{t('ops.repositories.productionCommitForGroup', { group })}</span>
                             <input

@@ -48,7 +48,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
         {ops.projects.map(item => {
           const formOpen = form.environmentFormProject === item.id;
           const groups = projectEnvironmentNames(item);
-          const selectedGroup = normalizeEnvironmentName(form.resourceGroup) || 'default';
+          const selectedGroup = normalizeEnvironmentName(form.resourceGroup);
           const dockerSocket = form.resourceKind === 'docker' && form.resourceDockerTransport === 'socket';
           const redisCluster = form.resourceKind === 'redis' && form.resourceRedisMode === 'cluster';
           const isUrlKind = URL_BASED_KINDS.has(form.resourceKind);
@@ -64,7 +64,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                     <div key={group} className="space-y-2">
                       <div className="flex items-center justify-between px-0.5">
                         <span className="font-mono text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          {group === 'default' ? t('ops.environments.defaultGroup') : group}
+                          {group}
                         </span>
                         <span className="font-mono text-[9px] text-slate-400 dark:text-slate-500">{resources.length}</span>
                       </div>
@@ -152,14 +152,14 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                           </Fragment>
                         );
                       })}
-                      {!resources.length && group === 'default' && (
-                        <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-[11px] leading-relaxed text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
-                          {t('ops.environments.emptyProject')}
-                        </div>
-                      )}
                     </div>
                   );
                 })}
+                {!groups.length && (
+                  <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-[11px] leading-relaxed text-slate-400 dark:border-slate-700/50 dark:text-slate-500">
+                    {t('ops.environments.emptyProject')}
+                  </div>
+                )}
               </div>
 
               <button
@@ -208,6 +208,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                         list={`env-${item.id}`}
                         placeholder={t('ops.environments.environmentPlaceholder')}
                         value={form.resourceGroup}
+                        required
                         onChange={event => form.setResourceGroup(event.target.value)}
                       />
                       <datalist id={`env-${item.id}`}>

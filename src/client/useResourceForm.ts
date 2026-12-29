@@ -90,12 +90,18 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
   const [editingResource, setEditingResource] = useState<Resource>();
   const [resourceGroup, setResourceGroup] = useState('');
 
+  function resourceEnvironment() {
+    const group = normalizeEnvironmentName(resourceGroup);
+    if (!group) throw new Error('请填写资源组');
+    return group;
+  }
+
   function buildConfig() {
     if (resourceKind === 'nginx') {
       return {
         kind: 'nginx' as const,
         name: resourceName,
-        environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT,
+        environment: resourceEnvironment(),
         host: resourceHost,
         port: resourcePort,
         username: resourceUser,
@@ -110,7 +116,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       return {
         kind: 'grafana' as const,
         name: resourceName,
-        environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT,
+        environment: resourceEnvironment(),
         baseUrl: grafanaBaseUrl.trim(),
         auth: grafanaAuth,
         ...(grafanaOrgId.trim() && Number.isInteger(orgId) && orgId > 0 ? { orgId } : {}),
@@ -124,7 +130,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       return {
         kind: 'skywalking' as const,
         name: resourceName,
-        environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT,
+        environment: resourceEnvironment(),
         baseUrl: skywalkingBaseUrl.trim(),
         auth: skywalkingAuth,
         ...(skywalkingInsecureTls ? { insecureTls: true } : {}),
@@ -149,7 +155,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
       return {
         kind: 'http' as const,
         name: resourceName,
-        environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT,
+        environment: resourceEnvironment(),
         baseUrl: httpBaseUrl.trim(),
         auth: httpAuth,
         ...(headers ? { headers } : {}),
@@ -166,7 +172,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
         name: resourceName,
         containers: resourceContainers.split(/[,\s]+/).map(item => item.trim()).filter(Boolean),
         logFiles: resourceLogFiles.split('\n').map(item => item.trim()).filter(Boolean),
-        environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT,
+        environment: resourceEnvironment(),
         ...(dockerSshEnabled ? { ssh: { host: dockerSshHost, port: dockerSshPort, username: dockerSshUser, fingerprint: dockerSshFingerprint } } : {}),
       };
       if (resourceDockerTransport === 'socket') {
@@ -187,11 +193,11 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
         kind: 'redis' as const, mode: 'cluster' as const, name: resourceName,
         seeds: parseRedisSeeds(resourceRedisSeeds),
         username: resourceUser.trim() || undefined,
-        environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT,
+        environment: resourceEnvironment(),
         ...(via ? { via } : {}),
       };
     }
-    const base = { kind: resourceKind, name: resourceName, host: resourceHost, port: resourcePort, environment: normalizeEnvironmentName(resourceGroup) || DEFAULT_ENVIRONMENT };
+    const base = { kind: resourceKind, name: resourceName, host: resourceHost, port: resourcePort, environment: resourceEnvironment() };
     if (resourceKind === 'kubernetes') {
       return {
         ...base,

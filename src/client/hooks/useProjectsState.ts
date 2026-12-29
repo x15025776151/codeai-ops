@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { DEFAULT_ENVIRONMENT, type Project, type ProjectSkill, type Resource } from '../../shared/contracts.js';
+import { type Project, type ProjectSkill, type Resource } from '../../shared/contracts.js';
 import { request } from '../api.js';
 import { errorMessage } from '../errorMessage.js';
 import { readLastProject, rememberProject, resolveInitialProject } from '../lastProject.js';
@@ -11,7 +11,6 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
   const [path, setPath] = useState('');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [productionCommit, setProductionCommit] = useState('');
   const [projectName, setProjectName] = useState('');
   const [targetProject, setTargetProject] = useState('');
   const [repoEditor, setRepoEditor] = useState<{ projectId: string; repoId: string; description: string; productionCommits: Record<string, string> }>();
@@ -33,7 +32,7 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
   async function addRepository(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError('');
     try {
-      const repository = { name, path, ...(description.trim() ? { description: description.trim() } : {}), ...(productionCommit.trim() ? { productionCommits: { [DEFAULT_ENVIRONMENT]: productionCommit.trim() } } : {}) };
+      const repository = { name, path, ...(description.trim() ? { description: description.trim() } : {}) };
       let projectId = targetProject;
       if (projectId) {
         await request(`/api/v1/projects/${projectId}/repositories`, { method: 'POST', body: JSON.stringify(repository) });
@@ -41,7 +40,7 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
         const created = await request<Project>('/api/v1/projects', { method: 'POST', body: JSON.stringify({ name: projectName.trim() || name, repositories: [repository] }) });
         projectId = created.id;
       }
-      await refresh(); setSelected(projectId); setName(''); setPath(''); setDescription(''); setProductionCommit(''); setProjectName(''); setTargetProject('');
+      await refresh(); setSelected(projectId); setName(''); setPath(''); setDescription(''); setProjectName(''); setTargetProject('');
     }
     catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   }
@@ -129,7 +128,7 @@ export function useProjectsState({ setBusy, setError }: { setBusy: (busy: boolea
 
   return {
     projects, setProjects, selected, setSelected,
-    path, setPath, name, setName, description, setDescription, productionCommit, setProductionCommit,
+    path, setPath, name, setName, description, setDescription,
     projectName, setProjectName, targetProject, setTargetProject, repoEditor, setRepoEditor, knowledgeEditor, setKnowledgeEditor,
     skillsEditor, setSkillsEditor, openSkillsEditor, saveProjectSkill, deleteProjectSkill,
     refresh, addRepository, applyRepositoryDirectorySelected, removeResource, removeRepository, updateRepository, updateProjectKnowledge, toggleRepository, toggleResource,

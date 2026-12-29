@@ -348,9 +348,9 @@ export type Project = { id: string; name: string; repositories: Repository[]; re
 export const isResourceEnabled = (resource: Resource) => resource.enabled !== false;
 export const isRepositoryEnabled = (repository: Repository) => repository.enabled !== false;
 export const projectEnvironmentNames = (project: Pick<Project, 'resources'>) =>
-  [DEFAULT_ENVIRONMENT, ...Array.from(new Set(
+  Array.from(new Set(
     project.resources.map(resource => normalizeEnvironmentName(resource.environment ?? DEFAULT_ENVIRONMENT)),
-  )).filter(group => group !== DEFAULT_ENVIRONMENT).sort()];
+  )).sort();
 export type Report = z.infer<typeof reportSchema>;
 /** 一次模型调用的用量快照。上下文占用 = inputTokens + cacheReadTokens + cacheWriteTokens。 */
 export type UsageSnapshot = { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
