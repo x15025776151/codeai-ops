@@ -1,6 +1,24 @@
 import { z } from 'zod';
 import { runtimeDefaultBasePath, type RuntimeProviderId } from './runtime.js';
 import { K8S_API_TYPES } from './kubernetes.js';
+import { RUN_MODES, jsonSchemaOf, type Report, type RunMode } from './reportContract.js';
+
+export {
+  CHANGE_DRAFT_KINDS,
+  REPORT_OUTPUT_JSON_SCHEMA,
+  REPORT_OUTPUT_JSON_SCHEMAS,
+  REPORT_OUTPUT_SCHEMAS,
+  RUN_MODES,
+  changeDraftSchema,
+  reportOutputJsonSchemaFor,
+  reportOutputSchema,
+  reportSchema,
+  type ChangeDraft,
+  type ChangeDraftKind,
+  type ChangeDraftObject,
+  type Report,
+  type RunMode,
+} from './reportContract.js';
 
 const name = z.string().trim().min(1).max(120);
 const host = z.string().regex(/^[a-zA-Z0-9._:-]{1,253}$/);
@@ -210,8 +228,6 @@ export const resourceUpdateRequest = z.object({ config: resourceInput, secret: z
 export const resourceDuplicateInput = z.object({ environment: environmentName }).strict();
 export const AGENT_ENGINES = ['claude', 'codeai'] as const;
 export type AgentEngineId = typeof AGENT_ENGINES[number];
-export const RUN_MODES = ['incident', 'general', 'data'] as const;
-export type RunMode = typeof RUN_MODES[number];
 export const MAX_RUN_TURNS = 20;
 /** 诊断会话的模型上下文窗口兜底（token）；引擎侧解析与前端用量展示共用。 */
 export const CONTEXT_WINDOW_TOKENS = 200_000;
@@ -308,36 +324,10 @@ export const toolInput = z.object({
   columns: z.array(z.string().trim().min(1).max(200)).max(64).describe('For evidence_read: optional column selection by name').optional(),
   skillId: z.string().trim().min(1).max(120).describe('For skill_read: skill id or unique skill name from the skills catalog').optional(),
 }).strict();
-/** 结构化输出的字段定义（zod 单一源），reportSchema 与其严格版输出契约共用。 */
-const findingFields = { title: z.string().max(200), cause: z.string().max(1800), confidence: z.enum(['low', 'medium', 'high']), evidenceIds: z.array(z.uuid()).max(24) };
-const findingOutputSchema = z.object(findingFields);
-const changeDraftObjectSchema = z.object({
-  title: z.string().max(200),
-  target: z.string().max(500),
-  proposal: z.string().max(1800),
-  impact: z.string().max(1000),
-  verification: z.string().max(1000),
-  rollback: z.string().max(1000),
-});
-export const changeDraftSchema = z.union([
-  z.string().max(1800),
-  changeDraftObjectSchema,
-]);
-const reportTail = { gaps: z.array(z.string().max(1000)).max(12), nextSteps: z.array(z.string().max(1600)).max(12) };
-export const reportSchema = z.object({ summary: z.string().max(2000).optional(), findings: z.array(findingOutputSchema.extend({ title: findingFields.title.optional() })).max(12), ...reportTail, changeDrafts: z.array(changeDraftSchema).max(8) });
-/** CodeAI 引擎 StructuredOutput 的严格版报告契约：summary/title/changeDraft 对象均必填。 */
-export const reportOutputSchema = z.object({ summary: z.string().max(2000), findings: z.array(findingOutputSchema).max(12), ...reportTail, changeDrafts: z.array(changeDraftObjectSchema).max(8) });
-const jsonSchemaOf = (schema: z.ZodType) => {
-  const { $schema: _ignored, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
-  return rest;
-};
 /** 由 zod 契约导出的模型工具入参 JSON Schema（CodeAI 引擎使用）。 */
 export const TOOL_INPUT_JSON_SCHEMA = jsonSchemaOf(toolInput);
 /** 由 analyzeInput 导出的分析工具入参 JSON Schema（CodeAI 引擎使用）。 */
 export const ANALYZE_INPUT_JSON_SCHEMA = jsonSchemaOf(analyzeInput);
-/** 由 reportOutputSchema 导出的 StructuredOutput JSON Schema（CodeAI 引擎使用）。 */
-export const REPORT_OUTPUT_JSON_SCHEMA = jsonSchemaOf(reportOutputSchema);
-export type ChangeDraft = z.infer<typeof changeDraftSchema>;
 export const TOOL_NAME = 'mcp__ops_diagnostic__collect';
 export const ANALYZE_TOOL_NAME = 'mcp__ops_diagnostic__analyze';
 export type ToolInput = z.infer<typeof toolInput>;
@@ -351,7 +341,6 @@ export const projectEnvironmentNames = (project: Pick<Project, 'resources'>) =>
   Array.from(new Set(
     project.resources.map(resource => normalizeEnvironmentName(resource.environment ?? DEFAULT_ENVIRONMENT)),
   )).sort();
-export type Report = z.infer<typeof reportSchema>;
 /** 一次模型调用的用量快照。上下文占用 = inputTokens + cacheReadTokens + cacheWriteTokens。 */
 export type UsageSnapshot = { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
 export type UsageTotals = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };

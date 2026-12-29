@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ANALYZE_ACTIONS, ANALYZE_INPUT_JSON_SCHEMA, ANALYZE_TOOL_NAME, LEGACY_EVIDENCE_OPERATIONS, RUN_MODES, TOOL_OPERATIONS, evidenceOperation, resourceInput, type Resource } from '../shared/contracts.js';
+import { ANALYZE_ACTIONS, ANALYZE_INPUT_JSON_SCHEMA, ANALYZE_TOOL_NAME, LEGACY_EVIDENCE_OPERATIONS, REPORT_OUTPUT_JSON_SCHEMAS, RUN_MODES, TOOL_OPERATIONS, evidenceOperation, reportOutputJsonSchemaFor, reportSchema, resourceInput, type Resource } from '../shared/contracts.js';
 import { RUNTIME_PROVIDER_IDS, RUNTIME_PROVIDERS } from '../shared/runtime.js';
 import { dockerReadActionNames } from '../shared/docker.js';
 import { k8sReadActionNames } from '../shared/kubernetes.js';
@@ -100,10 +100,35 @@ test('scenarios registry matches RUN_MODES', () => {
   for (const mode of RUN_MODES) {
     const scenario = scenarioFor(mode);
     assert.equal(scenario.id, mode);
-    for (const field of ['role', 'initialStrategy', 'followupLead', 'followupRules', 'modeRules', 'reportMeaning', 'followupClosing', 'subject', 'originalLabel', 'turnLabel', 'failurePlaceholder', 'failureFallback'] as const) {
+    for (const field of ['role', 'initialStrategy', 'followupLead', 'followupRules', 'modeRules', 'reportSchemaPrompt', 'reportStyle', 'reportMeaning', 'repairFields', 'followupClosing', 'subject', 'originalLabel', 'turnLabel', 'failurePlaceholder', 'failureFallback'] as const) {
       assert.ok(typeof scenario[field] === 'string' && scenario[field].trim().length > 0, `${mode}.${field}`);
     }
+    assert.ok(scenario.summaryLabels.findings.trim().length > 0, `${mode}.summaryLabels.findings`);
   }
+});
+
+test('per-mode report output schemas trim irrelevant fields and stay compatible with reportSchema', () => {
+  assert.deepEqual(Object.keys(REPORT_OUTPUT_JSON_SCHEMAS).sort(), [...RUN_MODES].sort());
+  const incidentProps = reportOutputJsonSchemaFor('incident').properties as Record<string, Record<string, unknown>>;
+  const generalProps = reportOutputJsonSchemaFor('general').properties as Record<string, Record<string, unknown>>;
+  const dataProps = reportOutputJsonSchemaFor('data').properties as Record<string, Record<string, unknown>>;
+
+  assert.ok(incidentProps.changeDrafts && incidentProps.nextSteps);
+  assert.equal(generalProps.nextSteps, undefined, 'general mode omits nextSteps');
+  assert.ok(generalProps.changeDrafts);
+  assert.equal(dataProps.changeDrafts, undefined, 'data mode omits changeDrafts');
+  assert.ok(dataProps.nextSteps);
+
+  const incidentDraftProps = ((incidentProps.changeDrafts.items as Record<string, unknown>).properties) as Record<string, Record<string, unknown>>;
+  assert.ok(incidentDraftProps.kind, 'incident changeDraft includes kind');
+  assert.ok(typeof incidentDraftProps.proposal.description === 'string' && incidentDraftProps.proposal.description.length > 0);
+  assert.ok(typeof incidentDraftProps.impact.description === 'string' && incidentDraftProps.impact.description.length > 0);
+
+  // 按模式裁剪后的报告 JSON 经 reportSchema 解析后自动补齐空数组
+  const parsedGeneral = reportSchema.parse({ summary: '结论', findings: [], gaps: [], changeDrafts: [] });
+  assert.deepEqual(parsedGeneral.nextSteps, []);
+  const parsedData = reportSchema.parse({ summary: '100 单', findings: [], gaps: [], nextSteps: [] });
+  assert.deepEqual(parsedData.changeDrafts, []);
 });
 
 test('prompts are driven by scenario specs', () => {
@@ -113,6 +138,8 @@ test('prompts are driven by scenario specs', () => {
     const system = agentSystemPrompt(mode);
     assert.ok(system.includes(scenario.role), `${mode} system lacks role`);
     assert.ok(system.includes(scenario.initialStrategy), `${mode} system lacks initialStrategy`);
+    assert.ok(system.includes(scenario.reportSchemaPrompt), `${mode} system lacks reportSchemaPrompt`);
+    assert.ok(system.includes(scenario.reportStyle), `${mode} system lacks reportStyle`);
     assert.ok(system.includes(scenario.reportMeaning), `${mode} system lacks reportMeaning`);
     assert.ok(buildPrompt({ ...baseInput, mode }).includes(`${scenario.subject}:`), `${mode} first prompt lacks subject`);
     assert.ok(buildPrompt({ ...baseInput, mode, isFollowup: true }).includes(scenario.followupLead), `${mode} followup prompt lacks followupLead`);

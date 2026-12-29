@@ -54,9 +54,17 @@ export function restoreConversation(run: Run) {
   if (lastReport?.type === 'report') run.turns.push({ id: randomUUID(), role: 'assistant', content: turnSummary(lastReport.report, run.mode ?? 'incident'), at: lastReport.at, report: lastReport.report });
 }
 
-/** assistant 轮次的正文摘要：findings 细节仅在 turn.report 的折叠报告中展示，避免三重重复。 */
+/** assistant 轮次的正文摘要：按场景配置仅拼接非零项，避免在无后续步骤/草案时产生冗余计数。 */
 function turnSummary(report: Report, mode: RunMode): string {
-  return `本轮${scenarioFor(mode).turnLabel}完成：${report.findings.length} 项发现、${report.nextSteps.length} 个后续步骤`;
+  const scenario = scenarioFor(mode);
+  const parts = [`${report.findings.length} ${scenario.summaryLabels.findings}`];
+  if (scenario.summaryLabels.drafts && report.changeDrafts.length > 0) {
+    parts.push(`${report.changeDrafts.length} ${scenario.summaryLabels.drafts}`);
+  }
+  if (scenario.summaryLabels.nextSteps && report.nextSteps.length > 0) {
+    parts.push(`${report.nextSteps.length} ${scenario.summaryLabels.nextSteps}`);
+  }
+  return `本轮${scenario.turnLabel}完成 · ${parts.join(' · ')}`;
 }
 
 export async function diagnose(run: Run, project: Project, agent: DiagnosticAgentPort, secrets: SecretStore, signal: AbortSignal, emit: (event: EventFields) => void, userMessage = run.symptom, isFollowup = false): Promise<RunStatus> {
@@ -275,6 +283,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     report.gaps = report.gaps.map(value => excerpt(value));
     report.nextSteps = report.nextSteps.map(value => excerpt(value));
     report.changeDrafts = report.changeDrafts.map(value => typeof value === 'string' ? excerpt(value) : {
+      ...(value.kind ? { kind: value.kind } : {}),
       title: excerpt(value.title),
       target: excerpt(value.target),
       proposal: excerpt(value.proposal),

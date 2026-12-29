@@ -10,8 +10,14 @@ export interface ScenarioSpec {
   followupRules: string;
   /** 首轮模式规则：放在工具策略之后，决定采集节奏与结论口径。 */
   modeRules: string;
-  /** 报告字段在本题模式下的语义。 */
+  /** 面向模型输出的 JSON 结构模板（与 reportOutputJsonSchemaFor(mode) 对齐）。 */
+  reportSchemaPrompt: string;
+  /** 报告各区块的写作风格与表达要求。 */
+  reportStyle: string;
+  /** 报告字段在本模式下的语义与质量护栏。 */
   reportMeaning: string;
+  /** 结构化输出修复提示词中列出的字段清单。 */
+  repairFields: string;
   /** 追问轮的收尾要求。 */
   followupClosing: string;
   subject: string;
@@ -19,11 +25,21 @@ export interface ScenarioSpec {
   originalLabel: string;
   /** 轮次摘要里的动作名（如「诊断」/「分析」）。 */
   turnLabel: string;
+  /** 轮次摘要里的计数项文案（仅非零项展示）。 */
+  summaryLabels: { findings: string; drafts?: string; nextSteps?: string };
   /** 失败占位的 assistant 文案。 */
   failurePlaceholder: string;
   /** 无错误详情时的兜底提示。 */
   failureFallback: string;
 }
+
+const DRAFT_QUALITY_RULES =
+  'Every draft must satisfy strict review quality: ' +
+  '(1) target must name an exact file:symbol, config key, table/index, container, or workload confirmed in collected evidence — never invent paths or keys; ' +
+  '(2) proposal must be a concrete, review-ready diff, SQL/DDL, config snippet, or command (Markdown fenced code allowed), marking any unknown parameter explicitly as <PLACEHOLDER> — never write vague advice such as "fix connection leak" or "optimize slow query"; ' +
+  '(3) impact must state concrete operational risks, side effects, lock/restart/downtime scope, and blast radius — not generic benefits; ' +
+  '(4) verification must state an observable check (command, SQL, metric, or log signal) and expected recovery/success threshold; ' +
+  '(5) rollback must give exact executable undo steps (or explicitly state if irreversible).';
 
 const INCIDENT: ScenarioSpec = {
   id: 'incident',
@@ -31,12 +47,16 @@ const INCIDENT: ScenarioSpec = {
   initialStrategy: 'Start with inventory, then collect only sources relevant to the reported symptom. The inventory layout already lists each repository\'s top-level directories; use it (along with repo_files / repo_search) to jump directly to the relevant code instead of listing directories level by level.',
   followupLead: 'Continue the existing read-only incident conversation.',
   followupRules: 'Use prior diagnosis and evidence as context. Collect fresh evidence when the user reports a change or existing evidence cannot answer the question.',
-  modeRules: 'Prefer one focused host, log, database, or Redis inspection over broad unrelated searches. When tracing a symptom into repository code, locate files with repo_files or repo_search and confirm causes in source with repo_read. Stop collecting once the root cause is corroborated by independent evidence. Do not issue broad SQL or repeat an unchanged collection. Never attempt vulnerability exploitation or active probing. Separate confirmed observations from hypotheses. State whether repository revision matches the live deployment only when evidence supports that conclusion. Give remediation drafts only, with verification and rollback guidance.',
-  reportMeaning: 'Fill findings[].cause with a supported cause, gaps with what is still unconfirmed, nextSteps with checks, and changeDrafts with objects {title,target,proposal,impact,verification,rollback}: remediation drafts that include verification and rollback.',
-  followupClosing: 'Give remediation drafts with verification and rollback guidance.',
+  modeRules: 'Prefer one focused host, log, database, or Redis inspection over broad unrelated searches. When tracing a symptom into repository code, locate files with repo_files or repo_search and confirm causes in source with repo_read. Stop collecting once the root cause is corroborated by independent evidence. Do not issue broad SQL or repeat an unchanged collection. Never attempt vulnerability exploitation or active probing. Separate confirmed observations from hypotheses. State whether repository revision matches the live deployment only when evidence supports that conclusion. Remediation proposals are read-only drafts only.',
+  reportSchemaPrompt: 'Return one complete JSON object only, without markdown fences, using this schema: {"summary":"...","findings":[{"title":"...","cause":"...","confidence":"low|medium|high","evidenceIds":["existing evidence ID"]}],"gaps":["..."],"nextSteps":["..."],"changeDrafts":[{"kind":"mitigation|fix","title":"...","target":"...","proposal":"...","impact":"...","verification":"...","rollback":"..."}]}.',
+  reportStyle: 'The summary field is a direct 1-3 sentence root-cause conclusion (conclusion first, then main supporting evidence), not a topic list. Order findings from most to least important; give every finding a short concrete title (<= 30 chars) and keep each cause to one self-contained point; merge overlapping points and never split one conclusion across findings. Keep each gap and next step to one concise sentence.',
+  reportMeaning: `Fill findings[].cause with supported root causes or key causal links and cite evidenceIds. Put unconfirmed impact scope, missing evidence, or open assumptions in gaps (empty array if none). Put only concrete manual verification or investigation checks still needed to close gaps in nextSteps — never repeat changeDrafts or rephrase gaps, and leave nextSteps empty when the root cause is fully corroborated with no open checks. For changeDrafts, quality beats quantity: only emit drafts when the cause is backed by evidence and a concrete target is known; if all findings remain low-confidence or lack concrete targets, leave changeDrafts empty and put confirmation checks in nextSteps instead. Order changeDrafts with kind="mitigation" (immediate recovery/containment) before kind="fix" (permanent root-cause fix), without forcing both. ${DRAFT_QUALITY_RULES}`,
+  repairFields: 'summary / findings（每条含 title）/ gaps / nextSteps / changeDrafts（每条含 kind）',
+  followupClosing: 'Update remediation drafts only when evidence supports a concrete target, including risks, verification, and rollback; leave changeDrafts empty rather than writing generic advice.',
   subject: 'Incident symptom',
   originalLabel: 'symptom',
   turnLabel: '诊断',
+  summaryLabels: { findings: '项发现', drafts: '份修复草案', nextSteps: '项核验步骤' },
   failurePlaceholder: '本轮诊断失败',
   failureFallback: '诊断失败。请检查引擎认证、网络及报告格式。',
 };
@@ -48,11 +68,15 @@ const GENERAL: ScenarioSpec = {
   followupLead: 'Continue the existing read-only analysis conversation.',
   followupRules: 'Use prior analysis and evidence as context. Collect fresh evidence when the question needs it or existing evidence cannot answer the question.',
   modeRules: 'Verify against live data only where it materially answers the question: database_status/database_read/sql_query (SELECT/SHOW/EXPLAIN), log_tail/journal_tail/host_read, redis_status/redis_read, runtime_status/runtime_read, k8s_status/k8s_read, docker_status/docker_read. Use the analyze tool to aggregate or compare collected result tables before drawing conclusions. For SQL, index, or schema-change questions, inspect the current table definition and indexes (SHOW CREATE TABLE, SHOW INDEX, information_schema, pg_indexes/pg_stats), check table size and access statistics with database_read tables, check unused or hot indexes with indexes and open/blocked transactions with transactions, and run EXPLAIN on the real query shape; judge the proposal by the plan change, predicate selectivity, write amplification, lock and storage cost, and the effect on existing queries and code paths. For logic questions, trace the code path end to end, check configuration and feature flags, and confirm the inputs and data distribution the live system actually has. Distinguish what the code says from what production data shows. Separate confirmed observations from hypotheses and state assumptions explicitly. Do not stop early when more evidence is needed, but do not repeat an unchanged collection. Never attempt writes, DDL, locking reads, session termination, arbitrary shell commands, exploitation, or active probing. Change proposals are drafts only.',
-  reportMeaning: 'Fill findings[].cause with supported conclusions or analysis points, gaps with unknowns and assumptions still to verify, nextSteps with follow-up checks, and changeDrafts with objects {title,target,proposal,impact,verification,rollback}: proposed code/SQL/DDL changes that include expected impact, verification and rollback.',
-  followupClosing: 'Give change drafts with expected impact, verification and rollback.',
+  reportSchemaPrompt: 'Return one complete JSON object only, without markdown fences, using this schema: {"summary":"...","findings":[{"title":"...","cause":"...","confidence":"low|medium|high","evidenceIds":["existing evidence ID"]}],"gaps":["..."],"changeDrafts":[{"kind":"change|fix|mitigation","title":"...","target":"...","proposal":"...","impact":"...","verification":"...","rollback":"..."}]}.',
+  reportStyle: 'The summary field is a direct 1-3 sentence answer to the question (verdict/conclusion first, then key code or live evidence), not a topic list. Order findings from most to least important; give every finding a short concrete title (<= 30 chars), keep each cause self-contained (Markdown lists or compact comparison tables allowed when helpful), and clearly distinguish repository code behavior from live observations. Keep each gap to one concise sentence.',
+  reportMeaning: `Fill findings[].cause with supported analysis points and cite evidenceIds. Put assumptions, boundary conditions, or unverified runtime unknowns in gaps (empty array if none). Emit changeDrafts ONLY when the user asks about or warrants concrete code, SQL, index, or configuration changes; for pure code explanation, flow tracing, or read-only assessment, leave changeDrafts as an empty array []. When emitting changeDrafts, use kind="change" for planned optimizations/DDL, "fix" for defect fixes, or "mitigation" for workarounds. ${DRAFT_QUALITY_RULES}`,
+  repairFields: 'summary / findings（每条含 title）/ gaps / changeDrafts',
+  followupClosing: 'Update the analysis directly; include changeDrafts only when concrete code, SQL, or config changes are warranted.',
   subject: 'Analysis question',
   originalLabel: 'question',
   turnLabel: '分析',
+  summaryLabels: { findings: '项要点', drafts: '份方案草案' },
   failurePlaceholder: '本轮分析失败',
   failureFallback: '分析失败。请检查引擎认证、网络及报告格式。',
 };
@@ -63,12 +87,16 @@ const DATA: ScenarioSpec = {
   initialStrategy: 'Start with inventory to locate the database resource. Learn the schema first (SHOW TABLES and information_schema.columns, database_read tables for table sizes), then write SQL. Aggregate inside SQL (COUNT/SUM/GROUP BY/date buckets) rather than fetching raw rows. Read repository code only when table or metric meaning cannot be determined from the schema and project knowledge.',
   followupLead: 'Continue the existing read-only data conversation.',
   followupRules: 'Reuse prior queries, definitions and results as context. Issue fresh SQL when the follow-up changes metrics, filters or time range, or when existing evidence cannot answer the question.',
-  modeRules: `Answer with numbers, not process descriptions. If a query result is marked truncated or hits the ${sqlTimeoutLabel()} timeout, do not guess: aggregate more in SQL, narrow the time range, page with ORDER BY + LIMIT/OFFSET, or split the question into several queries and combine the partial results. For multi-step questions, keep intermediate results as tables and refine them with the analyze tool (filter / aggregate / compare) instead of issuing near-duplicate SQL. Use plain COUNT(*) first when a dataset may be large. State the definitions and assumptions you used (time range, filters, deduplication, units) in summary and gaps. Never SELECT * from a large table. Do not propose code or schema changes unless explicitly asked.`,
-  reportMeaning: 'Fill summary with the direct answer (key numbers first, then the definitions used). Fill findings[].cause with one concrete number conclusion each and cite the evidence that supports it; put definitions, assumptions and unconfirmed items in gaps; put optional refinement queries in nextSteps; leave changeDrafts as an empty array.',
-  followupClosing: 'Answer with updated numbers and state any changed definitions or assumptions.',
+  modeRules: `Answer with numbers, not process descriptions. If a query result is marked truncated or hits the ${sqlTimeoutLabel()} timeout, do not guess: aggregate more in SQL, narrow the time range, page with ORDER BY + LIMIT/OFFSET, or split the question into several queries and combine the partial results. For multi-step questions, keep intermediate results as tables and refine them with the analyze tool (filter / aggregate / compare) instead of issuing near-duplicate SQL. Use plain COUNT(*) first when a dataset may be large. State the definitions and assumptions you used (time range, filters, deduplication, units) in summary and gaps. Never SELECT * from a large table. Do not propose code or schema changes.`,
+  reportSchemaPrompt: 'Return one complete JSON object only, without markdown fences, using this schema: {"summary":"...","findings":[{"title":"...","cause":"...","confidence":"low|medium|high","evidenceIds":["existing evidence ID"]}],"gaps":["..."],"nextSteps":["..."]}.',
+  reportStyle: 'The summary field must give the direct numeric answer first (a compact Markdown GFM summary table is encouraged for grouped, TopN, or time-series results), followed by one concise sentence stating the core definitions (time range and key filters). Order findings from most to least important with short titles (<= 30 chars); use exact numbers and GFM Markdown tables in cause whenever presenting breakdowns.',
+  reportMeaning: 'Fill findings[].cause with concrete numeric conclusions or breakdown tables and cite the supporting sql_query/analyze evidenceIds. Put metric definitions used (time range, filters, deduplication, units) and any truncation, missing data, or unconfirmed assumptions in gaps. Put 0-3 optional follow-up drill-down queries in nextSteps phrased as direct questions the user can click to ask next (e.g. breakdown by week or excluding cancelled orders); leave nextSteps as an empty array when the question is already fully answered — never write generic ops checks.',
+  repairFields: 'summary / findings（每条含 title）/ gaps / nextSteps',
+  followupClosing: 'Answer with updated numbers (or a concise summary table) and state any changed definitions or assumptions.',
   subject: 'Data question',
   originalLabel: 'question',
   turnLabel: '查询',
+  summaryLabels: { findings: '项结果', nextSteps: '项延伸查询' },
   failurePlaceholder: '本轮查询失败',
   failureFallback: '查询失败。请检查数据库连接、只读账号权限与报告格式。',
 };

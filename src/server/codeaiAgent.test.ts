@@ -342,3 +342,37 @@ test('report JSON is read from fenced or annotated replies', () => {
   assert.throws(() => parseReportJson('没有报告'), /报告不是 JSON 对象/);
   assert.throws(() => parseReportJson('{"a":}'), /报告不是合法的 JSON/);
 });
+
+test('codeai engine passes mode-specific StructuredOutput schema for general and data modes', async () => {
+  const captureStructuredProps = async (mode: 'general' | 'data', payload: Record<string, unknown>) => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'ops-codeai-'));
+    let schemaProps: Record<string, unknown> = {};
+    const provider: ModelProvider = {
+      api: 'faux',
+      async *stream(req) {
+        const tool = req.tools.find(item => item.name === 'StructuredOutput');
+        schemaProps = ((tool?.input_schema as { properties?: Record<string, unknown> } | undefined)?.properties) ?? {};
+        yield { type: 'message_start', id: 'm-1', model: req.model };
+        yield { type: 'tool_use_start', index: 0, id: 'so', name: 'StructuredOutput' };
+        yield { type: 'tool_input_delta', index: 0, partialJson: JSON.stringify(payload) };
+        yield { type: 'block_stop', index: 0 };
+        yield { type: 'message_stop', stopReason: 'tool_use', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+      },
+    };
+    try {
+      const agent = new CodeAIDiagnosticAgent(home, unusedSettings, {
+        async resolve() { return { ref: { provider, model: 'test-model', contextWindow: 200_000, maxOutputTokens: 32_000 }, tier: null, compactThreshold: 0.95 }; },
+      });
+      await agent.run({ prompt: 'q', collect: async () => '', signal: new AbortController().signal, cwd: home, context: { mode } });
+      return schemaProps;
+    } finally { await rm(home, { recursive: true, force: true }); }
+  };
+
+  const generalProps = await captureStructuredProps('general', { summary: '可行', findings: [], gaps: [], changeDrafts: [] });
+  assert.equal('nextSteps' in generalProps, false);
+  assert.equal('changeDrafts' in generalProps, true);
+
+  const dataProps = await captureStructuredProps('data', { summary: '共 42 单', findings: [], gaps: [], nextSteps: [] });
+  assert.equal('changeDrafts' in dataProps, false);
+  assert.equal('nextSteps' in dataProps, true);
+});

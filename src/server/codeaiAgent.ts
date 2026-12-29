@@ -4,15 +4,17 @@ import type { AgentRunOptions, DiagnosticAgentPort } from './agent.js';
 import type { ModelProtocol } from '../shared/modelConfig.js';
 import { log } from './log.js';
 import { agentSystemPrompt } from './prompts.js';
+import { scenarioFor } from './scenarios.js';
 import { parseReportJson } from './reportJson.js';
-import { ANALYZE_INPUT_JSON_SCHEMA, REPORT_OUTPUT_JSON_SCHEMA, TOOL_INPUT_JSON_SCHEMA, CONTEXT_WINDOW_TOKENS, toolInput, type AnalyzeInput, type ToolInput } from '../shared/contracts.js';
+import { ANALYZE_INPUT_JSON_SCHEMA, TOOL_INPUT_JSON_SCHEMA, CONTEXT_WINDOW_TOKENS, reportOutputJsonSchemaFor, toolInput, type AnalyzeInput, type RunMode, type ToolInput } from '../shared/contracts.js';
 import { toolDescription } from './collectors/index.js';
 import { describeAnalyzeTool } from './analysis.js';
 
 /** 运行时 0.7.0 `host/structuredOutput.ts` 的终止工具名（包入口没有导出这个常量）。 */
 const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
 /** 模型只吐文本没收尾时，同会话续跑要求补交结构化报告。 */
-const REPORT_REPAIR_PROMPT = '你刚才没有调用 StructuredOutput 工具，只输出了文本。请立即调用 StructuredOutput 工具一次，按它的 input schema 提交完整的最终报告对象（summary / findings（每条含 title） / gaps / nextSteps / changeDrafts），不要输出其他文本。';
+const reportRepairPrompt = (mode: RunMode) =>
+  `你刚才没有调用 StructuredOutput 工具，只输出了文本。请立即调用 StructuredOutput 工具一次，按它的 input schema 提交完整的最终报告对象（${scenarioFor(mode).repairFields}），不要输出其他文本。`;
 /** 这些工具的失败已走各自上报路径（collect / analyze 回调、headlessRun 错误），不作为权限拒绝上报。 */
 const ALLOWED_TOOL_NAMES = new Set(['ops_collect', 'ops_analyze', STRUCTURED_OUTPUT_TOOL]);
 const ANALYZE_TOOL = 'ops_analyze';
@@ -208,6 +210,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
     this.host.on('close', onSessionClose);
     let activeSession: string | undefined;
     const registerSession = (id: string) => { activeSession = id; sessions.add(id); this.collectors.set(id, collect); if (analyze) this.analyzers.set(id, analyze); };
+    const mode: RunMode = context?.mode ?? 'incident';
     const startSession = (nextPrompt: string) => this.host.headlessRun({
       prompt: nextPrompt, projectPath: cwd || process.cwd(), abortSignal: stopSignal.signal, onSessionId: registerSession, onText: text => { touch(); onText?.(text); },
       ...(activeSession ? { sessionId: activeSession } : {}),
@@ -216,8 +219,8 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       // 不放行的话模型永远交不回结构化报告，只会一直撞「工具不可用」。
       toolGate: name => name === 'ops_collect' || name === ANALYZE_TOOL || name === STRUCTURED_OUTPUT_TOOL ? { behavior: 'allow' } : { behavior: 'deny', message: 'Only the read-only diagnostic tools are available' },
       policy: { reasoning: 'medium', readOnly: true },
-      outputSchema: REPORT_OUTPUT_JSON_SCHEMA,
-      systemPrompt: context?.systemPrompt ?? agentSystemPrompt(context?.mode ?? 'incident'),
+      outputSchema: reportOutputJsonSchemaFor(mode),
+      systemPrompt: context?.systemPrompt ?? agentSystemPrompt(mode),
     });
     try {
       let rounds = 0;
@@ -237,7 +240,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
         }
         stopSignal.signal.throwIfAborted();
         if (activeSession) await waitForClose(activeSession, rounds);
-        result = await startSession(REPORT_REPAIR_PROMPT);
+        result = await startSession(reportRepairPrompt(mode));
       }
     } catch (error) {
       if (idleTimedOut) throw new Error(`模型请求无响应超过 ${Math.round(idleTimeoutMs / 1000)}s（可能上游网关并发限流或请求悬挂），已中止本轮`);

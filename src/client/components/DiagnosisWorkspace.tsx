@@ -21,7 +21,6 @@ const envSelect =
 export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
   const variant = modeVariant(ops.activeMode);
-  const isIncident = ops.activeMode === 'incident';
   const modeLabel = modeName(ops.activeMode);
   const running = ops.run?.status === 'running';
   const usage = contextUsage(ops.events);
@@ -270,8 +269,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                 <TurnReportCard
                   key={turn.id}
                   turn={turn}
-                  variant={variant}
-                  isIncident={isIncident}
+                  mode={ops.activeMode}
                   defaultExpanded={index === lastReportTurnIndex}
                   running={running}
                   submitting={ops.submitting}

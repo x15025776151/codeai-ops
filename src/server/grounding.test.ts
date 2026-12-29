@@ -64,3 +64,26 @@ test('无发现但已有缺口时不追加说明', () => {
   assert.equal(result.issues.length, 0);
   assert.equal(result.report.gaps.length, 1);
 });
+
+test('过滤空壳草案并在所有结论均为低置信度时为草案补充风险提醒', () => {
+  const result = groundReport(report({
+    findings: [finding({ confidence: 'low', evidenceIds: [] })],
+    changeDrafts: [
+      '   ',
+      { title: '', target: 'db', proposal: '   ', impact: '', verification: '', rollback: '' },
+      { kind: 'mitigation', title: '临时扩容', target: 'deploy/api', proposal: 'kubectl scale --replicas=4', impact: '增加内存占用', verification: '观察 P95', rollback: '恢复 replicas=2' },
+    ],
+  }), evidence);
+  assert.equal(result.report.changeDrafts.length, 1);
+  assert.ok(result.issues.some(issue => issue.code === 'uncorroborated_drafts'));
+  assert.ok(result.report.gaps.some(gap => gap.includes('操作草案仅供参考')));
+});
+
+test('已有证据支撑的中/高置信度结论带草案时不触发低置信度风险提醒', () => {
+  const result = groundReport(report({
+    findings: [finding({ confidence: 'high', evidenceIds: [REAL_ID] })],
+    changeDrafts: [{ kind: 'fix', title: '补齐环境变量', target: 'env', proposal: 'PAYMENTS_SIGNING_KEY=<SECRET>', impact: '需重启实例', verification: '检查 500 归零', rollback: '恢复旧配置' }],
+  }), evidence);
+  assert.equal(result.issues.length, 0);
+  assert.equal(result.report.gaps.length, 0);
+});

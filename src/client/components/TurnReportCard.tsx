@@ -1,6 +1,7 @@
 import { CornerDownRight, Crosshair, MessageSquare, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { ConversationTurn, Evidence, Report } from '../../shared/contracts.js';
+import type { ChangeDraft, ChangeDraftKind, ConversationTurn, Evidence, Report, RunMode } from '../../shared/contracts.js';
+import { modeVariant } from '../modeCopy.js';
 import { cardMuted } from '../styles.js';
 import { CopyButton } from './CopyButton.js';
 import { MarkdownContent } from './MarkdownContent.js';
@@ -11,33 +12,107 @@ const CONFIDENCE_STYLE: Record<Report['findings'][number]['confidence'], string>
   low: 'border-slate-200 text-slate-500 dark:border-slate-700/50 dark:text-slate-400',
 };
 
-function DraftList({ drafts, labels }: {
-  drafts: Report['changeDrafts'];
-  labels: { target: string; impact: string; verification: string; rollback: string; copyProposal: string };
-}) {
+const DRAFT_KIND_STYLE: Record<ChangeDraftKind, string> = {
+  mitigation: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300',
+  fix: 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300',
+  change: 'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-600 dark:bg-obsidian-700 dark:text-slate-300',
+};
+
+const HAS_MARKDOWN_SYNTAX = /(^|\n)\s*(```|#{1,6}\s|[-*+]\s|\d+\.\s|\|)|`[^`\n]+`|\*\*[^*\n]+\*\*/;
+
+function orderDrafts(drafts: Report['changeDrafts'], mode: RunMode): ChangeDraft[] {
+  if (mode !== 'incident') return drafts;
+  const rank = (draft: ChangeDraft) => typeof draft === 'string' ? 3 : draft.kind === 'mitigation' ? 0 : draft.kind === 'fix' ? 1 : 2;
+  return drafts.map((draft, index) => ({ draft, index })).sort((a, b) => rank(a.draft) - rank(b.draft) || a.index - b.index).map(item => item.draft);
+}
+
+function DraftProposal({ proposal }: { proposal: string }) {
+  if (HAS_MARKDOWN_SYNTAX.test(proposal)) {
+    return (
+      <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-2 dark:border-slate-700/40 dark:bg-obsidian-900/80">
+        <MarkdownContent content={proposal} />
+      </div>
+    );
+  }
   return (
-    <>
-      {drafts.map((item, index) => typeof item === 'string' ? (
-        <div key={index} className="mt-1.5 rounded-lg border border-slate-200 bg-white p-2 dark:border-slate-700/40 dark:bg-obsidian-800">
-          <div className="mb-1 flex justify-end">
+    <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-50 p-2.5 font-mono text-[11px] leading-relaxed text-slate-700 dark:border-slate-700/40 dark:bg-obsidian-900 dark:text-slate-200">
+      {proposal}
+    </pre>
+  );
+}
+
+function DraftList({ drafts, mode, labels }: {
+  drafts: Report['changeDrafts'];
+  mode: RunMode;
+  labels: {
+    target: string; impact: string; verification: string; rollback: string; copyProposal: string;
+    kinds: Record<ChangeDraftKind, string>;
+  };
+}) {
+  const ordered = orderDrafts(drafts, mode);
+  return (
+    <div className="mt-2 space-y-2.5">
+      {ordered.map((item, index) => typeof item === 'string' ? (
+        <div key={index} className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-700/40 dark:bg-obsidian-800">
+          <div className="mb-1.5 flex justify-end">
             <CopyButton text={item} label={labels.copyProposal} />
           </div>
-          <pre className="whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-slate-600 dark:text-slate-300">{item}</pre>
+          <DraftProposal proposal={item} />
         </div>
       ) : (
-        <div key={index} className="mt-1.5 space-y-1 rounded-lg border border-slate-200 bg-white p-2 text-[10px] leading-relaxed text-slate-600 dark:border-slate-700/40 dark:bg-obsidian-800 dark:text-slate-300">
+        <div key={index} className="space-y-2 rounded-lg border border-slate-200 bg-white p-3 text-[11px] leading-relaxed text-slate-600 dark:border-slate-700/40 dark:bg-obsidian-800 dark:text-slate-300">
           <div className="flex items-start justify-between gap-2">
-            <b className="min-w-0 text-slate-700 dark:text-slate-200">{item.title}</b>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {item.kind && (
+                <span className={`inline-flex shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${DRAFT_KIND_STYLE[item.kind]}`}>
+                  {labels.kinds[item.kind]}
+                </span>
+              )}
+              <b className="min-w-0 text-xs font-semibold text-slate-800 dark:text-slate-100">{item.title}</b>
+            </div>
             <CopyButton text={item.proposal} label={labels.copyProposal} className="shrink-0" />
           </div>
-          <p><b className="text-slate-700 dark:text-slate-200">{labels.target}: </b>{item.target}</p>
-          <pre className="whitespace-pre-wrap break-words rounded border border-slate-200 bg-slate-50 p-1.5 font-mono dark:border-slate-700/40 dark:bg-obsidian-900">{item.proposal}</pre>
-          <p><b className="text-slate-700 dark:text-slate-200">{labels.impact}: </b>{item.impact}</p>
-          <p><b className="text-slate-700 dark:text-slate-200">{labels.verification}: </b>{item.verification}</p>
-          <p><b className="text-slate-700 dark:text-slate-200">{labels.rollback}: </b>{item.rollback}</p>
+
+          {item.target && (
+            <div className="flex flex-wrap items-baseline gap-1.5">
+              <span className="shrink-0 text-[10px] font-medium text-slate-400 dark:text-slate-500">{labels.target}</span>
+              <code className="break-all rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-obsidian-900 dark:text-slate-200">
+                {item.target}
+              </code>
+            </div>
+          )}
+
+          <DraftProposal proposal={item.proposal} />
+
+          <div className="space-y-1.5 border-t border-slate-100 pt-2 dark:border-slate-700/40">
+            {item.impact && (
+              <div className="flex items-start gap-2">
+                <span className="mt-0.5 shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                  {labels.impact}
+                </span>
+                <span className="min-w-0 flex-1 text-slate-700 dark:text-slate-200">{item.impact}</span>
+              </div>
+            )}
+            {item.verification && (
+              <div className="flex items-start gap-2">
+                <span className="mt-0.5 shrink-0 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:border-slate-700/50 dark:bg-obsidian-900 dark:text-slate-300">
+                  {labels.verification}
+                </span>
+                <span className="min-w-0 flex-1">{item.verification}</span>
+              </div>
+            )}
+            {item.rollback && (
+              <div className="flex items-start gap-2">
+                <span className="mt-0.5 shrink-0 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:border-slate-700/50 dark:bg-obsidian-900 dark:text-slate-300">
+                  {labels.rollback}
+                </span>
+                <span className="min-w-0 flex-1">{item.rollback}</span>
+              </div>
+            )}
+          </div>
         </div>
       ))}
-    </>
+    </div>
   );
 }
 
@@ -50,7 +125,7 @@ function NextStepList({ steps, running, followupLabel, onQuickFollowup }: {
   return (
     <>
       {steps.map((item, index) => (
-        <div key={index} className="mt-1.5 flex items-start gap-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+        <div key={index} className="mt-1.5 flex items-start gap-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
           <b className="mt-0.5 font-mono text-[10px] text-blue-600 dark:text-blue-400">{String(index + 1).padStart(2, '0')}</b>
           <span className="min-w-0 flex-1">{item}</span>
           {onQuickFollowup && (
@@ -70,14 +145,13 @@ function NextStepList({ steps, running, followupLabel, onQuickFollowup }: {
   );
 }
 
-/** 单轮对话与结构化报告渲染：支持 Markdown、最新轮默认展开、一键复制、快捷追问与证据轨迹联动。 */
+/** 单轮对话与结构化报告渲染：按模式组织信息层级（结论 → 发现与证据 → 草案 → 缺口/口径 → 核验/延伸查询）。 */
 export function TurnReportCard({
-  turn, variant, isIncident, defaultExpanded, running, submitting, retryTarget,
+  turn, mode, defaultExpanded, running, submitting, retryTarget,
   evidenceById, resourceNameById, onRetry, onQuickFollowup, onLocateEvidence,
 }: {
   turn: ConversationTurn;
-  variant: string;
-  isIncident: boolean;
+  mode: RunMode;
   defaultExpanded: boolean;
   running: boolean;
   submitting: boolean;
@@ -89,6 +163,8 @@ export function TurnReportCard({
   onLocateEvidence?: (evidenceId: string) => void;
 }) {
   const { t } = useTranslation();
+  const variant = modeVariant(mode);
+  const isIncident = mode === 'incident';
   const failed = turn.role === 'assistant' && (turn.status === 'failed' || turn.status === 'cancelled');
   const confidenceLabel = (value: Report['findings'][number]['confidence']) =>
     value === 'high' ? t('ops.diagnosis.confidenceHigh') : value === 'medium' ? t('ops.diagnosis.confidenceMedium') : t('ops.diagnosis.confidenceLow');
@@ -98,6 +174,11 @@ export function TurnReportCard({
     verification: t('ops.diagnosis.draftVerification'),
     rollback: t('ops.diagnosis.draftRollback'),
     copyProposal: t('ops.diagnosis.copyProposal'),
+    kinds: {
+      mitigation: t('ops.diagnosis.draftKindMitigation'),
+      fix: t('ops.diagnosis.draftKindFix'),
+      change: t('ops.diagnosis.draftKindChange'),
+    },
   };
 
   return (
@@ -110,11 +191,16 @@ export function TurnReportCard({
             : 'border-slate-200 bg-slate-50 dark:border-slate-600 dark:bg-obsidian-900'
       }`}
     >
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         <span className={`flex items-center gap-1.5 text-[10px] font-medium ${failed ? 'text-red-600 dark:text-red-400' : 'text-blue-600 dark:text-blue-400'}`}>
           <MessageSquare size={11} />
           {turn.role === 'user' ? t('ops.diagnosis.you') : t(`ops.diagnosis.agent${variant}`)}
         </span>
+        {turn.role === 'assistant' && !failed && turn.report && turn.content && (
+          <span className="truncate text-[10px] text-slate-400 dark:text-slate-500">
+            · {turn.content}
+          </span>
+        )}
         <time className="ml-auto font-mono text-[10px] text-slate-400 dark:text-slate-500" dateTime={turn.at} title={new Date(turn.at).toLocaleString()}>
           {new Date(turn.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
         </time>
@@ -124,9 +210,9 @@ export function TurnReportCard({
         <p className={`mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed ${failed ? 'text-red-700 dark:text-red-300' : 'text-slate-700 dark:text-slate-300'}`}>
           {failed ? (turn.error ?? turn.content) : turn.content}
         </p>
-      ) : (
+      ) : !turn.report ? (
         <MarkdownContent content={turn.content} className="mt-1" />
-      )}
+      ) : null}
 
       {failed && (
         <div className="mt-2 flex items-center gap-2">
@@ -157,86 +243,80 @@ export function TurnReportCard({
         </div>
       )}
 
-      {turn.report && isIncident && (turn.report.changeDrafts.length > 0 || turn.report.nextSteps.length > 0) && (
-        <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2 dark:border-emerald-500/30 dark:bg-emerald-500/10">
-          <span className="text-[10px] font-semibold tracking-wide text-emerald-700 dark:text-emerald-400">{t('ops.diagnosis.remediation')}</span>
-          {turn.report.changeDrafts.length > 0 && (
-            <div className="mt-1.5">
-              <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t('ops.diagnosis.drafts')}</h3>
-              <DraftList drafts={turn.report.changeDrafts} labels={draftLabels} />
-            </div>
-          )}
-          {turn.report.nextSteps.length > 0 && (
-            <div className="mt-2">
-              <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t('ops.diagnosis.nextSteps')}</h3>
-              <NextStepList
-                steps={turn.report.nextSteps}
-                running={running}
-                followupLabel={t('ops.diagnosis.quickFollowup')}
-                onQuickFollowup={onQuickFollowup}
-              />
-            </div>
-          )}
-        </div>
-      )}
-
       {turn.report && (
         <details open={defaultExpanded} className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
           <summary className="cursor-pointer select-none text-blue-600 dark:text-blue-400">{t('ops.diagnosis.viewTurnReport')}</summary>
-          <div className="mt-2 space-y-2">
-            {turn.report.findings.map((finding, index) => (
-              <article key={index} className={`${cardMuted} p-3`}>
-                <span className={`inline-flex rounded-md border px-1.5 py-0.5 font-mono text-[9px] ${CONFIDENCE_STYLE[finding.confidence]}`}>
-                  {confidenceLabel(finding.confidence)}
-                </span>
-                {finding.title && <b className="mt-1.5 block text-xs font-semibold leading-snug text-slate-800 dark:text-slate-200">{finding.title}</b>}
-                <MarkdownContent content={finding.cause} className={finding.title ? 'mt-1' : 'mt-1.5'} />
-                {finding.evidenceIds.length > 0 ? (
-                  <details className="mt-1.5">
-                    <summary className="cursor-pointer font-mono text-[10px] text-slate-400 dark:text-slate-500">
-                      {t('ops.diagnosis.evidenceCount', { count: finding.evidenceIds.length })}
-                    </summary>
-                    <div className="mt-1.5 space-y-1.5">
-                      {finding.evidenceIds.map(id => {
-                        const evidence = evidenceById.get(id);
-                        return evidence ? (
-                          <div key={id} className="rounded-md border border-slate-200 bg-white p-2 dark:border-slate-700/40 dark:bg-obsidian-800">
-                            <div className="flex items-center justify-between gap-2">
-                              <b className="min-w-0 truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                                {`${evidence.operation}${evidence.resourceId ? ` · ${resourceNameById.get(evidence.resourceId) ?? evidence.resourceId}` : ''}`}
-                              </b>
-                              <div className="flex shrink-0 items-center gap-1">
-                                {onLocateEvidence && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onLocateEvidence(id)}
-                                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-500 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700/50 dark:text-slate-400 dark:hover:border-blue-500/40 dark:hover:text-blue-400"
-                                  >
-                                    <Crosshair size={10} />
-                                    {t('ops.diagnosis.locateInTrace')}
-                                  </button>
-                                )}
-                                <CopyButton text={evidence.excerpt} iconOnly />
+
+          {turn.report.findings.length > 0 && (
+            <div className="mt-2 space-y-2">
+              {turn.report.findings.map((finding, index) => (
+                <article key={index} className={`${cardMuted} p-3`}>
+                  <div className="flex items-center gap-2">
+                    <span className={`inline-flex rounded-md border px-1.5 py-0.5 font-mono text-[9px] ${CONFIDENCE_STYLE[finding.confidence]}`}>
+                      {confidenceLabel(finding.confidence)}
+                    </span>
+                    {finding.title && <b className="min-w-0 text-xs font-semibold leading-snug text-slate-800 dark:text-slate-200">{finding.title}</b>}
+                  </div>
+                  <MarkdownContent content={finding.cause} className="mt-1.5" />
+                  {finding.evidenceIds.length > 0 ? (
+                    <details className="mt-1.5">
+                      <summary className="cursor-pointer font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                        {t('ops.diagnosis.evidenceCount', { count: finding.evidenceIds.length })}
+                      </summary>
+                      <div className="mt-1.5 space-y-1.5">
+                        {finding.evidenceIds.map(id => {
+                          const evidence = evidenceById.get(id);
+                          return evidence ? (
+                            <div key={id} className="rounded-md border border-slate-200 bg-white p-2 dark:border-slate-700/40 dark:bg-obsidian-800">
+                              <div className="flex items-center justify-between gap-2">
+                                <b className="min-w-0 truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                                  {`${evidence.operation}${evidence.resourceId ? ` · ${resourceNameById.get(evidence.resourceId) ?? evidence.resourceId}` : ''}`}
+                                </b>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {onLocateEvidence && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onLocateEvidence(id)}
+                                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-500 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700/50 dark:text-slate-400 dark:hover:border-blue-500/40 dark:hover:text-blue-400"
+                                    >
+                                      <Crosshair size={10} />
+                                      {t('ops.diagnosis.locateInTrace')}
+                                    </button>
+                                  )}
+                                  <CopyButton text={evidence.excerpt} iconOnly />
+                                </div>
                               </div>
+                              <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-slate-600 dark:text-slate-300">{evidence.excerpt}</pre>
                             </div>
-                            <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-slate-600 dark:text-slate-300">{evidence.excerpt}</pre>
-                          </div>
-                        ) : null;
-                      })}
-                    </div>
-                  </details>
-                ) : (
-                  <small className="mt-1 block font-mono text-[10px] text-slate-400 dark:text-slate-500">{t('ops.diagnosis.evidenceCount', { count: 0 })}</small>
-                )}
-              </article>
-            ))}
-          </div>
+                          ) : null;
+                        })}
+                      </div>
+                    </details>
+                  ) : (
+                    <small className="mt-1 block font-mono text-[10px] text-slate-400 dark:text-slate-500">{t('ops.diagnosis.evidenceCount', { count: 0 })}</small>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+
+          {turn.report.changeDrafts.length > 0 && (
+            <div className={isIncident
+              ? 'mt-2.5 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 dark:border-emerald-500/30 dark:bg-emerald-500/10'
+              : `${cardMuted} mt-2.5 p-3`}
+            >
+              <h3 className={`text-xs font-semibold ${isIncident ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-200'}`}>
+                {t(`ops.diagnosis.drafts${variant}`)}
+              </h3>
+              <DraftList drafts={turn.report.changeDrafts} mode={mode} labels={draftLabels} />
+            </div>
+          )}
 
           {turn.report.gaps.length > 0 && (
-            <div className={`${cardMuted} mt-2 p-3`}>
+            <div className={`${cardMuted} mt-2.5 p-3`}>
               <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t(`ops.diagnosis.gaps${variant}`)}</h3>
               {turn.report.gaps.map((text, index) => (
-                <div key={index} className="mt-1.5 flex items-start gap-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                <div key={index} className="mt-1.5 flex items-start gap-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
                   <span className="min-w-0 flex-1">{text}</span>
                   {onQuickFollowup && (
                     <button
@@ -254,22 +334,15 @@ export function TurnReportCard({
             </div>
           )}
 
-          {!isIncident && turn.report.nextSteps.length > 0 && (
-            <div className={`${cardMuted} mt-2 p-3`}>
-              <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t('ops.diagnosis.nextSteps')}</h3>
+          {turn.report.nextSteps.length > 0 && (
+            <div className={`${cardMuted} mt-2.5 p-3`}>
+              <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t(`ops.diagnosis.nextSteps${variant}`)}</h3>
               <NextStepList
                 steps={turn.report.nextSteps}
                 running={running}
                 followupLabel={t('ops.diagnosis.quickFollowup')}
                 onQuickFollowup={onQuickFollowup}
               />
-            </div>
-          )}
-
-          {!isIncident && turn.report.changeDrafts.length > 0 && (
-            <div className={`${cardMuted} mt-2 p-3`}>
-              <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">{t(`ops.diagnosis.drafts${variant}`)}</h3>
-              <DraftList drafts={turn.report.changeDrafts} labels={draftLabels} />
             </div>
           )}
         </details>
