@@ -11,7 +11,7 @@ import {
   rootContainmentGuard,
   shellQuote,
 } from '../logGuard.js';
-import { openSsh, readCommand, SSH_COLLECTION_TIMEOUT_MS, type Host } from './connection.js';
+import { leaseSsh, readCommand, SSH_COLLECTION_TIMEOUT_MS, type Host } from './connection.js';
 import type { Collector } from './types.js';
 
 export { globToRegExp, logEntryMatches, logStaticRoot, shellQuote };
@@ -146,7 +146,7 @@ export const sshCollector: Collector = {
   id: 'ssh',
   operations: ['host_status', 'log_tail', 'journal_tail', 'host_read'],
   supports: resource => resource.kind === 'ssh' || (resource.kind === 'docker' && Boolean(resource.ssh)),
-  describe: () => 'On SSH hosts use host_read recipes for read-only inspection; log_tail only accepts concrete paths covered by configured log entries (use host_read list_logs to discover files). Use host_read grep_log <path> <pattern> to search a configured log file (literal, case-insensitive, max 50 matches), journal_grep <unit> <pattern> to search recent systemd journal lines, and docker_grep_logs <container> <pattern> to search recent container stdout/stderr lines. On an Ascend NPU host, host_read npu_smi reports NPU health, temperature, HBM usage and processes. A Docker resource with sshConfigured=true is the same machine as that SSH host: host_status and host_read on its resourceId inspect the Docker host itself (OS, memory, OOM killer, processes), while docker_read inspects its containers.',
+  describe: () => 'On SSH hosts, prefer log_tail directly to inspect any concrete configured log file listed in inventory (use host_read list_logs only when a configured entry is a directory or glob), and use host_read recipes for system inspection or targeted search: host_read grep_log <path> <pattern> searches a configured log file (literal, case-insensitive, max 50 matches), journal_grep <unit> <pattern> searches recent systemd journal lines, and docker_grep_logs <container> <pattern> searches recent container stdout/stderr lines. On an Ascend NPU host, host_read npu_smi reports NPU health, temperature, HBM usage and processes. A Docker resource with sshConfigured=true is the same machine as that SSH host: host_status and host_read on its resourceId inspect the Docker host itself (OS, memory, OOM killer, processes), while docker_read inspects its containers.',
   describeTool: () => `host_status (resourceId=<SSH resource id from inventory>); host_read (resourceId=<SSH resource id from inventory>, argument="<recipe> [target]"); log_tail (resourceId=<SSH resource id from inventory>, argument=concrete path covered by a configured log entry); journal_tail (resourceId=<SSH resource id from inventory>, argument=configured systemd unit). host_read recipes: ${HOST_READ_RECIPES.join(', ')}. systemd_status/journal take a unit, docker_logs takes a container name, http_probe takes port[/path], tail_log takes a concrete log path, grep_log takes "<path> <literal pattern>", journal_grep takes "<unit> <literal pattern>", docker_grep_logs takes "<container> <literal pattern>", npu_smi takes no argument. grep recipes are literal, case-insensitive and return at most 50 matching lines. Configured log entries may be exact files, directories, or globs using * and ?; call host_read list_logs to discover concrete files. argument is plain tokens: no quotes, pipes, redirection, or writes; host_read argument starts with a recipe name and is never a file path. A failed collection returns the real exit code and stderr; correct the argument and retry.`,
   async collect(project, input, secrets, parent) {
     const resource = project.resources.find(entry => entry.id === input.resourceId);
@@ -154,8 +154,8 @@ export const sshCollector: Collector = {
     if (!resource || !host) throw new Error('Resource does not belong to this project');
     const command = hostCommand(host, input, resource.kind === 'docker' ? { allowedContainers: resource.containers } : undefined);
     const signal = AbortSignal.any([parent, AbortSignal.timeout(SSH_COLLECTION_TIMEOUT_MS)]);
-    const ssh = await openSsh(host, await secrets.get(resource.id), signal);
-    try { return await readCommand(ssh, command, signal); }
-    finally { ssh.destroy(); }
+    const lease = await leaseSsh(host, await secrets.get(resource.id), signal);
+    try { return await readCommand(lease.client, command, signal); }
+    finally { lease.release(); }
   },
 };

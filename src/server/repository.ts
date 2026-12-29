@@ -3,6 +3,7 @@ import { lstat, open, readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { currentRunScope } from './runScope.js';
 
 const exec = promisify(execFile);
 
@@ -166,8 +167,27 @@ function directoryIssue(relative: string) {
   if (relative.split('/').some(part => part.startsWith('.') || part === 'node_modules' || part === 'vendor')) return '不能访问隐藏目录、node_modules 或 vendor';
   return undefined;
 }
+let rgProbe: Promise<boolean> | undefined;
+function hasRipgrep(): Promise<boolean> {
+  if (process.env.CODEAI_OPS_DISABLE_RG === '1') return Promise.resolve(false);
+  rgProbe ??= exec('rg', ['--version'], { timeout: 3000, windowsHide: true }).then(() => true, () => false);
+  return rgProbe;
+}
+
+/** 列出仓库内所有可读源码相对路径；在单轮诊断作用域内按仓库根复用，避免重复 fork git。 */
+async function readableRepoFiles(root: string, signal?: AbortSignal): Promise<string[]> {
+  const load = async (loadSignal?: AbortSignal) => {
+    const listed = await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], loadSignal, { timeout: 5000, maxBuffer: 4 * 1024 * 1024 });
+    return listed.split('\0').filter(file => Boolean(file) && isSource(file));
+  };
+  const scope = currentRunScope();
+  if (!scope) return load(signal);
+  signal?.throwIfAborted();
+  return scope.getReadableFiles(root, () => load(scope.signal));
+}
+
 async function nearbyPaths(root: string, relative: string) {
-  const files = (await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])).split('\0').filter(isSource);
+  const files = await readableRepoFiles(root);
   const target = relative.toLowerCase();
   const base = target.split('/').pop() ?? target;
   return files
@@ -285,15 +305,21 @@ export async function diffSource(root: string, productionCommit: string, signal:
   });
   return truncateText(`${stat}\n\n${filterGitPatch(diff)}`, DIFF_LIMIT);
 }
-/** 获取被 .gitignore 忽略的目录/文件路径集合（兼容 git 1.8.3.1）；非 Git 目录时降级为空集合。 */
+/** 获取被 .gitignore 忽略的目录/文件路径集合（兼容 git 1.8.3.1）；非 Git 目录时降级为空集合，单轮诊断内复用。 */
 async function gitIgnoredPaths(root: string, signal: AbortSignal): Promise<Set<string>> {
-  try {
-    const out = await git(root, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], signal, { timeout: 3000, maxBuffer: 4 * 1024 * 1024 });
-    return new Set(out.split('\0').filter(Boolean));
-  } catch {
-    signal.throwIfAborted();
-    return new Set();
-  }
+  const load = async (loadSignal: AbortSignal) => {
+    try {
+      const out = await git(root, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], loadSignal, { timeout: 3000, maxBuffer: 4 * 1024 * 1024 });
+      return new Set(out.split('\0').filter(Boolean));
+    } catch {
+      loadSignal.throwIfAborted();
+      return new Set<string>();
+    }
+  };
+  const scope = currentRunScope();
+  if (!scope) return load(signal);
+  signal.throwIfAborted();
+  return scope.getIgnoredPaths(root, () => load(scope.signal));
 }
 
 function isGitIgnored(relativePath: string, isDir: boolean, ignored: Set<string>): boolean {
@@ -409,8 +435,7 @@ export async function findFiles(root: string, pattern: string, signal: AbortSign
     const issue = directoryIssue(glob);
     if (issue) throw new Error(`文件名匹配模式不可读取: ${glob}（${issue}）`);
   }
-  const listed = await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], signal, { timeout: 5000, maxBuffer: 4 * 1024 * 1024 });
-  const readable = listed.split('\0').filter(file => Boolean(file) && isSource(file));
+  const readable = await readableRepoFiles(root, signal);
   const matcher = glob ? compilePathGlob(glob, true) : undefined;
   const matched = (matcher ? readable.filter(matcher) : readable).sort((a, b) => a.localeCompare(b));
   const truncated = matched.length > FILES_LIMIT;
@@ -474,6 +499,33 @@ async function grepOutput(root: string, args: string[], signal: AbortSignal, opt
     throw error;
   }
 }
+async function rgSearch(root: string, pattern: string, options: { pathGlob?: string; regex?: boolean; contextLines: number }, signal: AbortSignal): Promise<string> {
+  const args = [
+    '--no-heading', '--with-filename', '--line-number', '--color=never',
+    '--ignore-case', '--no-messages', '--max-filesize', '4M',
+    '--glob', '!.*', '--glob', '!**/.*/**', '--glob', '!**/node_modules/**', '--glob', '!**/vendor/**',
+  ];
+  if (options.pathGlob) {
+    args.push('--glob', options.pathGlob);
+    if (!options.pathGlob.includes('*') && !options.pathGlob.includes('?')) {
+      args.push('--glob', `${options.pathGlob}/**`);
+    }
+  }
+  if (!options.regex) args.push('-F');
+  if (options.contextLines > 0) args.push('-C', String(options.contextLines));
+  args.push('-e', pattern, '--', '.');
+  try {
+    const { stdout } = await exec('rg', args, { cwd: root, timeout: 10_000, maxBuffer: 2 * 1024 * 1024, signal, windowsHide: true });
+    return stdout;
+  } catch (error) {
+    const failure = error as { code?: number | string; stdout?: string; stderr?: string };
+    if (failure.code === 1) return failure.stdout ?? '';
+    if (failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error;
+    const detail = typeof failure.stderr === 'string' ? failure.stderr.split('\n').map(line => line.trim()).find(Boolean) : undefined;
+    throw new Error(detail || (error instanceof Error ? error.message : String(error)));
+  }
+}
+
 export async function searchSource(root: string, pattern: string, signal: AbortSignal, options: { pathGlob?: string; regex?: boolean; contextLines?: number } = {}): Promise<string> {
   if (!pattern.trim() || pattern.length > 200 || /[\r\n]/.test(pattern)) throw new Error('请输入单行搜索词');
   const pathGlob = normalizeRepoArgument(options.pathGlob ?? '') || undefined;
@@ -482,37 +534,54 @@ export async function searchSource(root: string, pattern: string, signal: AbortS
     if (issue) throw new Error(`路径过滤不可读取: ${pathGlob}（${issue}）`);
   }
   const contextLines = Math.min(3, Math.max(0, Math.trunc(options.contextLines ?? 0)));
-  const modernPaths = await gitAtLeast(1, 9);
-  const args = ['grep', '--no-color', '-n', '-I', '-i'];
-  if (modernPaths) args.push('--untracked');
-  args.push('--full-name', options.regex ? '-E' : '-F');
-  if (contextLines > 0) args.push('-C', String(contextLines));
-  args.push('-e', pattern, '--');
-  if (modernPaths) {
-    if (pathGlob) args.push(`:(glob)${pathGlob}`);
-    args.push(':(exclude,glob).*', ':(exclude,glob)**/.*/**', ':(exclude,glob)**/node_modules/**', ':(exclude,glob)**/vendor/**');
-  }
+  const useRg = await hasRipgrep();
   let output: string;
-  try {
-    output = await grepOutput(root, args, signal, { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 });
-    if (!modernPaths) {
-      const untracked = await grepUntracked(root, pattern, { regex: options.regex, contextLines, pathGlob }, signal);
-      if (untracked) output = output ? `${output}\n${untracked}` : untracked;
+  let filterByGlob = false;
+  if (useRg) {
+    filterByGlob = Boolean(pathGlob);
+    try {
+      output = await rgSearch(root, pattern, { pathGlob, regex: options.regex, contextLines }, signal);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/maxBuffer/i.test(message)) return '[OUTPUT TRUNCATED: too many matches, narrow the pattern or set pathGlob]';
+      const detail = message.split('\n').map(line => line.trim()).find(Boolean) ?? message;
+      throw new Error(`Invalid search pattern or path filter: ${detail.slice(0, 300)}`);
     }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (/maxBuffer/i.test(message)) return '[OUTPUT TRUNCATED: too many matches, narrow the pattern or set pathGlob]';
-    const detail = message.split('\n').map(line => line.trim()).find(Boolean) ?? message;
-    throw new Error(`Invalid search pattern or path filter: ${detail.slice(0, 300)}`);
+  } else {
+    const modernPaths = await gitAtLeast(1, 9);
+    filterByGlob = !modernPaths && Boolean(pathGlob);
+    const args = ['grep', '--no-color', '-n', '-I', '-i'];
+    if (modernPaths) args.push('--untracked');
+    args.push('--full-name', options.regex ? '-E' : '-F');
+    if (contextLines > 0) args.push('-C', String(contextLines));
+    args.push('-e', pattern, '--');
+    if (modernPaths) {
+      if (pathGlob) args.push(`:(glob)${pathGlob}`);
+      args.push(':(exclude,glob).*', ':(exclude,glob)**/.*/**', ':(exclude,glob)**/node_modules/**', ':(exclude,glob)**/vendor/**');
+    }
+    try {
+      output = await grepOutput(root, args, signal, { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 });
+      if (!modernPaths) {
+        const untracked = await grepUntracked(root, pattern, { regex: options.regex, contextLines, pathGlob }, signal);
+        if (untracked) output = output ? `${output}\n${untracked}` : untracked;
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/maxBuffer/i.test(message)) return '[OUTPUT TRUNCATED: too many matches, narrow the pattern or set pathGlob]';
+      const detail = message.split('\n').map(line => line.trim()).find(Boolean) ?? message;
+      throw new Error(`Invalid search pattern or path filter: ${detail.slice(0, 300)}`);
+    }
   }
-  const lines = output.split('\n').filter(line => {
-    const match = /^(.*?)([:-])\d+\2/.exec(line);
-    if (!match) return false;
-    if (!modernPaths && pathGlob && !matchesPathGlob(pathGlob, match[1])) return false;
-    return isSource(match[1]);
-  });
+  const lines = output.split('\n')
+    .map(line => (useRg ? line.replace(/^\.\//, '') : line))
+    .filter(line => {
+      const match = /^(.*?)([:-])\d+\2/.exec(line);
+      if (!match) return false;
+      if (filterByGlob && pathGlob && !matchesPathGlob(pathGlob, match[1])) return false;
+      return isSource(match[1]);
+    });
   if (!lines.length) {
-    const readable = (await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], signal)).split('\0').filter(isSource).length;
+    const readable = (await readableRepoFiles(root, signal)).length;
     return `No matches for "${pattern}" in ${readable} readable source files.`;
   }
   return truncateText(lines.join('\n'), SEARCH_LIMIT, '[OUTPUT TRUNCATED: narrow the pattern or set pathGlob]');

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { blameSource, diffSource, findFiles, isSource, listSource, logSource, readSource, repoHead, repoLayout, resolveCommit, resolveRepositoryCommits, searchSource, showSource } from './repository.js';
+import { withRunScope } from './runScope.js';
 import { configureWorktreeDir, removeWorktrees, worktreeForCommit } from './repoWorktree.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -410,4 +411,41 @@ test('repository tools support lua scripts and skip gitignored build outputs and
     const content = await readSource(root, 'src/main/resources/seckill.lua', signal);
     assert.match(content, /redis\.call\('get', KEYS\[1\]\)/);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('searchSource produces identical filtered results with rg enabled and with CODEAI_OPS_DISABLE_RG=1 fallback, and RunScope caches repo metadata', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-rg-parity-'));
+  const prev = process.env.CODEAI_OPS_DISABLE_RG;
+  try {
+    await git(root, 'init');
+    await mkdir(path.join(root, 'src'), { recursive: true });
+    await writeFile(path.join(root, 'src', 'app.ts'), 'const token = "ORDER_TIMEOUT_SIGNAL";\nconst next = 2;\n');
+    await writeFile(path.join(root, '.env'), 'SECRET=ORDER_TIMEOUT_SIGNAL\n');
+    await writeFile(path.join(root, 'secret_key.txt'), 'ORDER_TIMEOUT_SIGNAL\n');
+    await git(root, 'add', 'src/app.ts');
+    await git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
+
+    const signal = new AbortController().signal;
+    delete process.env.CODEAI_OPS_DISABLE_RG;
+    const withRg = await searchSource(root, 'ORDER_TIMEOUT_SIGNAL', signal, { pathGlob: 'src/*.ts', contextLines: 1 });
+    process.env.CODEAI_OPS_DISABLE_RG = '1';
+    const withGitGrep = await searchSource(root, 'ORDER_TIMEOUT_SIGNAL', signal, { pathGlob: 'src/*.ts', contextLines: 1 });
+
+    assert.equal(withRg, withGitGrep);
+    assert.match(withRg, /^src\/app\.ts:1:/m);
+    assert.doesNotMatch(withRg, /\.env|secret_key/);
+
+    await withRunScope(signal, async () => {
+      const files1 = await findFiles(root, '*.ts', signal);
+      const files2 = await findFiles(root, '*.ts', signal);
+      assert.equal(files1, files2);
+      const list1 = await listSource(root, 'src', signal);
+      const list2 = await listSource(root, 'src', signal);
+      assert.equal(list1, list2);
+    });
+  } finally {
+    if (prev === undefined) delete process.env.CODEAI_OPS_DISABLE_RG;
+    else process.env.CODEAI_OPS_DISABLE_RG = prev;
+    await rm(root, { recursive: true, force: true });
+  }
 });

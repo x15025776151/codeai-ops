@@ -78,7 +78,6 @@ export function launchDiagnosisRun(deps: RunLaunchDeps, run: Run, project: Proje
       void persist().catch(() => undefined);
     }
   }, userMessage, followup).then(async status => {
-    run.status = status;
     if (status === 'completed' && run.scenarioId) {
       run.evaluation = await deps.environment().evaluate(run);
       if (expectsJudge(run.evaluation)) {
@@ -88,8 +87,9 @@ export function launchDiagnosisRun(deps: RunLaunchDeps, run: Run, project: Proje
         if (!run.evaluation.passed) (run.evaluation.failureReasons ??= []).push(`judge: ${judge.reasoning ?? ''}`);
       }
     }
-    finish(status);
     if (run.scenarioId) evaluations.set(run.id, run);
+    controllers.delete(run.id);
+    finish(status);
   }).catch(error => {
     const detail = error instanceof Error ? error.message : String(error);
     log('error', 'diagnose.crashed', { runId: run.id, detail });

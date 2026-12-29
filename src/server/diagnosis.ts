@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type ConversationTurn, type Evidence, type EvidenceOperation, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, analyzeInput, isRepositoryEnabled, isResourceEnabled, reportSchema, repositoryCommit, toolInput } from '../shared/contracts.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import { applyAnalyze } from './analysis.js';
-import { collectRepo, evidenceLimitFor, isRepoOperation, resolveResourceId } from './collectors/index.js';
+import { collectRepo, evidenceLimitFor, isRepoOperation, resolveResourceId, toolDescription } from './collectors/index.js';
 import { collectRemote, type SecretStore } from './connectors.js';
 import { buildConversationContext } from './conversationContext.js';
 import { evidenceForAgent, readEvidenceTable, sanitizeEvidenceIds } from './diagnosisEvidence.js';
@@ -18,6 +18,8 @@ import { groundReport } from './grounding.js';
 import { repoHead, repoLayout } from './repository.js';
 import { existingWorktreeForCommit } from './repoWorktree.js';
 import { inventoryEntry } from './resourceKinds/index.js';
+import { withRunScope } from './runScope.js';
+import { runReadOnlyScript } from './scriptTool.js';
 import { boundTable, isResultTable, renderTableExcerpt } from './tableOps.js';
 
 /** 把诊断异常归类给前端展示；只按错误文案与异常名判断，不依赖具体 SDK 类型。 */
@@ -88,9 +90,20 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   if (isFollowup && (context.truncated.turns > 0 || context.truncated.evidence > 0)) {
     emit({ type: 'context_truncated', turns: context.truncated.turns, evidence: context.truncated.evidence });
   }
-  const prompt = buildPrompt({
-    mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '', skillsCatalog: skillsPromptSection(project, { mode, resources: scopedProject.resources }), userMessage, isFollowup,
-    history: context.history, lastReport: context.lastReport, previousEvidence: context.previousEvidence, tables: context.tables,
+  const collectInventorySnapshot = async () => ({
+    resources: inventory,
+    repositories: await Promise.all(enabledRepositories.map(async repository => {
+      const commit = repositoryCommit(repository, environment);
+      const summary = { id: repository.id, name: repository.name, ...(repository.description ? { description: repository.description } : {}), productionCommit: commit ?? null };
+      // 按环境生产 commit 对齐 worktree：layout 在已有 worktree 时读对应提交目录。
+      const layoutRoot = commit ? (await existingWorktreeForCommit(repository.path, commit, signal).catch(() => undefined)) ?? repository.path : repository.path;
+      const layout = await repoLayout(layoutRoot, signal).catch(() => ({ top: [] as string[], truncated: false }));
+      try { return { ...summary, head: await repoHead(repository.path, signal), layout }; }
+      catch (error) {
+        signal.throwIfAborted();
+        return { ...summary, head: null, error: excerpt(error instanceof Error ? error.message : String(error), 500), layout };
+      }
+    })),
   });
   const userTurn: ConversationTurn = { id: randomUUID(), role: 'user', content: isFollowup ? userMessage : run.symptom, at: eventTime(), status: 'pending' };
   run.turns!.push(userTurn);
@@ -160,11 +173,14 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       return `Analysis failed: ${message}`;
     }
   };
+  return withRunScope(signal, async () => {
   try {
-    const result = await agent.run({
-      prompt,
-      analyze: analyzeEvidence,
-      collect: async raw => {
+    const initialInventory = isFollowup ? undefined : excerpt(await collectInventorySnapshot(), 8192);
+    const prompt = buildPrompt({
+      mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '', skillsCatalog: skillsPromptSection(project, { mode, resources: scopedProject.resources }), userMessage, isFollowup,
+      history: context.history, lastReport: context.lastReport, previousEvidence: context.previousEvidence, tables: context.tables, initialInventory,
+    });
+    const collectEvidence = async (raw: unknown): Promise<string> => {
       signal.throwIfAborted();
       const parsed = toolInput.safeParse(raw);
       if (!parsed.success) {
@@ -224,18 +240,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       let value: unknown;
       try {
         switch (input.operation) {
-          case 'inventory': value = { resources: inventory, repositories: await Promise.all(enabledRepositories.map(async repository => {
-            const commit = repositoryCommit(repository, environment);
-            const summary = { id: repository.id, name: repository.name, ...(repository.description ? { description: repository.description } : {}), productionCommit: commit ?? null };
-            // 按环境生产 commit 对齐 worktree：layout 在已有 worktree 时读对应提交目录。
-            const layoutRoot = commit ? (await existingWorktreeForCommit(repository.path, commit, signal).catch(() => undefined)) ?? repository.path : repository.path;
-            const layout = await repoLayout(layoutRoot, signal).catch(() => ({ top: [] as string[], truncated: false }));
-            try { return { ...summary, head: await repoHead(repository.path, signal), layout }; }
-            catch (error) {
-              signal.throwIfAborted();
-              return { ...summary, head: null, error: excerpt(error instanceof Error ? error.message : String(error), 500), layout };
-            }
-          })) }; break;
+          case 'inventory': value = await collectInventorySnapshot(); break;
           default: value = isRepoOperation(input.operation)
             ? await collectRepo(scopedProject, input, secrets, signal, environment)
             : await collectRemote(scopedProject, input, secrets, signal);
@@ -250,10 +255,24 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       signal.throwIfAborted();
       const evidence = registerEvidence(input.operation, input.resourceId, value, callId);
       return JSON.stringify(evidenceForAgent(evidence));
-      },
+    };
+    const runScript = async (raw: unknown): Promise<string> => {
+      const callId = randomUUID();
+      const purpose = typeof (raw as { purpose?: unknown })?.purpose === 'string' ? excerpt((raw as { purpose: string }).purpose, 200) : undefined;
+      emit({ type: 'tool_start', callId, operation: 'script', ...(purpose ? { argument: purpose } : {}) });
+      const outcome = await runReadOnlyScript(raw, { collect: collectEvidence, analyze: analyzeEvidence, signal });
+      if (outcome.ok) emit({ type: 'tool_done', callId });
+      else emit({ type: 'tool_error', callId, operation: 'script', message: excerpt(outcome.output, 1500) });
+      return outcome.output;
+    };
+    const result = await agent.run({
+      prompt,
+      analyze: analyzeEvidence,
+      script: runScript,
+      collect: collectEvidence,
       signal,
       cwd: enabledRepositories[0]?.path ?? process.cwd(),
-      context: { mode, systemPrompt: agentSystemPrompt(mode) },
+      context: { mode, systemPrompt: agentSystemPrompt(mode, scopedProject.resources), toolDescription: toolDescription(scopedProject.resources) },
       callbacks: {
         onText,
         onUsage: usage => emit({ type: 'usage', usage }),
@@ -312,4 +331,5 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     appendFailureTurn('failed', detail ? excerpt(detail, 1500) : fallback);
     return 'failed';
   }
+  });
 }

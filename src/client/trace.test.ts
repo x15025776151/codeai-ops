@@ -189,7 +189,7 @@ test('tool_start + tool_done collapses into a completed row with elapsed time (s
 });
 
 test('every tool operation and analyze has explicit operation metadata instead of the ERR fallback', () => {
-  for (const op of [...TOOL_OPERATIONS, 'analyze'] as const) {
+  for (const op of [...TOOL_OPERATIONS, 'analyze', 'script'] as const) {
     const meta = operationMeta(op);
     assert.notEqual(meta.short, 'ERR', `${op} must not fall back to ERR`);
   }
@@ -199,6 +199,7 @@ test('every tool operation and analyze has explicit operation metadata instead o
   assert.equal(operationMeta('nginx_read').short, 'NGINX');
   assert.equal(operationMeta('evidence_read').short, 'TABLE');
   assert.equal(operationMeta('analyze').short, 'ANALYZE');
+  assert.equal(operationMeta('script').short, 'SCRIPT');
 });
 
 test('multi-turn traces insert turn dividers, bind evidenceId, and support failure filter + evidence lookup', () => {

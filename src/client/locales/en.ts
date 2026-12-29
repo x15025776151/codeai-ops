@@ -698,6 +698,7 @@ const en = {
       opSkillRead: 'Read troubleshooting skill',
       opEvidenceRead: 'Read result table page',
       opAnalyze: 'Analyze structured data',
+      opScript: 'Run read-only batch script',
       opHostStatus: 'Read host status',
       opHostRead: 'Read host information',
       opLogTail: 'Read logs',

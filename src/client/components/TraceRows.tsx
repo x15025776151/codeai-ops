@@ -51,6 +51,7 @@ export const OPERATION_KEYS: Record<EvidenceOperation, string> = {
   skill_read: 'opSkillRead',
   evidence_read: 'opEvidenceRead',
   analyze: 'opAnalyze',
+  script: 'opScript',
   host_status: 'opHostStatus',
   host_read: 'opHostRead',
   log_tail: 'opLogTail',

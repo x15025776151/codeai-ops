@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ANALYZE_ACTIONS, ANALYZE_INPUT_JSON_SCHEMA, ANALYZE_TOOL_NAME, LEGACY_EVIDENCE_OPERATIONS, REPORT_OUTPUT_JSON_SCHEMAS, RUN_MODES, TOOL_OPERATIONS, evidenceOperation, reportOutputJsonSchemaFor, reportSchema, resourceInput, type Resource } from '../shared/contracts.js';
+import { ANALYZE_ACTIONS, ANALYZE_INPUT_JSON_SCHEMA, ANALYZE_TOOL_NAME, LEGACY_EVIDENCE_OPERATIONS, REPORT_OUTPUT_JSON_SCHEMAS, RUN_MODES, SCRIPT_INPUT_JSON_SCHEMA, SCRIPT_TOOL_NAME, TOOL_OPERATIONS, evidenceOperation, reportOutputJsonSchemaFor, reportSchema, resourceInput, type Resource } from '../shared/contracts.js';
 import { RUNTIME_PROVIDER_IDS, RUNTIME_PROVIDERS } from '../shared/runtime.js';
 import { dockerReadActionNames } from '../shared/docker.js';
 import { k8sReadActionNames } from '../shared/kubernetes.js';
@@ -72,6 +72,14 @@ test('analyze tool contract is exported from zod and covers filter, aggregate an
   // sql / grafana 产出结果表，必须在模型可见的工具描述里说明可被 analyze 复用
   assert.match(COLLECTORS.find(collector => collector.id === 'sql')!.describeTool(), /evidence_read paging and analyze/);
   assert.match(COLLECTORS.find(collector => collector.id === 'grafana')!.describeTool(), /analyze tool/);
+});
+
+test('script tool contract is exported from zod and excluded from collect TOOL_OPERATIONS', () => {
+  const scriptProperties = SCRIPT_INPUT_JSON_SCHEMA.properties as Record<string, unknown>;
+  assert.ok(scriptProperties.code, 'script schema exposes code');
+  assert.equal(SCRIPT_TOOL_NAME, 'mcp__ops_diagnostic__script');
+  assert.ok((evidenceOperation.options as readonly string[]).includes('script'));
+  assert.ok(!(TOOL_OPERATIONS as readonly string[]).includes('script'), 'script must not be a collect operation');
 });
 
 test('collectors have unique ids and descriptions', () => {

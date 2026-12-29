@@ -3,6 +3,7 @@ import { Client } from 'ssh2';
 import { createServer, type Server } from 'node:net';
 import { Cluster, Redis } from 'ioredis';
 import type { Project, Resource } from '../../shared/contracts.js';
+import { currentRunScope, RunScope, type SshLease } from '../runScope.js';
 
 export interface SecretStore {
   get(id: string): Promise<string>;
@@ -24,6 +25,15 @@ export function openSsh(host: Host, password: string, signal: AbortSignal) {
       hostVerifier: (key: Buffer) => `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/, '')}` === host.fingerprint });
   });
 }
+/** 在单轮诊断作用域内复用同一 SSH 连接（多 channel），作用域外退回短连接。 */
+export async function leaseSsh(host: Host, password: string, signal: AbortSignal): Promise<SshLease> {
+  const scope = currentRunScope();
+  if (scope) {
+    return scope.acquireSsh(RunScope.sshKey(host, password), scopeSignal => openSsh(host, password, scopeSignal), signal);
+  }
+  const client = await openSsh(host, password, signal);
+  return { client, release: () => client.destroy() };
+}
 export function formatRemoteFailure(code: number | null | undefined, stderr: string) {
   return `Remote command exited ${code ?? 'unknown'}${stderr ? `: ${stderr}` : ''}`;
 }
@@ -33,10 +43,13 @@ export function readCommand(ssh: Client, command: string, signal: AbortSignal) {
       ? 'SSH collection timed out after 60s. Retry with a lighter recipe (e.g. host_read processes/load instead of docker_stats or journal, or a narrower grep_log pattern).'
       : 'SSH collection was cancelled';
     if (signal.aborted) { reject(new Error(abortMessage())); return; }
-    const abort = () => reject(new Error(abortMessage()));
+    let activeStream: { destroy(): void } | undefined;
+    const abort = () => { activeStream?.destroy(); reject(new Error(abortMessage())); };
     signal.addEventListener('abort', abort, { once: true });
     ssh.exec(command, (err, stream) => {
       if (err) { signal.removeEventListener('abort', abort); reject(err); return; }
+      if (signal.aborted) { stream.destroy(); return; }
+      activeStream = stream;
       const chunks: Buffer[] = [];
       const errors: Buffer[] = [];
       let size = 0;
@@ -189,14 +202,15 @@ async function openDirectClusterSession(resource: RedisClusterResource, password
 async function openSshClusterSession(project: Project, resource: RedisClusterResource, password: string, secrets: SecretStore, signal: AbortSignal): Promise<RedisSession> {
   const jump = project.resources.find((entry): entry is Host => entry.kind === 'ssh' && entry.id === resource.via);
   if (!jump) throw new Error('所选 SSH 跳板机不存在，请重新选择');
-  const ssh = await openSsh(jump, await secrets.get(jump.id), signal);
+  const lease = await leaseSsh(jump, await secrets.get(jump.id), signal);
+  const ssh = lease.client;
   const forwards = new Map<string, { server: Server; host: string; port: number }>();
   let closed = false;
   const closeTunnels = () => {
     if (closed) return;
     closed = true;
     for (const forward of forwards.values()) if (forward.server.listening) forward.server.close();
-    ssh.destroy();
+    lease.release();
   };
   try {
     const ensureForward = async (host: string, port: number) => {
@@ -303,12 +317,12 @@ export async function openResourceConnection(project: Project, resource: { host:
   }
   const jump = project.resources.find((entry): entry is Host => entry.kind === 'ssh' && entry.id === via);
   if (!jump) throw new Error('所选 SSH 跳板机不存在，请重新选择');
-  const ssh = await openSsh(jump, await secrets.get(jump.id), signal);
+  const lease = await leaseSsh(jump, await secrets.get(jump.id), signal);
   try {
-    const tunnel = await localForward(ssh, { host: resource.host, port: resource.port }, signal);
-    return { host: tunnel.host, port: tunnel.port, close: () => { tunnel.server.close(); ssh.destroy(); } };
+    const tunnel = await localForward(lease.client, { host: resource.host, port: resource.port }, signal);
+    return { host: tunnel.host, port: tunnel.port, close: () => { tunnel.server.close(); lease.release(); } };
   } catch (error) {
-    ssh.destroy();
+    lease.release();
     throw error;
   }
 }

@@ -240,8 +240,8 @@ export const REDIS_READ_COMMANDS = ['SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'GET', 'M
 export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_files', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'docker_status', 'docker_read', 'http_doc', 'http_call', 'grafana_status', 'grafana_read', 'grafana_query', 'nginx_status', 'nginx_read', 'skywalking_status', 'skywalking_metrics', 'skywalking_traces', 'skywalking_trace', 'evidence_read', 'skill_read'] as const;
 /** 已下线的历史仓库操作：仅保留在证据枚举中以兼容旧 state.json 回放，不可作为模型工具调用。 */
 export const LEGACY_EVIDENCE_OPERATIONS = ['repo_symbols', 'repo_trace', 'repo_architecture'] as const;
-/** 证据可来自 collect 的任一操作、宿主侧分析工具或已下线历史操作（非 collect 操作不进入 toolInput 校验）。 */
-export const evidenceOperation = z.enum([...TOOL_OPERATIONS, 'analyze', ...LEGACY_EVIDENCE_OPERATIONS]);
+/** 证据可来自 collect 的任一操作、宿主侧分析/脚本工具或已下线历史操作（非 collect 操作不进入 toolInput 校验）。 */
+export const evidenceOperation = z.enum([...TOOL_OPERATIONS, 'analyze', 'script', ...LEGACY_EVIDENCE_OPERATIONS]);
 export type EvidenceOperation = z.infer<typeof evidenceOperation>;
 /** 完整结果表的持久化预算：超出按行二分裁剪并标记 truncated。 */
 export const EVIDENCE_TABLE_MAX_BYTES = 256 * 1024;
@@ -324,12 +324,22 @@ export const toolInput = z.object({
   columns: z.array(z.string().trim().min(1).max(200)).max(64).describe('For evidence_read: optional column selection by name').optional(),
   skillId: z.string().trim().min(1).max(120).describe('For skill_read: skill id or unique skill name from the skills catalog').optional(),
 }).strict();
+/** 受限只读批量脚本入参：在隔离沙箱内用 async JS 编排多次 collect/analyze 调用并返回精炼结果。 */
+export const scriptInput = z.object({
+  code: z.string().trim().min(1).max(12_000).describe('Async JavaScript body with top-level await and return; only collect(input), analyze(input), preview(value, maxChars) and console.log are available'),
+  purpose: z.string().trim().min(1).max(200).describe('Short description of what this batch script collects or filters').optional(),
+  timeoutMs: z.number().int().min(1_000).max(120_000).describe('Execution timeout in milliseconds (default 30000, max 120000)').optional(),
+}).strict();
+export type ScriptInput = z.input<typeof scriptInput>;
 /** 由 zod 契约导出的模型工具入参 JSON Schema（CodeAI 引擎使用）。 */
 export const TOOL_INPUT_JSON_SCHEMA = jsonSchemaOf(toolInput);
 /** 由 analyzeInput 导出的分析工具入参 JSON Schema（CodeAI 引擎使用）。 */
 export const ANALYZE_INPUT_JSON_SCHEMA = jsonSchemaOf(analyzeInput);
+/** 由 scriptInput 导出的只读批量脚本入参 JSON Schema（CodeAI 引擎使用）。 */
+export const SCRIPT_INPUT_JSON_SCHEMA = jsonSchemaOf(scriptInput);
 export const TOOL_NAME = 'mcp__ops_diagnostic__collect';
 export const ANALYZE_TOOL_NAME = 'mcp__ops_diagnostic__analyze';
+export const SCRIPT_TOOL_NAME = 'mcp__ops_diagnostic__script';
 export type ToolInput = z.infer<typeof toolInput>;
 export type Resource = z.infer<typeof resourceInput> & { id: string; enabled?: boolean };
 export type Repository = z.infer<typeof repositoryInput> & { id: string; enabled?: boolean };

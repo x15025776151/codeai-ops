@@ -50,12 +50,19 @@ export function resolveResourceId(project: Project, raw: string): ResourceResolu
   return resolution.ok ? { ok: true, id: resolution.item.id } : resolution;
 }
 
-/** 工具说明按采集器聚合：每个采集器只描述自己的操作与边界。 */
-export function toolDescription(): string {
-  return `Collect bounded read-only evidence. Start with inventory. ${COLLECTORS.map(collector => collector.describeTool()).join(' ')}`;
+/** 按当前资源组启用的资源筛选采集器；未传 resources 时返回全部（保持兼容与契约测试）。 */
+function activeCollectors(resources?: readonly Resource[]): readonly Collector[] {
+  if (!resources) return COLLECTORS;
+  return [repoCollector, ...REMOTE_COLLECTORS.filter(collector => resources.some(resource => collector.supports(resource)))];
 }
 
-/** 各模式共用的只读工具策略：直接取自采集器声明的 prompt 指南。 */
-export function toolPolicyGuide(): string {
-  return COLLECTORS.map(collector => collector.describe()).filter(Boolean).join(' ');
+/** 工具说明按采集器聚合：每个采集器只描述自己的操作与边界；传入 resources 时仅保留当前环境需要的采集器。 */
+export function toolDescription(resources?: readonly Resource[]): string {
+  const list = activeCollectors(resources);
+  return `Collect bounded read-only evidence (all read-only calls in the same turn run concurrently). Inventory is pre-loaded in the first turn; call inventory only if you need to refresh. ${list.map(collector => collector.describeTool()).join(' ')}`;
+}
+
+/** 各模式共用的只读工具策略：直接取自采集器声明的 prompt 指南；传入 resources 时按当前环境裁剪。 */
+export function toolPolicyGuide(resources?: readonly Resource[]): string {
+  return activeCollectors(resources).map(collector => collector.describe()).filter(Boolean).join(' ');
 }

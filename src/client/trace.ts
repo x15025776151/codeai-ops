@@ -19,6 +19,7 @@ export const OPERATION_META: Record<EvidenceOperation, { label: string; category
   skill_read: { label: '读取排查手册', category: 'other', short: 'SKILL' },
   evidence_read: { label: '分页读取结果表', category: 'other', short: 'TABLE' },
   analyze: { label: '分析结构化数据', category: 'other', short: 'ANALYZE' },
+  script: { label: '执行只读批量脚本', category: 'other', short: 'SCRIPT' },
   host_status: { label: '读取主机状态', category: 'host', short: 'STATUS' },
   host_read: { label: '读取主机信息', category: 'host', short: 'HOST' },
   log_tail: { label: '读取日志', category: 'host', short: 'LOG' },

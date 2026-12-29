@@ -35,10 +35,13 @@ test('follow-up reconstructs prior conversation, full report and evidence for ei
   };
   const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
   assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit), 'completed');
-  assert.match(contexts[0]?.systemPrompt ?? '', /Start with inventory/);
+  assert.match(contexts[0]?.systemPrompt ?? '', /pre-loaded inventory/i);
+  assert.match(contexts[0]?.systemPrompt ?? '', /run concurrently/i);
+  assert.match(prompts[0], /Pre-loaded inventory/);
   assert.match(contexts[0]?.systemPrompt ?? '', /incident diagnostic assistant/i);
   assert.doesNotMatch(prompts[0], /incident diagnostic assistant/i);
   assert.equal(await diagnose(run, project, agent, secrets, new AbortController().signal, emit, '如何确认影响范围？', true), 'completed');
+  assert.doesNotMatch(prompts[1], /Pre-loaded inventory/);
   assert.equal(contexts[1]?.systemPrompt, contexts[0]?.systemPrompt);
   assert.match(prompts[1], /如何确认影响范围/);
   assert.match(prompts[1], /待确认影响范围/);
@@ -1019,4 +1022,86 @@ test('grounded findings keep their confidence and add no grounding gap', async (
   assert.ok(emitted?.type === 'report');
   assert.equal(emitted.report.findings[0].confidence, 'high');
   assert.ok(!emitted.report.gaps.some(gap => /缺少可引用证据/.test(gap)));
+});
+
+test('diagnose pre-loads inventory with repo layout on first turn and passes scoped toolDescription', async () => {
+  const repo = await mkdtemp(path.join(os.tmpdir(), 'ops-preload-inv-'));
+  try {
+    await mkdir(path.join(repo, 'src'), { recursive: true });
+    await writeFile(path.join(repo, 'src', 'index.ts'), 'export const ok = true;\n');
+    const scopedProject: Project = {
+      id: 'p-preload',
+      name: 'preload',
+      repositories: [{ id: 'r1', name: 'api', path: repo }],
+      resources: [{ id: 'db-1', kind: 'mysql', name: 'orders', environment: 'default', host: '127.0.0.1', port: 3306, username: 'ro', database: 'orders' }],
+    };
+    const run = createRun();
+    let capturedPrompt = '';
+    let capturedToolDesc = '';
+    let capturedSystem = '';
+    const agent: DiagnosticAgentPort = {
+      engine: 'test',
+      async run({ prompt, context }) {
+        capturedPrompt = prompt;
+        capturedToolDesc = context?.toolDescription ?? '';
+        capturedSystem = context?.systemPrompt ?? '';
+        return JSON.stringify(report);
+      },
+    };
+    const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
+    assert.equal(await diagnose(run, scopedProject, agent, secrets, new AbortController().signal, emit), 'completed');
+    assert.match(capturedPrompt, /Pre-loaded inventory/);
+    assert.match(capturedPrompt, /"orders"/);
+    assert.match(capturedPrompt, /"src\/"/);
+    assert.match(capturedToolDesc, /sql_query/);
+    assert.doesNotMatch(capturedToolDesc, /k8s_status/);
+    assert.match(capturedSystem, /For MySQL\/PostgreSQL/);
+    assert.doesNotMatch(capturedSystem, /For Kubernetes resources/);
+  } finally {
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
+test('diagnose script callback orchestrates repo reads, registers real evidenceIds, and grounds findings', async () => {
+  const repo = await mkdtemp(path.join(os.tmpdir(), 'ops-script-e2e-'));
+  try {
+    await mkdir(path.join(repo, 'src'), { recursive: true });
+    await writeFile(path.join(repo, 'src', 'a.ts'), 'export const a = "ALPHA";\n');
+    await writeFile(path.join(repo, 'src', 'b.ts'), 'export const b = "BETA";\n');
+    const execFileAsync = promisify(execFile);
+    await execFileAsync('git', ['init'], { cwd: repo });
+    await execFileAsync('git', ['add', '.'], { cwd: repo });
+    await execFileAsync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@example.com', 'commit', '-m', 'init'], { cwd: repo });
+    const scopedProject: Project = { id: 'p-script', name: 'script-proj', repositories: [{ id: 'r1', name: 'api', path: repo }], resources: [] };
+    const run = createRun();
+    const agent: DiagnosticAgentPort = {
+      engine: 'test',
+      async run({ script }) {
+        assert.ok(script, 'diagnose must supply script callback');
+        const out = await script({
+          purpose: 'read all ts files',
+          code: `
+            const listed = await collect({ operation: 'repo_files', argument: '*.ts' });
+            const files = JSON.parse(listed.excerpt).files;
+            const reads = await Promise.all(files.map(f => collect({ operation: 'repo_read', argument: f })));
+            return reads.map(r => ({ id: r.id, hasAlpha: r.excerpt.includes('ALPHA'), hasBeta: r.excerpt.includes('BETA') }));
+          `,
+        });
+        assert.match(out, /"hasAlpha":true/);
+        assert.match(out, /"hasBeta":true/);
+        const ids = [...out.matchAll(/"id":"([0-9a-f-]{36})"/g)].map(m => m[1]);
+        assert.equal(ids.length, 2);
+        return JSON.stringify({ ...report, findings: [{ title: '脚本采集命中', cause: '确认源码内容', confidence: 'high', evidenceIds: ids }], gaps: [] });
+      },
+    };
+    const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
+    assert.equal(await diagnose(run, scopedProject, agent, secrets, new AbortController().signal, emit), 'completed');
+    const reportEv = run.events.find(event => event.type === 'report');
+    assert.ok(reportEv?.type === 'report');
+    assert.equal(reportEv.report.findings[0].confidence, 'high');
+    assert.ok(run.events.some(event => event.type === 'tool_start' && event.operation === 'script'));
+    assert.ok(run.events.filter(event => event.type === 'evidence' && event.evidence.operation === 'repo_read').length === 2);
+  } finally {
+    await rm(repo, { recursive: true, force: true });
+  }
 });

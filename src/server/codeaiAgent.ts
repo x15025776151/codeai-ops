@@ -6,18 +6,22 @@ import { log } from './log.js';
 import { agentSystemPrompt } from './prompts.js';
 import { scenarioFor } from './scenarios.js';
 import { parseReportJson } from './reportJson.js';
-import { ANALYZE_INPUT_JSON_SCHEMA, TOOL_INPUT_JSON_SCHEMA, CONTEXT_WINDOW_TOKENS, reportOutputJsonSchemaFor, toolInput, type AnalyzeInput, type RunMode, type ToolInput } from '../shared/contracts.js';
+import { ANALYZE_INPUT_JSON_SCHEMA, SCRIPT_INPUT_JSON_SCHEMA, TOOL_INPUT_JSON_SCHEMA, CONTEXT_WINDOW_TOKENS, reportOutputJsonSchemaFor, scriptInput, toolInput, type AnalyzeInput, type RunMode, type ScriptInput, type ToolInput } from '../shared/contracts.js';
 import { toolDescription } from './collectors/index.js';
 import { describeAnalyzeTool } from './analysis.js';
+import { describeScriptTool } from './scriptTool.js';
 
 /** 运行时 0.7.0 `host/structuredOutput.ts` 的终止工具名（包入口没有导出这个常量）。 */
 const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
+/** CodeAI 引擎专用收尾指引：避免模型先输出长纯文本再触发 reportRepair 二次重写。 */
+const STRUCTURED_OUTPUT_DELIVERY_GUIDE = `When ready to deliver the final report, invoke the ${STRUCTURED_OUTPUT_TOOL} tool directly once with the complete report object matching its schema — do not write the report as plain text first.`;
 /** 模型只吐文本没收尾时，同会话续跑要求补交结构化报告。 */
 const reportRepairPrompt = (mode: RunMode) =>
   `你刚才没有调用 StructuredOutput 工具，只输出了文本。请立即调用 StructuredOutput 工具一次，按它的 input schema 提交完整的最终报告对象（${scenarioFor(mode).repairFields}），不要输出其他文本。`;
-/** 这些工具的失败已走各自上报路径（collect / analyze 回调、headlessRun 错误），不作为权限拒绝上报。 */
-const ALLOWED_TOOL_NAMES = new Set(['ops_collect', 'ops_analyze', STRUCTURED_OUTPUT_TOOL]);
+/** 这些工具的失败已走各自上报路径（collect / analyze / script 回调、headlessRun 错误），不作为权限拒绝上报。 */
+const ALLOWED_TOOL_NAMES = new Set(['ops_collect', 'ops_analyze', 'ops_script', STRUCTURED_OUTPUT_TOOL]);
 const ANALYZE_TOOL = 'ops_analyze';
+const SCRIPT_TOOL = 'ops_script';
 /** 报告格式修复最多追跑轮数，避免模型持续拒交结构化报告导致无限消耗 Token。 */
 const MAX_REPAIR_ROUNDS = 2;
 const CLOSE_WAIT_TIMEOUT_MS = 5_000;
@@ -69,20 +73,25 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
   private readonly collectors = new Map<string, (input: ToolInput) => Promise<string>>();
   /** 按会话 id 路由分析回调；未登记的会话调用 ops_analyze 返回错误而不是崩溃。 */
   private readonly analyzers = new Map<string, ((input: AnalyzeInput) => Promise<string>)>();
+  /** 按会话 id 路由受限只读批量脚本回调；未登记的会话返回错误而不是崩溃。 */
+  private readonly scripts = new Map<string, ((input: ScriptInput) => Promise<string>)>();
 
   constructor(home: string, settings: OpsModelSettings, model: ModelProviderResolver = opsModelResolver(settings)) {
     const defaults = createDefaultHostDeps({ home });
     this.host = new AgentHost({
       ...defaults,
       model,
-      tools: [{ tools: async () => [
+      tools: [{ tools: async ctx => [
         {
-          name: 'ops_collect', description: toolDescription(), inputSchema: TOOL_INPUT_JSON_SCHEMA, readOnly: true,
-          execute: async (input: Record<string, unknown>, ctx: { sessionId: string }) => {
+          name: 'ops_collect',
+          description: typeof ctx.extra.toolDescription === 'string' && ctx.extra.toolDescription.trim() ? ctx.extra.toolDescription : toolDescription(),
+          inputSchema: TOOL_INPUT_JSON_SCHEMA,
+          readOnly: true,
+          execute: async (input: Record<string, unknown>, toolCtx: { sessionId: string }) => {
             try {
               const parsed = toolInput.safeParse(input);
               if (!parsed.success) return { content: `Invalid tool input: ${parsed.error.issues.map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; ')}`, isError: true };
-              const collector = this.collectors.get(ctx.sessionId);
+              const collector = this.collectors.get(toolCtx.sessionId);
               if (!collector) return { content: 'Diagnostic collector unavailable', isError: true };
               return { content: await collector(parsed.data) };
             } catch (error) { return { content: `Collection failed: ${error instanceof Error ? error.message : 'unknown error'}`, isError: true }; }
@@ -90,11 +99,23 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
         },
         {
           name: ANALYZE_TOOL, description: describeAnalyzeTool(), inputSchema: ANALYZE_INPUT_JSON_SCHEMA, readOnly: true,
-          execute: async (input: Record<string, unknown>, ctx: { sessionId: string }) => {
-            const analyze = this.analyzers.get(ctx.sessionId);
+          execute: async (input: Record<string, unknown>, toolCtx: { sessionId: string }) => {
+            const analyze = this.analyzers.get(toolCtx.sessionId);
             if (!analyze) return { content: 'Analyze tool unavailable for this session', isError: true };
             try { return { content: await analyze(input as AnalyzeInput) }; }
             catch (error) { return { content: `Analysis failed: ${error instanceof Error ? error.message : 'unknown error'}`, isError: true }; }
+          },
+        },
+        {
+          name: SCRIPT_TOOL, description: describeScriptTool(), inputSchema: SCRIPT_INPUT_JSON_SCHEMA, readOnly: true,
+          execute: async (input: Record<string, unknown>, toolCtx: { sessionId: string }) => {
+            const script = this.scripts.get(toolCtx.sessionId);
+            if (!script) return { content: 'Script tool unavailable for this session', isError: true };
+            try {
+              const parsed = scriptInput.safeParse(input);
+              if (!parsed.success) return { content: `Invalid script input: ${parsed.error.issues.map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; ')}`, isError: true };
+              return { content: await script(parsed.data) };
+            } catch (error) { return { content: `Script failed: ${error instanceof Error ? error.message : 'unknown error'}`, isError: true }; }
           },
         },
       ] }],
@@ -106,14 +127,14 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       }],
       skills: { getSkill: async () => null },
       settings: { readAll: async () => ({ global: {}, project: {}, local: {} }) },
-      policy: { reasoning: 'medium' },
+      policy: { reasoning: 'medium', shrinkToolResultChars: 0 },
       sessionRoot: `${home}/sessions`,
       builtinGuards: false, replTool: false, monitorTool: false, codeMode: 'off', toolGuidance: false,
     });
   }
 
   async run(options: AgentRunOptions): Promise<string> {
-    const { prompt, collect, analyze, signal, cwd, context, callbacks } = options;
+    const { prompt, collect, analyze, script, signal, cwd, context, callbacks } = options;
     const { onText, onUsage, onDenied, onModelRetry } = callbacks ?? {};
     const sessions = new Set<string>();
     const stopSignal = new AbortController();
@@ -209,18 +230,27 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
     this.host.on('tool_retry', onToolRetry);
     this.host.on('close', onSessionClose);
     let activeSession: string | undefined;
-    const registerSession = (id: string) => { activeSession = id; sessions.add(id); this.collectors.set(id, collect); if (analyze) this.analyzers.set(id, analyze); };
+    const registerSession = (id: string) => {
+      activeSession = id; sessions.add(id);
+      this.collectors.set(id, collect);
+      if (analyze) this.analyzers.set(id, analyze);
+      if (script) this.scripts.set(id, script);
+    };
     const mode: RunMode = context?.mode ?? 'incident';
+    const baseSystemPrompt = context?.systemPrompt ?? agentSystemPrompt(mode);
+    const systemPrompt = `${baseSystemPrompt} ${STRUCTURED_OUTPUT_DELIVERY_GUIDE}`;
     const startSession = (nextPrompt: string) => this.host.headlessRun({
       prompt: nextPrompt, projectPath: cwd || process.cwd(), abortSignal: stopSignal.signal, onSessionId: registerSession, onText: text => { touch(); onText?.(text); },
       ...(activeSession ? { sessionId: activeSession } : {}),
-      allowedTools: ['ops_collect', ANALYZE_TOOL], readOnly: true,
+      allowedTools: ['ops_collect', ANALYZE_TOOL, ...(script ? [SCRIPT_TOOL] : [])], readOnly: true,
       // StructuredOutput 是运行时按 outputSchema 装配的交付通道，也走同一个工具闸：
       // 不放行的话模型永远交不回结构化报告，只会一直撞「工具不可用」。
-      toolGate: name => name === 'ops_collect' || name === ANALYZE_TOOL || name === STRUCTURED_OUTPUT_TOOL ? { behavior: 'allow' } : { behavior: 'deny', message: 'Only the read-only diagnostic tools are available' },
-      policy: { reasoning: 'medium', readOnly: true },
+      toolGate: name => name === 'ops_collect' || name === ANALYZE_TOOL || (script && name === SCRIPT_TOOL) || name === STRUCTURED_OUTPUT_TOOL ? { behavior: 'allow' } : { behavior: 'deny', message: 'Only the read-only diagnostic tools are available' },
+      // 关闭历史 tool_result 微压缩（ops_collect 已有严格字节预算，窗口溢出由 preSendCompact 兜底），避免每 3 轮改写历史消息击穿 KV Cache。
+      policy: { reasoning: 'medium', readOnly: true, shrinkToolResultChars: 0 },
+      ...(context?.toolDescription ? { extra: { toolDescription: context.toolDescription } } : {}),
       outputSchema: reportOutputJsonSchemaFor(mode),
-      systemPrompt: context?.systemPrompt ?? agentSystemPrompt(mode),
+      systemPrompt,
     });
     try {
       let rounds = 0;
@@ -255,7 +285,7 @@ export class CodeAIDiagnosticAgent implements DiagnosticAgentPort {
       this.host.off('tool_retry', onToolRetry);
       this.host.off('close', onSessionClose);
       const created = [...sessions];
-      for (const id of created) { this.collectors.delete(id); this.analyzers.delete(id); }
+      for (const id of created) { this.collectors.delete(id); this.analyzers.delete(id); this.scripts.delete(id); }
       await Promise.all(created.map(id => this.host.dispose(id).catch(() => undefined)));
     }
   }

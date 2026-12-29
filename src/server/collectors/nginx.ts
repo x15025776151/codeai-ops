@@ -9,7 +9,7 @@ import {
   shellQuote,
 } from '../logGuard.js';
 import { nginxSshHost, type NginxResource } from '../nginxConnection.js';
-import { openSsh, readCommand, SSH_COLLECTION_TIMEOUT_MS } from './connection.js';
+import { leaseSsh, readCommand, SSH_COLLECTION_TIMEOUT_MS } from './connection.js';
 import type { Collector } from './types.js';
 
 const PATTERN = /^[A-Za-z0-9][A-Za-z0-9 _.:/@,%+-]{0,199}$/;
@@ -83,8 +83,8 @@ export const nginxCollector: Collector = {
     if (!resource || resource.kind !== 'nginx') throw new Error('Resource does not belong to this project');
     const command = buildNginxCommand(resource, input.operation, input.argument);
     const signal = AbortSignal.any([parent, AbortSignal.timeout(SSH_COLLECTION_TIMEOUT_MS)]);
-    const ssh = await openSsh(nginxSshHost(resource), await secrets.get(resource.id), signal);
-    try { return await readCommand(ssh, command, signal); }
-    finally { ssh.destroy(); }
+    const lease = await leaseSsh(nginxSshHost(resource), await secrets.get(resource.id), signal);
+    try { return await readCommand(lease.client, command, signal); }
+    finally { lease.release(); }
   },
 };

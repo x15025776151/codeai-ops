@@ -3,6 +3,7 @@ import { mkdir, realpath, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { gitAtLeast, resolveCommit, runGit } from './repository.js';
+import { currentRunScope } from './runScope.js';
 
 const pending = new Map<string, Promise<string>>();
 let worktreeBaseDir = () => path.join(os.tmpdir(), 'codeai-ops-worktrees');
@@ -48,6 +49,15 @@ export async function existingWorktreeForCommit(root: string, commit: string, si
 
 /** 为仓库的指定 commit 创建（或复用）只读 detached worktree，返回目录路径；不触碰用户工作区。 */
 export async function worktreeForCommit(root: string, commit: string, signal?: AbortSignal, directory?: string): Promise<string> {
+  const scope = !directory ? currentRunScope() : undefined;
+  if (scope) {
+    signal?.throwIfAborted();
+    return scope.getWorktreeDir(root, commit, () => resolveWorktreeDir(root, commit, scope.signal, directory));
+  }
+  return resolveWorktreeDir(root, commit, signal, directory);
+}
+
+async function resolveWorktreeDir(root: string, commit: string, signal?: AbortSignal, directory?: string): Promise<string> {
   const full = await resolveCommit(root, commit, signal);
   const base = directory ?? worktreeBaseDir();
   const dir = path.join(base, repositoryHash(root), full);

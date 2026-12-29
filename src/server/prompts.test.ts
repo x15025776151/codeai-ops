@@ -166,3 +166,34 @@ test('project knowledge facts and troubleshooting skills carry separate boundary
   assert.match(prompt, /distinct from project knowledge facts/);
   assert.ok(prompt.indexOf('always-on background facts') < prompt.indexOf('Available troubleshooting skills'));
 });
+
+test('system prompt and tool description prune unused collectors when scoped resources are provided', () => {
+  const repoOnlySystem = agentSystemPrompt('incident', []);
+  assert.match(repoOnlySystem, /repo_search/);
+  assert.match(repoOnlySystem, /run concurrently/i);
+  assert.doesNotMatch(repoOnlySystem, /For Kubernetes resources/);
+  assert.doesNotMatch(repoOnlySystem, /For Redis/);
+  assert.doesNotMatch(repoOnlySystem, /For MySQL\/PostgreSQL/);
+
+  const repoOnlyTools = toolDescription([]);
+  assert.match(repoOnlyTools, /repo_read/);
+  assert.doesNotMatch(repoOnlyTools, /k8s_status/);
+  assert.doesNotMatch(repoOnlyTools, /sql_query/);
+
+  const mysqlOnly = [{ id: 'db-1', kind: 'mysql' as const, name: 'orders-db', environment: 'prod', host: '10.0.0.2', port: 3306, username: 'ro', database: 'orders' }];
+  const mysqlSystem = agentSystemPrompt('incident', mysqlOnly);
+  const mysqlTools = toolDescription(mysqlOnly);
+  assert.match(mysqlSystem, /For MySQL\/PostgreSQL/);
+  assert.doesNotMatch(mysqlSystem, /For Kubernetes resources/);
+  assert.match(mysqlTools, /sql_query/);
+  assert.doesNotMatch(mysqlTools, /k8s_status/);
+});
+
+test('initialInventory is injected on first turn only and not duplicated in follow-ups', () => {
+  const snapshot = JSON.stringify({ resources: [{ id: 'r1', kind: 'mysql', name: 'db' }], repositories: [] });
+  const first = buildPrompt({ ...base, mode: 'incident', initialInventory: snapshot });
+  assert.match(first, /Pre-loaded inventory/);
+  assert.match(first, /"orders-db"|"db"/);
+  const followup = buildPrompt({ ...base, mode: 'incident', isFollowup: true, initialInventory: snapshot });
+  assert.doesNotMatch(followup, /Pre-loaded inventory/);
+});

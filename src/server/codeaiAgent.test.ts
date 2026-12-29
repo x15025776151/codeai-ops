@@ -376,3 +376,73 @@ test('codeai engine passes mode-specific StructuredOutput schema for general and
   assert.equal('changeDrafts' in dataProps, false);
   assert.equal('nextSteps' in dataProps, true);
 });
+
+test('codeai engine preserves historical tool_result (>4KB) for KV cache, injects StructuredOutput guidance, and forwards scoped toolDescription', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'ops-codeai-cache-'));
+  const bigPayload = 'A'.repeat(6000);
+  const seenRequests: LlmRequest[] = [];
+  let turn = 0;
+  const provider: ModelProvider = {
+    api: 'faux',
+    async *stream(req) {
+      seenRequests.push(structuredClone(req));
+      turn += 1;
+      yield { type: 'message_start', id: `m-${turn}`, model: req.model };
+      if (turn <= 5) {
+        yield { type: 'tool_use_start', index: 0, id: `c-${turn}`, name: 'ops_collect' };
+        yield { type: 'tool_input_delta', index: 0, partialJson: JSON.stringify({ operation: 'inventory' }) };
+        yield { type: 'block_stop', index: 0 };
+        yield { type: 'message_stop', stopReason: 'tool_use', usage: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 } };
+      } else {
+        yield { type: 'tool_use_start', index: 0, id: 'so', name: 'StructuredOutput' };
+        yield { type: 'tool_input_delta', index: 0, partialJson: JSON.stringify(report) };
+        yield { type: 'block_stop', index: 0 };
+        yield { type: 'message_stop', stopReason: 'tool_use', usage: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 } };
+      }
+    },
+  };
+  try {
+    const agent = new CodeAIDiagnosticAgent(home, unusedSettings, {
+      async resolve() { return { ref: { provider, model: 'test-model', contextWindow: 200_000, maxOutputTokens: 32_000 }, tier: null, compactThreshold: 0.95 }; },
+    });
+    const customDesc = 'SCOPED_COLLECT_DESCRIPTION_ONLY_MYSQL';
+    await agent.run({
+      prompt: '检查故障',
+      collect: async () => bigPayload,
+      signal: new AbortController().signal,
+      cwd: home,
+      context: { mode: 'incident', systemPrompt: 'BASE_SYSTEM_PROMPT', toolDescription: customDesc },
+    });
+    assert.equal(seenRequests.length, 6);
+    assert.match(seenRequests[0].system, /BASE_SYSTEM_PROMPT/);
+    assert.match(seenRequests[0].system, /invoke the StructuredOutput tool directly/i);
+    assert.equal(seenRequests[0].tools.find(t => t.name === 'ops_collect')?.description, customDesc);
+    // 第 6 轮（超过默认 keepRecentMessages=6）里第 1 次 tool_result 的 6000 字符必须保持原样未被微压缩改写
+    const lastMessages = seenRequests[5].messages;
+    const firstToolResultMsg = lastMessages.find(m => m.role === 'user' && Array.isArray(m.content) && m.content.some(b => b.type === 'tool_result'));
+    assert.ok(firstToolResultMsg && Array.isArray(firstToolResultMsg.content));
+    const firstBlock = firstToolResultMsg.content.find(b => b.type === 'tool_result');
+    assert.ok(firstBlock && firstBlock.type === 'tool_result');
+    assert.equal(firstBlock.content, bigPayload);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('codeai engine routes ops_script to the session script callback when provided', async () => {
+  const seen: string[] = [];
+  await withAgent([
+    { toolCalls: [{ name: 'ops_script', input: { purpose: 'batch', code: 'return 42;' } }] },
+    { toolCalls: [{ name: 'StructuredOutput', input: report }] },
+  ], async (agent, home) => {
+    const result = await agent.run({
+      prompt: '检查代码',
+      collect: async () => '',
+      script: async input => { seen.push(input.code); return 'result:\n42'; },
+      signal: new AbortController().signal,
+      cwd: home,
+    });
+    assert.deepEqual(seen, ['return 42;']);
+    assert.deepEqual(JSON.parse(result), report);
+  });
+});

@@ -698,6 +698,7 @@ const zh = {
       opSkillRead: '读取排查手册',
       opEvidenceRead: '分页读取结果表',
       opAnalyze: '分析结构化数据',
+      opScript: '执行只读批量脚本',
       opHostStatus: '读取主机状态',
       opHostRead: '读取主机信息',
       opLogTail: '读取日志',
