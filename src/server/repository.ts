@@ -83,15 +83,43 @@ export async function resolveRepositoryCommits(root: string, commits: Record<str
   }
   return Object.keys(resolved).length ? resolved : undefined;
 }
-const allowed = /(?:\.(?:[cm]?[jt]sx?|py|go|java|rb|rs|php|cs|xml|ya?ml|toml|json|md|properties|conf|service|sql|txt|mod|gradle|csproj)|(?:^|\/)(?:Dockerfile|Makefile))$/i;
+const SOURCE_EXTENSIONS = new Set([
+  // JavaScript / TypeScript / Web
+  'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts',
+  'vue', 'svelte', 'astro', 'html', 'htm', 'css', 'scss', 'sass', 'less', 'styl',
+  // JVM / Backend / Systems / Scripting
+  'java', 'kt', 'kts', 'scala', 'sc', 'groovy', 'gvy', 'clj', 'cljs', 'cljc', 'edn', 'sbt', 'gradle',
+  'go', 'mod', 'rs', 'py', 'pyi', 'pyx', 'rb', 'rake', 'php', 'phtml', 'cs', 'csx', 'fs', 'fsx', 'vb', 'razor', 'cshtml',
+  'c', 'h', 'cc', 'cpp', 'cxx', 'hpp', 'hh', 'hxx', 'm', 'mm', 'swift', 'dart', 'ex', 'exs', 'erl', 'hrl', 'pl', 'pm', 'r', 'zig',
+  'lua', 'sh', 'bash', 'zsh', 'ksh', 'fish', 'bat', 'cmd', 'ps1', 'psm1', 'awk', 'sed',
+  // Config / Infra / Build / Systemd
+  'xml', 'yml', 'yaml', 'toml', 'json', 'jsonc', 'json5', 'hocon',
+  'properties', 'conf', 'cfg', 'ini', 'cnf', 'nginx', 'vcl', 'haproxy', 'rules',
+  'service', 'socket', 'timer', 'mount', 'target',
+  'tf', 'hcl', 'nomad', 'cue', 'nix',
+  'csproj', 'fsproj', 'vbproj', 'sln', 'props', 'targets', 'mk', 'cmake', 'bzl', 'bazel', 'star', 'dockerfile', 'gemspec', 'podspec', 'pom', 'plist', 'factories', 'imports',
+  // Data / Schema / IDL / Templates / Docs
+  'sql', 'cql', 'hql', 'cypher', 'prisma',
+  'proto', 'thrift', 'graphql', 'gql', 'graphqls', 'avsc', 'avdl', 'fbs', 'xsd', 'wsdl', 'xsl', 'xslt', 'rego', 'jq',
+  'ftl', 'vm', 'jsp', 'jspx', 'ejs', 'hbs', 'mustache', 'tmpl', 'tpl', 'gotmpl', 'j2', 'jinja', 'jinja2', 'erb', 'twig', 'njk', 'pug',
+  'md', 'mdx', 'txt', 'rst', 'adoc', 'asciidoc',
+]);
+const SPECIAL_SOURCE_NAME = /^(?:(?:Dockerfile|Containerfile|Makefile|Jenkinsfile)(?:\.[a-z0-9_-]+)?|GNUmakefile|Vagrantfile|Procfile|Caddyfile|Gemfile|Rakefile|Justfile|Brewfile|Tiltfile|Earthfile|BUILD|WORKSPACE|CODEOWNERS)$/i;
 const sensitive = /(?:^|\/)(?:\.[^/]+|node_modules|vendor)(?:\/|$)|(?:secret|credential|passwd|private.?key|lock\.json)/i;
 const SECRET_PART = /(?:password|passwd|secret|credential|private.?key|\.env)/i;
+function isAllowedSourcePath(file: string): boolean {
+  const base = file.slice(file.lastIndexOf('/') + 1);
+  if (SPECIAL_SOURCE_NAME.test(base)) return true;
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot === base.length - 1) return false;
+  return SOURCE_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
+}
 /** 返回路径不可读的原因；可读时返回 undefined。 */
 export function sourceIssue(file: string): string | undefined {
   if (file.includes('\\')) return '路径不能包含反斜杠';
   if (file.startsWith('/') || /^[a-zA-Z]:/.test(file)) return '必须是仓库根目录下的相对路径';
   if (file.split('/').some(part => part === '..' || part === '' || part === '.')) return '不能包含 .. 或空路径段';
-  if (!allowed.test(file)) return '文件扩展名不在可读取源码白名单内';
+  if (!isAllowedSourcePath(file)) return '文件扩展名不在可读取源码白名单内';
   if (sensitive.test(file) || file.split('/').some(part => SECRET_PART.test(part))) return '命中敏感路径规则';
   return undefined;
 }
@@ -257,18 +285,48 @@ export async function diffSource(root: string, productionCommit: string, signal:
   });
   return truncateText(`${stat}\n\n${filterGitPatch(diff)}`, DIFF_LIMIT);
 }
-function visibleEntries(entries: Dirent[]) {
-  // 目录列举的可见性规则：跳过符号链接、隐藏项、依赖与 vendor、敏感名；目录排在文件前。
+/** 获取被 .gitignore 忽略的目录/文件路径集合（兼容 git 1.8.3.1）；非 Git 目录时降级为空集合。 */
+async function gitIgnoredPaths(root: string, signal: AbortSignal): Promise<Set<string>> {
+  try {
+    const out = await git(root, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], signal, { timeout: 3000, maxBuffer: 4 * 1024 * 1024 });
+    return new Set(out.split('\0').filter(Boolean));
+  } catch {
+    signal.throwIfAborted();
+    return new Set();
+  }
+}
+
+function isGitIgnored(relativePath: string, isDir: boolean, ignored: Set<string>): boolean {
+  if (!ignored.size) return false;
+  if (isDir ? ignored.has(`${relativePath}/`) : ignored.has(relativePath)) return true;
+  let cursor = relativePath.indexOf('/');
+  while (cursor !== -1) {
+    if (ignored.has(`${relativePath.slice(0, cursor)}/`)) return true;
+    cursor = relativePath.indexOf('/', cursor + 1);
+  }
+  return false;
+}
+
+function visibleEntries(entries: Dirent[], dirRel: string, ignored: Set<string>) {
+  // 目录列举的可见性规则：跳过符号链接、隐藏项、依赖与 vendor、敏感名、.gitignore 忽略项与不可读非源码文件；目录排在文件前。
   return entries
-    .filter(entry => !entry.isSymbolicLink() && !entry.name.startsWith('.') && entry.name !== 'node_modules' && entry.name !== 'vendor' && !SECRET_PART.test(entry.name))
+    .filter(entry => {
+      if (entry.isSymbolicLink() || entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'vendor' || SECRET_PART.test(entry.name)) return false;
+      const isDir = entry.isDirectory();
+      if (!isDir && !entry.isFile()) return false;
+      const relPath = dirRel ? `${dirRel}/${entry.name}` : entry.name;
+      if (isGitIgnored(relPath, isDir, ignored)) return false;
+      if (!isDir && !isSource(relPath)) return false;
+      return true;
+    })
     .sort((a, b) => (Number(b.isDirectory()) - Number(a.isDirectory())) || a.name.localeCompare(b.name));
 }
 
 type ListTreeNode = { name: string; type: 'dir' | 'file'; children?: ListTreeNode[]; truncated?: boolean };
 
 /** 递归展开目录树：每层 capped at LIST_LIMIT，全局节点预算在 budget.left 里扣减。 */
-async function listTree(resolved: string, depth: number, budget: { left: number }): Promise<{ entries: ListTreeNode[]; truncated: boolean }> {
-  const visible = visibleEntries(await readdir(resolved, { withFileTypes: true }));
+async function listTree(resolved: string, dirRel: string, depth: number, budget: { left: number }, ignored: Set<string>): Promise<{ entries: ListTreeNode[]; truncated: boolean }> {
+  const visible = visibleEntries(await readdir(resolved, { withFileTypes: true }), dirRel, ignored);
   let truncated = visible.length > LIST_LIMIT;
   const nodes: ListTreeNode[] = [];
   for (const entry of visible.slice(0, LIST_LIMIT)) {
@@ -276,7 +334,8 @@ async function listTree(resolved: string, depth: number, budget: { left: number 
     budget.left--;
     const isDir = entry.isDirectory();
     if (isDir && depth > 1) {
-      const children = await listTree(path.join(resolved, entry.name), depth - 1, budget);
+      const childRel = dirRel ? `${dirRel}/${entry.name}` : entry.name;
+      const children = await listTree(path.join(resolved, entry.name), childRel, depth - 1, budget, ignored);
       nodes.push({ name: `${entry.name}/`, type: 'dir', children: children.entries, ...(children.truncated ? { truncated: true } : {}) });
     } else {
       nodes.push({ name: isDir ? `${entry.name}/` : entry.name, type: isDir ? 'dir' : 'file' });
@@ -299,12 +358,13 @@ export async function listSource(root: string, argument: string, signal: AbortSi
   if (path.relative(canonicalRoot, resolved).split(path.sep).join('/') !== relative) throw new Error('目录不在仓库读取范围内');
   if (!(await lstat(resolved)).isDirectory()) throw new Error(`不是目录: ${relative}`);
   const depth = Math.min(LIST_DEPTH_MAX, Math.max(1, Math.trunc(options.depth ?? 1)));
+  const ignored = await gitIgnoredPaths(canonicalRoot, signal);
   if (depth === 1) {
-    const visible = visibleEntries(await readdir(resolved, { withFileTypes: true }));
+    const visible = visibleEntries(await readdir(resolved, { withFileTypes: true }), relative, ignored);
     const names = visible.map(entry => entry.isDirectory() ? `${entry.name}/` : entry.name);
     return JSON.stringify({ path: relative || '.', total: names.length, truncated: names.length > LIST_LIMIT, entries: names.slice(0, LIST_LIMIT) });
   }
-  const tree = await listTree(resolved, depth, { left: LIST_TOTAL_LIMIT });
+  const tree = await listTree(resolved, relative, depth, { left: LIST_TOTAL_LIMIT }, ignored);
   return JSON.stringify({
     path: relative || '.', depth, total: tree.entries.length, truncated: tree.truncated, entries: tree.entries,
     ...(tree.truncated ? { note: 'Output truncated; use listDepth 1 on a subdirectory or repo_search to narrow.' } : {}),

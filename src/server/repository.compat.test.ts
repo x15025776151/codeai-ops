@@ -69,6 +69,26 @@ test('searchSource works with git 1.8.3.1 (JS glob filter and untracked scan)', 
   });
 });
 
+test('listSource filters gitignored build directories and unreadable files with git 1.8.3.1', { skip: process.platform === 'win32' }, async () => {
+  await withOldGitShim(async tmp => {
+    const repo = path.join(tmp, 'repo');
+    await mkdir(path.join(repo, 'src', 'main', 'resources'), { recursive: true });
+    await mkdir(path.join(repo, 'target', 'classes'), { recursive: true });
+    await writeFile(path.join(repo, '.gitignore'), 'target/\n');
+    await writeFile(path.join(repo, 'src', 'main', 'resources', 'seckill.lua'), 'return 1\n');
+    await writeFile(path.join(repo, 'src', 'main', 'resources', 'logo.png'), 'png');
+    await writeFile(path.join(repo, 'target', 'classes', 'seckill.lua'), 'return 0\n');
+    await exec('git', ['init', '-q'], { cwd: repo });
+    await exec('git', ['add', '.gitignore', 'src/main/resources/seckill.lua', 'src/main/resources/logo.png'], { cwd: repo });
+    const { listSource } = await import('./repository.js');
+    const signal = new AbortController().signal;
+    const rootListing = JSON.parse(await listSource(repo, '', signal)) as { entries: string[] };
+    assert.deepEqual(rootListing.entries, ['src/']);
+    const resources = JSON.parse(await listSource(repo, 'src/main/resources', signal)) as { entries: string[] };
+    assert.deepEqual(resources.entries, ['seckill.lua']);
+  });
+});
+
 test('worktreeForCommit falls back to shared clone with git 1.8.3.1', { skip: process.platform === 'win32' }, async () => {
   await withOldGitShim(async tmp => {
     const repo = path.join(tmp, 'repo');

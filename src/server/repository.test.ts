@@ -16,8 +16,18 @@ const git = (cwd: string, ...args: string[]) => new Promise<void>((resolve, reje
 const gitOut = async (cwd: string, ...args: string[]) => (await promisify(execFile)('git', ['-C', cwd, ...args])).stdout.trim();
 
 test('repository evidence paths are limited to tracked project sources', () => {
-  for (const path of ['../.env', '.env', 'config/passwords.yml', 'node_modules/pkg/a.js', 'vendor/key.pem', 'src/../../etc/passwd', 'src\\main.ts']) assert.equal(isSource(path), false, path);
-  for (const path of ['src/main.ts', 'src/config/example.yml', 'pom.xml', 'compose.yaml', 'docs/runbook.md']) assert.equal(isSource(path), true, path);
+  for (const file of [
+    '../.env', '.env', 'config/passwords.yml', 'node_modules/pkg/a.js', 'vendor/key.pem',
+    'src/../../etc/passwd', 'src\\main.ts', 'certs/server.pem', 'certs/client.key',
+    'infra/prod.tfvars', 'infra/terraform.tfstate', 'target/classes/App.class',
+    'target/app.jar', 'src/logo.png', 'package-lock.json', 'config/secret.lua', 'deploy/Dockerfile.secret',
+  ]) assert.equal(isSource(file), false, file);
+  for (const file of [
+    'src/main.ts', 'src/config/example.yml', 'pom.xml', 'compose.yaml', 'docs/runbook.md',
+    'src/main/resources/seckill.lua', 'scripts/start.sh', 'src/App.kt', 'build.gradle.kts',
+    'etc/mysql/my.cnf', 'proto/order.proto', 'web/App.vue', 'infra/main.tf',
+    'deploy/Dockerfile.prod', 'Jenkinsfile', 'META-INF/spring.factories',
+  ]) assert.equal(isSource(file), true, file);
 });
 
 test('repository evidence reads file contents and finds source snippets', async () => {
@@ -356,5 +366,48 @@ test('findFiles caps output at 200 files and reports truncation', async () => {
     assert.equal(result.truncated, true);
     assert.equal(result.files.length, 200);
     assert.match(result.note ?? '', /200/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('repository tools support lua scripts and skip gitignored build outputs and unreadable files in listings', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-repo-maven-lua-'));
+  try {
+    await mkdir(path.join(root, 'src', 'main', 'resources'), { recursive: true });
+    await mkdir(path.join(root, 'target', 'classes'), { recursive: true });
+    await writeFile(path.join(root, '.gitignore'), 'target/\n*.class\n');
+    await writeFile(path.join(root, 'pom.xml'), '<project/>\n');
+    await writeFile(path.join(root, 'package-lock.json'), '{}\n');
+    await writeFile(path.join(root, 'src', 'main', 'resources', 'seckill.lua'), "local stock = tonumber(redis.call('get', KEYS[1]))\nreturn stock\n");
+    await writeFile(path.join(root, 'src', 'main', 'resources', 'logo.png'), 'not-source');
+    await writeFile(path.join(root, 'target', 'classes', 'seckill.lua'), 'stale copy\n');
+    await writeFile(path.join(root, 'target', 'classes', 'App.class'), 'bytecode');
+    await git(root, 'init');
+    await git(root, 'add', '.gitignore', 'pom.xml', 'package-lock.json', 'src/main/resources/seckill.lua', 'src/main/resources/logo.png');
+    await git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
+    const signal = new AbortController().signal;
+
+    const layout = await repoLayout(root, signal);
+    assert.deepEqual(layout.top, ['src/', 'pom.xml']);
+
+    const tree = JSON.parse(await listSource(root, '', signal, { depth: 3 })) as { entries: Array<{ name: string; children?: unknown[] }> };
+    assert.deepEqual(tree.entries.map(entry => entry.name), ['src/', 'pom.xml']);
+
+    const resources = JSON.parse(await listSource(root, 'src/main/resources', signal)) as { entries: string[] };
+    assert.deepEqual(resources.entries, ['seckill.lua']);
+
+    const ignoredTarget = JSON.parse(await listSource(root, 'target', signal)) as { entries: string[] };
+    assert.deepEqual(ignoredTarget.entries, []);
+
+    const ignoredClasses = JSON.parse(await listSource(root, 'target/classes', signal)) as { entries: string[] };
+    assert.deepEqual(ignoredClasses.entries, []);
+
+    const files = JSON.parse(await findFiles(root, '*seckill*', signal)) as { files: string[] };
+    assert.deepEqual(files.files, ['src/main/resources/seckill.lua']);
+
+    const search = await searchSource(root, 'redis.call', signal);
+    assert.match(search, /src\/main\/resources\/seckill\.lua:1:/);
+
+    const content = await readSource(root, 'src/main/resources/seckill.lua', signal);
+    assert.match(content, /redis\.call\('get', KEYS\[1\]\)/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
