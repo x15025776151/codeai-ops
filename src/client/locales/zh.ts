@@ -324,6 +324,8 @@ const zh = {
       skills: '排查手册',
       skillsBuiltinHint: '内置通用排查手册由产品提供（诊断时只注入目录，命中后才按需读取正文）；同名项目排查手册会覆盖内置手册。项目知识写“常驻事实/背景”，排查手册写“遇到某类问题时的操作步骤”。',
       skillsEmpty: '未添加项目排查手册',
+      skillsBuiltin: '内置通用排查手册',
+      skillOverridden: '已被同名项目手册覆盖',
       skillAdd: '新增手册',
       skillName: '手册名称',
       skillNamePlaceholder: '如 newapi-vllm-troubleshoot（小写字母、数字、连字符）',

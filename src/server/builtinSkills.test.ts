@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SKILL_CONTENT_MAX, SKILL_DESCRIPTION_MAX, SKILL_NAME_MAX, TOOL_OPERATIONS } from '../shared/contracts.js';
-import { BUILTIN_SKILLS } from './builtinSkills.js';
+import { BUILTIN_SKILLS } from '../shared/builtinSkills.js';
 
 test('builtin skills have unique ids and names and valid field lengths', () => {
   assert.equal(BUILTIN_SKILLS.length, 8);

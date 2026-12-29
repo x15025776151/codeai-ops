@@ -324,6 +324,8 @@ const en = {
       skills: 'Troubleshooting skills',
       skillsBuiltinHint: 'Built-in general troubleshooting skills are provided by the product (diagnosis injects only the catalog and loads a skill body on demand); a project skill with the same name overrides the built-in one. Project knowledge holds always-on facts/background; troubleshooting skills hold the steps to take for a class of problem.',
       skillsEmpty: 'No project skills added',
+      skillsBuiltin: 'Built-in troubleshooting skills',
+      skillOverridden: 'Overridden by a same-name project skill',
       skillAdd: 'Add skill',
       skillName: 'Skill name',
       skillNamePlaceholder: 'e.g. newapi-vllm-troubleshoot (lowercase letters, digits, hyphens)',

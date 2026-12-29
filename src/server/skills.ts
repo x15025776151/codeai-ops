@@ -1,5 +1,5 @@
 import type { Project } from '../shared/contracts.js';
-import { BUILTIN_SKILLS } from './builtinSkills.js';
+import { BUILTIN_SKILLS } from '../shared/builtinSkills.js';
 
 export type SkillSummary = { id: string; name: string; description: string; source: 'builtin' | 'project' };
 

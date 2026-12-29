@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { SKILL_CONTENT_MAX, SKILL_DESCRIPTION_MAX, SKILL_NAME_MAX, SKILLS_MAX } from '../../shared/contracts.js';
+import { BUILTIN_SKILLS } from '../../shared/builtinSkills.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnDanger, btnPrimary, btnSecondary, input, label, textarea } from '../styles.js';
 
@@ -113,6 +114,30 @@ export function ProjectSkillsEditor({ ops }: { ops: OpsState }) {
           </div>
         </form>
       )}
+      <div className="mt-3 rounded-lg border border-slate-100 p-3 dark:border-slate-700/40">
+        <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">{t('ops.repositories.skillsBuiltin')}</span>
+        <div className="mt-2 space-y-2">
+          {BUILTIN_SKILLS.map(skill => {
+            const overridden = editor.skills.some(item => item.name.trim().toLowerCase() === skill.name.toLowerCase());
+            return (
+              <details key={skill.id} className="rounded-lg border border-slate-100 p-2 dark:border-slate-700/40">
+                <summary className="flex cursor-pointer items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <b className="block truncate font-mono text-xs font-semibold text-slate-700 dark:text-slate-200">{skill.name}</b>
+                    <p className="mt-0.5 break-words text-[11px] text-slate-500 dark:text-slate-400">{skill.description}</p>
+                  </div>
+                  {overridden && (
+                    <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium text-slate-500 dark:bg-obsidian-700 dark:text-slate-400">
+                      {t('ops.repositories.skillOverridden')}
+                    </span>
+                  )}
+                </summary>
+                <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">{skill.content}</pre>
+              </details>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
