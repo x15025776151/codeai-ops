@@ -1,3 +1,9 @@
+## 项目上下文与文档入口
+
+- **通用项目导航**：`AGENTS.md`（技术栈、命令速查、领域术语、ESM/ESLint 约定与高频坑位）。
+- **架构唯一真源**：`ARCHITECTURE.md`（分层依赖矩阵、扩展点清单、反模式红线与 `arch-guard` 规则）。
+- **按层渐进指引**：改动对应目录前按需阅读 `src/server/AGENTS.md`、`src/client/AGENTS.md`、`test-environment/AGENTS.md`。
+
 ## 编码行为准则（强制遵守）
 
 > 本节用于减少 LLM 在编码过程中的常见失误。**这些规则倾向于谨慎而非速度**；对于明显简单的任务可用判断力放宽，但凡是非平凡改动均必须遵守。
@@ -62,6 +68,7 @@
 ## 架构护栏（强制）
 
 - 任何改动前先读 `ARCHITECTURE.md`；跨层改动或新增扩展点必须按对应「扩展点清单」执行。
+- `.claude/settings.json` 已配置 PostToolUse hooks：编辑文件后自动运行 `node scripts/arch-guard.mjs --quick` 与 `node --import tsx scripts/eval-suggest.ts --hook`。
 - 开发迭代中：按需运行轻量校验（如 `pnpm arch:guard` 或针对改动的单文件测试 `node --import tsx --test src/server/prompts.test.ts`），不强制每步跑全量校验。
 - 提交 / 交付前：不再强制本地运行 `pnpm verify`（耗时约 72s），由 CI 完整校验兜底；本地按需运行 `pnpm verify:quick` 或受影响测试即可。
 - CI（`.github/workflows/verify.yml`）继续运行完整 `pnpm verify`。
