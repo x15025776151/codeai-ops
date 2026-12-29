@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { PROJECT_KNOWLEDGE_MAX, projectInput, projectKnowledgeInput, repositoryInput, repositoryUpdateInput, resourceDuplicateInput, resourceRequest, resourceToggleInput, resourceUpdateRequest, resourceValidationRequest, sshFingerprintInput, type Resource } from '../../shared/contracts.js';
-import { publicResource, readSshHostFingerprint, validateResource } from '../connectors.js';
+import { PROJECT_KNOWLEDGE_MAX, projectInput, projectKnowledgeInput, repositoryInput, repositoryUpdateInput, resourceDuplicateInput, resourceRequest, resourceToggleInput, resourceUpdateRequest, resourceValidationRequest, sshFingerprintInput } from '../../shared/contracts.js';
+import { resourceBatchCheckInput } from '../../shared/resourceHealth.js';
+import { publicResource, readSshHostFingerprint } from '../connectors.js';
 import { log } from '../log.js';
 import { addProjectRepository, createProjectRecord, deleteProjectRecord, deleteProjectResource, publicProject, removeProjectRepository, toggleProjectResource, updateProjectKnowledge, updateProjectRepository, type ProjectServiceDeps } from '../projectService.js';
-import { assertJumpHostInProject, duplicateResource, saveResource } from '../resourceService.js';
+import { checkProjectResources, checkSavedResource, duplicateResource, saveResource, validateCandidateResource } from '../resourceService.js';
 import { readableError } from '../validationError.js';
 import type { RouteDeps } from './deps.js';
 
@@ -64,15 +65,31 @@ export function registerProjectRoutes(deps: RouteDeps) {
     const project = projects.get(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     try {
-      const { config, secret } = resourceValidationRequest.parse(req.body);
-      if ('via' in config) assertJumpHostInProject(project, config);
-      const candidate = { ...config, id: randomUUID() } as Resource;
-      const result = await validateResource(project, candidate, secret ?? '', secrets, AbortSignal.timeout(12_000));
+      const { config, secret, resourceId } = resourceValidationRequest.parse(req.body);
+      const result = await validateCandidateResource(project, config, secret, resourceId, secrets, AbortSignal.timeout(12_000));
       res.json({ data: result });
     } catch (error) {
       log('warn', 'resource.validate.failed', { phase: 'validate', kind: (req.body as { config?: { kind?: unknown } } | undefined)?.config?.kind, error: readableError(error, 'Resource connection validation failed') });
       res.status(422).json({ error: readableError(error, 'Resource connection validation failed') });
     }
+  });
+  app.post('/api/v1/projects/:id/resources/check', async (req, res) => {
+    const project = projects.get(req.params.id);
+    if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
+    if (deps.environment().isTestProject(project.id)) { res.status(403).json({ error: '测试环境请通过验证工具管理' }); return; }
+    const parsed = resourceBatchCheckInput.safeParse(req.body ?? {});
+    if (!parsed.success) { res.status(400).json({ error: '请提供有效的资源组参数' }); return; }
+    const results = await checkProjectResources(project, parsed.data.environment, secrets);
+    res.json({ data: results });
+  });
+  app.post('/api/v1/projects/:id/resources/:resourceId/check', async (req, res) => {
+    const project = projects.get(req.params.id);
+    if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
+    if (deps.environment().isTestProject(project.id)) { res.status(403).json({ error: '测试环境请通过验证工具管理' }); return; }
+    const resource = project.resources.find(item => item.id === req.params.resourceId);
+    if (!resource) { res.status(404).json({ error: 'Resource not found' }); return; }
+    const result = await checkSavedResource(project, resource, secrets, AbortSignal.timeout(12_000));
+    res.json({ data: result });
   });
   app.post('/api/v1/ssh/fingerprint', async (req, res) => {
     const parsed = sshFingerprintInput.safeParse({ host: typeof req.body?.host === 'string' ? req.body.host.trim() : req.body?.host, port: req.body?.port === undefined || req.body?.port === '' ? 22 : Number(req.body.port) });

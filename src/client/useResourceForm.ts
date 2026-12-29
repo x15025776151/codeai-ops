@@ -7,7 +7,7 @@ import { DOCKER_DEFAULT_SOCKET_PATH, RESOURCE_DEFAULT_PORTS, RESOURCE_FORM_DEFAU
 import { errorMessage } from './errorMessage.js';
 
 export type ApiRequest = <T>(url: string, init?: RequestInit) => Promise<T>;
-export type ResourceValidationKey = 'validating' | 'validating-edit' | 'fingerprint-progress' | 'fingerprint-done';
+export type ResourceValidationKey = 'validating' | 'validating-edit' | 'testing' | 'test-passed' | 'fingerprint-progress' | 'fingerprint-done';
 export type ResourceValidationStatus = { kind: 'status'; key: ResourceValidationKey } | { kind: 'error'; message: string } | null;
 
 function parseRedisSeeds(value: string) {
@@ -339,6 +339,21 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     } catch (reason) { const msg = errorMessage(reason); setError(msg); setResourceValidation({ kind: 'error', message: msg }); }
     finally { setBusy(false); }
   }
+  async function testResourceConnection() {
+    const targetProject = projects.find(item => item.id === environmentFormProject);
+    if (!targetProject) return;
+    setBusy(true); setError(''); setResourceValidation({ kind: 'status', key: 'testing' });
+    try {
+      const config = buildConfig();
+      const secret = submittedSecret();
+      await request(`/api/v1/projects/${targetProject.id}/resources/validate`, {
+        method: 'POST',
+        body: JSON.stringify({ config, ...(secret ? { secret } : {}), ...(editingResource ? { resourceId: editingResource.id } : {}) }),
+      });
+      setResourceValidation({ kind: 'status', key: 'test-passed' });
+    } catch (reason) { const msg = errorMessage(reason); setError(msg); setResourceValidation({ kind: 'error', message: msg }); }
+    finally { setBusy(false); }
+  }
   async function fetchSshFingerprint() {
     setResourceValidation({ kind: 'status', key: 'fingerprint-progress' });
     const host = resourceKind === 'docker' ? dockerSshHost : resourceHost;
@@ -395,7 +410,7 @@ export function useResourceForm({ projects, request, refresh, setBusy, setError 
     resourceValidation, setResourceValidation,
     environmentFormProject, setEnvironmentFormProject,
     editingResource,
-    addResource, resetResourceForm, editResource, updateResource, fetchSshFingerprint,
+    addResource, resetResourceForm, editResource, updateResource, testResourceConnection, fetchSshFingerprint,
   };
 }
 

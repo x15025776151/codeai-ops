@@ -4,6 +4,7 @@ import type { ModelProtocol, PublicModelConfig, PublicModelSettings } from '../.
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, formatContextWindow, parseContextWindow, preferredProfileIdForEngine } from '../../shared/modelConfig.js';
 import { request } from '../api.js';
 import { errorMessage } from '../errorMessage.js';
+import i18n from '../i18n.js';
 
 export type ModelProfileDraft = { name: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string; contextWindow: string };
 export type ModelMessageKey = 'saving' | 'saved' | 'testing' | 'removed' | 'contextWindowInvalid';
@@ -14,7 +15,7 @@ const EMPTY_SETTINGS: PublicModelSettings = { profiles: [], activeId: '', active
 const EMPTY_DRAFT: ModelProfileDraft = { name: '', provider: '', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: '', contextWindow: '' };
 
 /** 模型配置（多配置列表 + 当前激活）与诊断默认引擎/模式（新建会话时使用）。 */
-export function useModelSettings(setError: (error: string) => void) {
+export function useModelSettings(setError: (error: string) => void, notify: (message: string) => void) {
   const [modelSettings, setModelSettings] = useState<PublicModelSettings>(EMPTY_SETTINGS);
   const [modelDraft, setModelDraft] = useState<ModelProfileDraft>(EMPTY_DRAFT);
   const [editingProfileId, setEditingProfileId] = useState<string>();
@@ -78,6 +79,7 @@ export function useModelSettings(setError: (error: string) => void) {
         ? await request<PublicModelSettings>(`/api/v1/model-config/profiles/${editingProfileId}`, { method: 'PUT', body })
         : await request<PublicModelSettings>('/api/v1/model-config/profiles', { method: 'POST', body });
       setModelSettings(saved); resetDraft(); setModelFormOpen(false); setModelMessage({ kind: 'status', key: 'saved' });
+      notify(i18n.t('ops.toast.modelSaved'));
     } catch (reason) { setModelMessage({ kind: 'error', message: errorMessage(reason) }); }
     finally { setModelBusy(false); }
   }
@@ -102,7 +104,12 @@ export function useModelSettings(setError: (error: string) => void) {
   }
   async function activateModelProfile(id: string) {
     setModelBusy(true);
-    try { setModelSettings(await request<PublicModelSettings>(`/api/v1/model-config/profiles/${id}/activate`, { method: 'POST' })); }
+    try {
+      const updated = await request<PublicModelSettings>(`/api/v1/model-config/profiles/${id}/activate`, { method: 'POST' });
+      setModelSettings(updated);
+      const activeProfile = updated.profiles.find(profile => profile.id === updated.activeId);
+      if (activeProfile) notify(i18n.t('ops.toast.modelActivated', { name: activeProfile.name }));
+    }
     catch (reason) { setModelMessage({ kind: 'error', message: errorMessage(reason) }); }
     finally { setModelBusy(false); }
   }
@@ -118,6 +125,7 @@ export function useModelSettings(setError: (error: string) => void) {
       setModelSettings(await request<PublicModelSettings>(`/api/v1/model-config/profiles/${id}`, { method: 'DELETE' }));
       if (editingProfileId === id) { resetDraft(); setModelFormOpen(false); }
       setModelMessage({ kind: 'status', key: 'removed' });
+      notify(i18n.t('ops.toast.modelRemoved'));
     } catch (reason) { setModelMessage({ kind: 'error', message: errorMessage(reason) }); }
     finally { setModelBusy(false); }
   }

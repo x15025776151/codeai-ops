@@ -14,6 +14,7 @@ import { request } from '../api.js';
 import { authHeaders, requireReauth } from '../auth.js';
 import { errorMessage } from '../errorMessage.js';
 import i18n, { readLanguage } from '../i18n.js';
+import { readModelConsent, writeModelConsent } from '../modelConsent.js';
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
@@ -29,6 +30,7 @@ export interface DiagnosisRunOptions {
   project?: Project;
   engine: AgentEngineId;
   mode: RunMode;
+  consentScope: string;
   setSelected: (projectId: string) => void;
   setEngine: (engine: AgentEngineId) => void;
   setMode: (mode: RunMode) => void;
@@ -36,9 +38,13 @@ export interface DiagnosisRunOptions {
 }
 
 /** 诊断会话状态：新建/追问/重试/取消、SSE 事件流、会话列表与导出。 */
-export function useDiagnosisRun({ selected, project, engine, mode, setSelected, setEngine, setMode, setError }: DiagnosisRunOptions) {
+export function useDiagnosisRun({ selected, project, engine, mode, consentScope, setSelected, setEngine, setMode, setError }: DiagnosisRunOptions) {
   const [symptom, setSymptom] = useState('');
-  const [modelConsent, setModelConsent] = useState(false);
+  const [modelConsent, setModelConsentState] = useState(() => readModelConsent(consentScope));
+  const setModelConsent = (accepted: boolean) => {
+    setModelConsentState(accepted);
+    writeModelConsent(consentScope, accepted);
+  };
   const [events, setEvents] = useState<DiagnosticEvent[]>([]);
   const [run, setRun] = useState<Run>();
   const [followup, setFollowup] = useState('');
@@ -60,6 +66,7 @@ export function useDiagnosisRun({ selected, project, engine, mode, setSelected, 
     catch (reason) { setError(errorMessage(reason)); }
   }
   useEffect(() => { lastEventSeqRef.current = events.at(-1)?.seq ?? 0; }, [events]);
+  useEffect(() => { setModelConsentState(readModelConsent(consentScope)); }, [consentScope]);
   useEffect(() => { setSessionPage(1); }, [selected]);
   useEffect(() => { if (!projectEnvironments.includes(environment)) setEnvironment(projectEnvironments[0] ?? DEFAULT_ENVIRONMENT); }, [project, environment]);
   useEffect(() => { void refreshSessions(); }, [run?.id, run?.status]);
@@ -139,7 +146,8 @@ export function useDiagnosisRun({ selected, project, engine, mode, setSelected, 
       const input = runInput.parse({ projectId: selected, symptom, modelConsent, engine, mode, environment: effectiveEnvironment });
       const created = await request<Run>('/api/v1/runs', { method: 'POST', body: JSON.stringify(input) });
       lastEventSeqRef.current = created.events.at(-1)?.seq ?? 0;
-      setRun(created); setSymptom(''); setModelConsent(false); setEvents(created.events); setFollowup('');
+      writeModelConsent(consentScope, true);
+      setRun(created); setSymptom(''); setEvents(created.events); setFollowup('');
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setStarting(false); }
   }
@@ -199,28 +207,34 @@ export function useDiagnosisRun({ selected, project, engine, mode, setSelected, 
       if (run?.id === id) newConversation();
     } catch (reason) { setError(String(reason)); }
   }
-  async function exportMarkdown() {
-    if (!run) return;
+  async function fetchMarkdownReport(): Promise<string | undefined> {
+    if (!run) return undefined;
     try {
       const response = await fetch(`/api/v1/runs/${run.id}/export.md`, { headers: { ...authHeaders(), 'Accept-Language': readLanguage() } });
-      if (response.status === 401) { requireReauth(); return; }
+      if (response.status === 401) { requireReauth(); return undefined; }
       if (!response.ok) throw new Error(i18n.t('ops.diagnosis.exportFailed', { status: response.status }));
-      const objectUrl = URL.createObjectURL(await response.blob());
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = `run-${run.id}.md`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(objectUrl);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+      return await response.text();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); return undefined; }
+  }
+  async function exportMarkdown() {
+    if (!run) return;
+    const text = await fetchMarkdownReport();
+    if (text === undefined) return;
+    const objectUrl = URL.createObjectURL(new Blob([text], { type: 'text/markdown; charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = `run-${run.id}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(objectUrl);
   }
 
   return {
     symptom, setSymptom, modelConsent, setModelConsent, events, setEvents, run, setRun,
     followup, setFollowup, sessions, setSessions, environment: effectiveEnvironment, setEnvironment, sessionPage, setSessionPage,
     projectEnvironments, starting, submitting,
-    startDiagnosis, cancel, sendFollowup, retryTurn, openConversation, newConversation, removeSession, exportMarkdown, clearRun, refreshSessions,
+    startDiagnosis, cancel, sendFollowup, retryTurn, openConversation, newConversation, removeSession, exportMarkdown, fetchMarkdownReport, clearRun, refreshSessions,
   };
 }
 

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { resourceDuplicateInput, resourceInput, runInput, projectEnvironmentNames } from '../shared/contracts.js';
 import type { Project, Resource } from '../shared/contracts.js';
 import type { SecretStore, validateResource } from './connectors.js';
-import { duplicateResource, saveResource } from './resourceService.js';
+import { checkProjectResources, checkSavedResource, duplicateResource, saveResource, validateCandidateResource } from './resourceService.js';
 
 function fixture() {
   const ssh: Resource = { id: 'ssh', kind: 'ssh', name: 'host', host: 'old-host', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, logs: [], units: [], environment: 'default' };
@@ -185,4 +185,59 @@ test('resource group names are trimmed, lowercased and case-insensitive', async 
   const { database, project, secrets } = duplicateFixture();
   const copy = await duplicateResource(project, database, ' STAGING ', secrets, async () => undefined, available);
   assert.equal(copy.environment, 'staging');
+});
+
+test('validateCandidateResource reuses stored secret when editing with unchanged endpoint and rejects when endpoint changes', async () => {
+  const { database, project, secrets } = fixture();
+  assert.equal(database.kind, 'mysql');
+  const { id: _id, ...config } = database;
+  let capturedSecret = '';
+  const ok = await validateCandidateResource(project, { ...config, name: 'orders-renamed' }, '', database.id, secrets, AbortSignal.timeout(5000), async (_p, _c, secret) => {
+    capturedSecret = secret;
+    return { status: 'available', detail: 'ok' };
+  });
+  assert.equal(ok.status, 'available');
+  assert.equal(capturedSecret, 'db-password');
+
+  await assert.rejects(
+    validateCandidateResource(project, { ...config, host: 'evil.example' }, '', database.id, secrets, AbortSignal.timeout(5000), available),
+    /重新填写凭据/,
+  );
+});
+
+test('checkSavedResource returns structured ok and failure results with latency', async () => {
+  const { database, project, secrets } = fixture();
+  const ok = await checkSavedResource(project, database, secrets, AbortSignal.timeout(5000), async (_p, _r, secret) => {
+    assert.equal(secret, 'db-password');
+    return { status: 'available', detail: 'mysql 8.0' };
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.resourceId, database.id);
+  assert.equal(ok.detail, 'mysql 8.0');
+  assert.ok(ok.latencyMs >= 0);
+
+  const failed = await checkSavedResource(project, database, secrets, AbortSignal.timeout(5000), async () => {
+    throw new Error('ECONNREFUSED');
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.resourceId, database.id);
+  assert.match(failed.error ?? '', /ECONNREFUSED/);
+});
+
+test('checkProjectResources filters by environment, skips disabled resources and isolates failures', async () => {
+  const { ssh, database, project, secrets } = fixture();
+  const stagingDb: Resource = { id: 'staging-db', kind: 'mysql', name: 'staging', host: 'staging-mysql', port: 3306, username: 'reader', database: 'orders', environment: 'staging' };
+  const disabledDb: Resource = { id: 'disabled-db', kind: 'mysql', name: 'disabled', host: 'disabled-mysql', port: 3306, username: 'reader', database: 'orders', environment: 'default', enabled: false };
+  project.resources.push(stagingDb, disabledDb);
+  await secrets.set(stagingDb.id, 'staging-pass');
+  await secrets.set(disabledDb.id, 'disabled-pass');
+
+  const results = await checkProjectResources(project, 'default', secrets, async (_p, resource) => {
+    if (resource.id === database.id) throw new Error('timeout');
+    return { status: 'available', detail: 'ready' };
+  });
+  assert.deepEqual(results.map(item => item.resourceId), [ssh.id, database.id]);
+  assert.equal(results[0].ok, true);
+  assert.equal(results[1].ok, false);
+  assert.match(results[1].error ?? '', /timeout/);
 });

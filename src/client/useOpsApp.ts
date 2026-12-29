@@ -6,6 +6,9 @@ import { useDiagnosisRun } from './hooks/useDiagnosisRun.js';
 import { useModelSettings } from './hooks/useModelSettings.js';
 import { useNavigation } from './hooks/useNavigation.js';
 import { useProjectsState } from './hooks/useProjectsState.js';
+import { useToast } from './hooks/useToast.js';
+import i18n from './i18n.js';
+import { consentScopeKey } from './modelConsent.js';
 
 export const SESSION_PAGE_SIZE = 5;
 
@@ -28,16 +31,19 @@ export function useOpsApp() {
     setErrorState('');
   }, []);
   useEffect(() => () => { if (errorTimer.current) clearTimeout(errorTimer.current); }, []);
+  const toast = useToast();
   const nav = useNavigation();
-  const model = useModelSettings(setError);
-  const proj = useProjectsState({ setBusy, setError });
+  const model = useModelSettings(setError, toast.notify);
+  const proj = useProjectsState({ setBusy, setError, notify: toast.notify });
   const project = proj.projects.find(item => item.id === proj.selected);
+  const consentScope = consentScopeKey(model.activeModelProfileId, model.modelConfig);
   const diagnosis = useDiagnosisRun({
-    selected: proj.selected, project, engine: model.engine, mode: model.mode,
+    selected: proj.selected, project, engine: model.engine, mode: model.mode, consentScope,
     setSelected: proj.setSelected, setEngine: model.syncEngine, setMode: model.setMode, setError,
   });
+  const runningSessions = diagnosis.sessions.filter(item => item.status === 'running');
   /** 任一会话运行中（含后台运行、未在当前视图的会话）都视为项目忙，用于禁用环境/仓库/资源写操作。 */
-  const anyRunActive = diagnosis.run?.status === 'running' || diagnosis.sessions.some(item => item.status === 'running');
+  const anyRunActive = diagnosis.run?.status === 'running' || runningSessions.length > 0;
 
   const activeEnvironment = diagnosis.run?.environment ?? diagnosis.environment;
   const environmentResources = (project?.resources ?? []).filter(resource => (resource.environment ?? DEFAULT_ENVIRONMENT) === activeEnvironment && resource.enabled !== false);
@@ -53,8 +59,20 @@ export function useOpsApp() {
       await request(`/api/v1/projects/${projectId}`, { method: 'DELETE' });
       if (proj.selected === projectId) { proj.setSelected(''); diagnosis.clearRun(); }
       await Promise.all([proj.refresh(), diagnosis.refreshSessions()]);
+      toast.notify(i18n.t('ops.toast.projectRemoved'));
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
+  }
+
+  async function removeSessionWithNotice(id: string) {
+    await diagnosis.removeSession(id);
+    toast.notify(i18n.t('ops.toast.sessionRemoved'));
+  }
+
+  function jumpToRunningSession(id: string) {
+    nav.setShowModelSettings(false);
+    nav.setSection('diagnosis');
+    void diagnosis.openConversation(id);
   }
 
   async function onImportApplied(mode: 'merge' | 'replace') {
@@ -73,7 +91,8 @@ export function useOpsApp() {
     skillsEditor: proj.skillsEditor, setSkillsEditor: proj.setSkillsEditor, openSkillsEditor: proj.openSkillsEditor, saveProjectSkill: proj.saveProjectSkill, deleteProjectSkill: proj.deleteProjectSkill,
     symptom: diagnosis.symptom, setSymptom: diagnosis.setSymptom, modelConsent: diagnosis.modelConsent, setModelConsent: diagnosis.setModelConsent,
     events: diagnosis.events, setEvents: diagnosis.setEvents, run: diagnosis.run, setRun: diagnosis.setRun,
-    busy: busy || anyRunActive, error, clearError,
+    busy: busy || anyRunActive, error, clearError, notice: toast.notice, notify: toast.notify, clearNotice: toast.clearNotice,
+    runningSessions, jumpToRunningSession,
     followup: diagnosis.followup, setFollowup: diagnosis.setFollowup,
     sessions: diagnosis.sessions, showModelSettings: nav.showModelSettings, setShowModelSettings: nav.setShowModelSettings,
     section: nav.section, setSection: nav.setSection, modelConfig: model.modelConfig,
@@ -93,7 +112,7 @@ export function useOpsApp() {
     removeRepository: proj.removeRepository, updateRepository: proj.updateRepository, toggleRepository: proj.toggleRepository, toggleResource: proj.toggleResource, cancel: diagnosis.cancel,
     sendFollowup: diagnosis.sendFollowup, retryTurn: diagnosis.retryTurn, openConversation: diagnosis.openConversation, newConversation: diagnosis.newConversation,
     starting: diagnosis.starting, submitting: diagnosis.submitting,
-    removeSession: diagnosis.removeSession, saveModelProfile: model.saveModelProfile, testModelConfig: model.testModelConfig, exportMarkdown: diagnosis.exportMarkdown,
+    removeSession: removeSessionWithNotice, saveModelProfile: model.saveModelProfile, testModelConfig: model.testModelConfig, exportMarkdown: diagnosis.exportMarkdown, fetchMarkdownReport: diagnosis.fetchMarkdownReport,
   };
 }
 

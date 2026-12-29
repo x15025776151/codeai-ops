@@ -1,9 +1,10 @@
 import { Fragment } from 'react';
-import { Copy, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Activity, Copy, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { normalizeEnvironmentName, projectEnvironmentNames } from '../../shared/contracts.js';
 import { DOCKER_DEFAULT_SOCKET_PATH, RESOURCE_DEFAULT_PORTS, RESOURCE_KINDS } from '../../shared/resourceKinds.js';
 import { request } from '../api.js';
+import { useResourceHealth } from '../hooks/useResourceHealth.js';
 import { RESOURCE_KIND_UI, formatResourceEndpoint } from '../resourceKinds.js';
 import type { OpsState } from '../useOpsApp.js';
 import { useResourceForm, type ResourceValidationKey, type ResourceValidationStatus } from '../useResourceForm.js';
@@ -22,6 +23,8 @@ import { SshResourceFields } from './SshResourceFields.js';
 const VALIDATION_KEYS: Record<ResourceValidationKey, string> = {
   validating: 'ops.environments.validating',
   'validating-edit': 'ops.environments.validatingEdit',
+  testing: 'ops.environments.testingConnection',
+  'test-passed': 'ops.environments.testPassed',
   'fingerprint-progress': 'ops.environments.fetchFingerprintProgress',
   'fingerprint-done': 'ops.environments.fetchFingerprintDone',
 };
@@ -31,6 +34,7 @@ const URL_BASED_KINDS = new Set(['http', 'grafana', 'skywalking']);
 export function EnvironmentsPage({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
   const form = useResourceForm({ projects: ops.projects, request, refresh: ops.refresh, setBusy: ops.setBusy, setError: ops.setError });
+  const health = useResourceHealth(ops.setError);
   const validationText = (status: ResourceValidationStatus) => {
     if (!status) return '';
     return status.kind === 'status' ? t(VALIDATION_KEYS[status.key]) : status.message;
@@ -60,21 +64,38 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
               <div className="mt-3 space-y-3">
                 {groups.map(group => {
                   const resources = item.resources.filter(resource => normalizeEnvironmentName(resource.environment ?? 'default') === group);
+                  const enabledIds = resources.filter(resource => resource.enabled !== false).map(resource => resource.id);
+                  const groupChecking = health.isGroupChecking(item.id, group);
                   return (
                     <div key={group} className="space-y-2">
-                      <div className="flex items-center justify-between px-0.5">
+                      <div className="flex items-center justify-between gap-2 px-0.5">
                         <span className="font-mono text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                           {group}
                         </span>
-                        <span className="font-mono text-[9px] text-slate-400 dark:text-slate-500">{resources.length}</span>
+                        <div className="flex items-center gap-2">
+                          {enabledIds.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={groupChecking}
+                              onClick={() => void health.checkGroup(item.id, group, enabledIds)}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-500 transition-colors hover:border-blue-300 hover:text-blue-600 disabled:opacity-50 dark:border-slate-700/50 dark:text-slate-400 dark:hover:border-blue-500/40 dark:hover:text-blue-400"
+                            >
+                              {groupChecking ? <Loader2 size={10} className="animate-spin" /> : <Activity size={10} />}
+                              {groupChecking ? t('ops.environments.checking') : t('ops.environments.checkGroup')}
+                            </button>
+                          )}
+                          <span className="font-mono text-[9px] text-slate-400 dark:text-slate-500">{resources.length}</span>
+                        </div>
                       </div>
                       {resources.map(resource => {
                         const enabled = resource.enabled !== false;
                         const meta = RESOURCE_KIND_UI[resource.kind];
+                        const status = health.byResource[resource.id];
                         const duplicatingHere = ops.duplicatingResource?.projectId === item.id && ops.duplicatingResource.resource.id === resource.id ? ops.duplicatingResource : undefined;
                         return (
                           <Fragment key={resource.id}>
-                            <div className={`flex items-center gap-2.5 rounded-lg border border-slate-100 px-2.5 py-2 dark:border-slate-700/40 ${enabled ? '' : 'opacity-60'}`}>
+                            <div className={`rounded-lg border border-slate-100 px-2.5 py-2 dark:border-slate-700/40 ${enabled ? '' : 'opacity-60'}`}>
+                              <div className="flex items-center gap-2.5">
                               <span className={`flex h-7 w-16 shrink-0 items-center justify-center rounded-md font-mono text-[9px] font-medium ${meta.badgeClass}`}>
                                 {meta.badgeLabel}
                               </span>
@@ -86,12 +107,41 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                                       {t('ops.environments.resourceDisabled')}
                                     </span>
                                   )}
+                                  {status?.checking ? (
+                                    <span className="inline-flex shrink-0 items-center gap-1 rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[9px] font-medium text-blue-600 dark:bg-blue-500/10 dark:text-blue-400">
+                                      <Loader2 size={9} className="animate-spin" />
+                                      {t('ops.environments.checking')}
+                                    </span>
+                                  ) : status?.result ? (
+                                    <span
+                                      title={t('ops.environments.checkedAt', { time: new Date(status.result.checkedAt).toLocaleTimeString() })}
+                                      className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-medium ${
+                                        status.result.ok
+                                          ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400'
+                                          : 'bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400'
+                                      }`}
+                                    >
+                                      {status.result.ok
+                                        ? t('ops.environments.healthOk', { ms: status.result.latencyMs })
+                                        : t('ops.environments.healthFailed')}
+                                    </span>
+                                  ) : null}
                                 </b>
                                 <small className="block truncate font-mono text-[10px] text-slate-400 dark:text-slate-500">
-                                  {formatResourceEndpoint(resource, t, { includeDockerSsh: true })} · {t('ops.common.connected')}
+                                  {formatResourceEndpoint(resource, t, { includeDockerSsh: true })} · {t('ops.common.savedVerified')}
                                 </small>
                               </div>
                               <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  title={t('ops.environments.checkResource')}
+                                  aria-label={t('ops.environments.checkResource')}
+                                  disabled={status?.checking}
+                                  className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-blue-50 hover:text-blue-600 disabled:opacity-50 dark:text-slate-500 dark:hover:bg-blue-500/10 dark:hover:text-blue-400"
+                                  onClick={() => void health.checkOne(item.id, resource.id)}
+                                >
+                                  {status?.checking ? <Loader2 size={12} className="animate-spin" /> : <Activity size={12} />}
+                                </button>
                                 <button
                                   type="button"
                                   role="switch"
@@ -135,6 +185,12 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                                   <Trash2 size={12} />
                                 </button>
                               </div>
+                              </div>
+                              {status?.result && !status.result.ok && status.result.error && (
+                                <p className="mt-1.5 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[10.5px] leading-relaxed text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-400">
+                                  {status.result.error}
+                                </p>
+                              )}
                             </div>
                             {duplicatingHere && (
                               <DuplicateResourcePanel
@@ -267,6 +323,10 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                     )}
 
                     <div className="flex flex-wrap gap-2 pt-1 md:col-span-2">
+                      <button type="button" className={`${btnSecondary} h-9`} disabled={ops.busy} onClick={() => void form.testResourceConnection()}>
+                        <Activity size={12} />
+                        {t('ops.environments.testConnection')}
+                      </button>
                       <button className={`${btnPrimary} h-9`} disabled={ops.busy}>
                         {ops.busy ? t('ops.environments.verifying') : form.editingResource ? t('ops.environments.saveEdit') : t('ops.environments.verifyAdd')}
                       </button>
@@ -276,7 +336,13 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                     </div>
 
                     {form.resourceValidation && (
-                      <div className="rounded-lg border-l-2 border-blue-400 bg-blue-50 px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:border-blue-500 dark:bg-blue-500/10 dark:text-slate-300 md:col-span-2">
+                      <div className={`rounded-lg border-l-2 px-3 py-2 text-[11px] leading-relaxed md:col-span-2 ${
+                        form.resourceValidation.kind === 'error'
+                          ? 'border-rose-400 bg-rose-50 text-rose-600 dark:border-rose-500 dark:bg-rose-500/10 dark:text-rose-300'
+                          : form.resourceValidation.key === 'test-passed'
+                            ? 'border-emerald-400 bg-emerald-50 text-emerald-700 dark:border-emerald-500 dark:bg-emerald-500/10 dark:text-emerald-300'
+                            : 'border-blue-400 bg-blue-50 text-slate-600 dark:border-blue-500 dark:bg-blue-500/10 dark:text-slate-300'
+                      }`}>
                         {validationText(form.resourceValidation)}
                       </div>
                     )}

@@ -12,7 +12,7 @@ const commitId = z.string().trim().regex(/^[0-9a-fA-F]{7,40}$/, '生产 commit �
 export const DEFAULT_ENVIRONMENT = 'default';
 /** 资源组名大小写不敏感：统一去空白并转小写后再存储与比较。 */
 export const normalizeEnvironmentName = (value: string) => value.trim().toLowerCase();
-const environmentName = z.string().trim().min(1).max(40).transform(normalizeEnvironmentName);
+export const environmentName = z.string().trim().min(1).max(40).transform(normalizeEnvironmentName);
 export const repositoryInput = z.object({
   name, path: z.string().min(1).max(4096), description: z.string().trim().max(500).optional(), productionCommits: z.record(environmentName, commitId).optional(),
 }).strict();
@@ -205,7 +205,7 @@ export const resourceInput = z.union([
   skywalkingResourceInput,
 ]);
 export const resourceRequest = z.object({ config: resourceInput, secret: z.string().min(1).max(8192).optional() }).strict();
-export const resourceValidationRequest = z.object({ config: resourceInput, secret: z.string().max(8192).optional() }).strict();
+export const resourceValidationRequest = z.object({ config: resourceInput, secret: z.string().max(8192).optional(), resourceId: z.uuid().optional() }).strict();
 export const resourceUpdateRequest = z.object({ config: resourceInput, secret: z.string().max(8192).optional() }).strict();
 export const resourceDuplicateInput = z.object({ environment: environmentName }).strict();
 export const AGENT_ENGINES = ['claude', 'codeai'] as const;

@@ -58,6 +58,7 @@ export type TraceAction = {
   category: TraceCategory;
   resourceId?: string;
   argument?: string;
+  evidenceId?: string;
   status: TraceStatus;
   startedAt?: string;
   at: string;
@@ -66,10 +67,18 @@ export type TraceAction = {
   /** 权限拒绝行：label 用专属文案，不套「失败」包装。 */
   denied?: true;
 };
-export type TraceNote = { kind: 'note'; id: string; text: string; at: string };
-export type TraceItem = TraceAction | TraceNote;
+export type TraceNote = {
+  kind: 'note';
+  id: string;
+  text: string;
+  at: string;
+  /** 模型重试结构化信息，前端按当前语言格式化。 */
+  retry?: { attempt: number; maxRetries: number; error: string };
+};
+export type TraceTurnDivider = { kind: 'turn'; id: string; round: number; at: string };
+export type TraceItem = TraceAction | TraceNote | TraceTurnDivider;
 export type TraceGroup = { kind: 'group'; id: string; category: TraceCategory; actions: TraceAction[] };
-export type TraceRow = TraceAction | TraceNote | TraceGroup;
+export type TraceRow = TraceAction | TraceNote | TraceGroup | TraceTurnDivider;
 
 const elapsedBetween = (from: string, to: string) => Math.max(0, Date.parse(to) - Date.parse(from));
 
@@ -77,7 +86,17 @@ const elapsedBetween = (from: string, to: string) => Math.max(0, Date.parse(to) 
 export function buildTrace(events: DiagnosticEvent[], live = true): TraceItem[] {
   const items: TraceItem[] = [];
   const byCall = new Map<string, TraceAction>();
+  let round = 1;
+  let seenTurnContent = false;
   for (const event of events) {
+    if (event.type === 'state' && event.status === 'running') {
+      if (seenTurnContent) {
+        round++;
+        items.push({ kind: 'turn', id: `turn-${round}-${event.seq}`, round, at: event.at });
+        seenTurnContent = false;
+      }
+      continue;
+    }
     if (event.type === 'tool_start') {
       const meta = operationMeta(event.operation);
       const action: TraceAction = {
@@ -88,20 +107,24 @@ export function buildTrace(events: DiagnosticEvent[], live = true): TraceItem[] 
       };
       byCall.set(event.callId, action);
       items.push(action);
+      seenTurnContent = true;
       continue;
     }
     if (event.type === 'evidence') {
       const action = event.callId ? byCall.get(event.callId) : undefined;
       if (action) {
         action.status = 'done'; action.at = event.at; action.detail = event.evidence.excerpt;
+        action.evidenceId = event.evidence.id;
         action.elapsedMs = action.startedAt ? elapsedBetween(action.startedAt, event.at) : undefined;
       } else {
         const meta = operationMeta(event.evidence.operation);
         items.push({
           kind: 'action', id: `evidence-${event.seq}`, operation: event.evidence.operation, category: meta.category,
           ...(event.evidence.resourceId ? { resourceId: event.evidence.resourceId } : {}),
+          evidenceId: event.evidence.id,
           status: 'done', at: event.at, detail: event.evidence.excerpt,
         });
+        seenTurnContent = true;
       }
       continue;
     }
@@ -117,6 +140,7 @@ export function buildTrace(events: DiagnosticEvent[], live = true): TraceItem[] 
           ...(event.resourceId ? { resourceId: event.resourceId } : {}),
           status: 'error', at: event.at, detail: event.message,
         });
+        seenTurnContent = true;
       }
       continue;
     }
@@ -135,10 +159,17 @@ export function buildTrace(events: DiagnosticEvent[], live = true): TraceItem[] 
         status: 'error', at: event.at, detail: event.reason, denied: true,
         ...(event.toolInput ? { argument: event.toolInput } : {}),
       });
+      seenTurnContent = true;
       continue;
     }
     if (event.type === 'model_retry') {
-      items.push({ kind: 'note', id: `retry-${event.seq}`, text: `模型请求重试 ${event.attempt}/${event.maxRetries}：${event.error}`, at: event.at });
+      items.push({
+        kind: 'note', id: `retry-${event.seq}`,
+        text: `模型请求重试 ${event.attempt}/${event.maxRetries}：${event.error}`,
+        retry: { attempt: event.attempt, maxRetries: event.maxRetries, error: event.error },
+        at: event.at,
+      });
+      seenTurnContent = true;
       continue;
     }
     if (event.type === 'text') {
@@ -149,6 +180,7 @@ export function buildTrace(events: DiagnosticEvent[], live = true): TraceItem[] 
       } else {
         items.push({ kind: 'note', id: `note-${event.seq}`, text: event.text, at: event.at });
       }
+      seenTurnContent = true;
     }
   }
   if (!live) {
@@ -219,4 +251,56 @@ export function formatDuration(ms: number) {
 
 export function oneLine(value: string) {
   return value.replace(/\s+/g, ' ').trim();
+}
+
+/** 按类别与「仅看失败」过滤轨迹行，并清理无后续内容的空轮次分隔行。 */
+export function filterTraceRows(rows: TraceRow[], options: { category: TraceCategory | 'all'; onlyFailures: boolean }): TraceRow[] {
+  const { category, onlyFailures } = options;
+  const matched: TraceRow[] = [];
+  for (const row of rows) {
+    if (row.kind === 'turn') {
+      matched.push(row);
+      continue;
+    }
+    if (row.kind === 'note') {
+      if (!onlyFailures) matched.push(row);
+      continue;
+    }
+    if (category !== 'all' && row.category !== category) continue;
+    if (!onlyFailures) {
+      matched.push(row);
+      continue;
+    }
+    if (row.kind === 'action') {
+      if (row.status === 'error') matched.push(row);
+    } else {
+      const failedActions = row.actions.filter(action => action.status === 'error');
+      if (failedActions.length >= 3) matched.push({ ...row, actions: failedActions });
+      else if (failedActions.length > 0) matched.push(...failedActions);
+    }
+  }
+  // 去掉开头、连续或末尾的空轮次分隔行
+  const cleaned: TraceRow[] = [];
+  for (const row of matched) {
+    if (row.kind === 'turn') {
+      if (!cleaned.length || cleaned.at(-1)?.kind === 'turn') continue;
+    }
+    cleaned.push(row);
+  }
+  while (cleaned.at(-1)?.kind === 'turn') cleaned.pop();
+  return cleaned;
+}
+
+/** 通过报告引用的 evidenceId 反查轨迹中的目标行（及所属分组 ID）。 */
+export function findTraceTargetByEvidence(rows: TraceRow[], evidenceId: string): { actionId: string; groupId?: string } | undefined {
+  for (const row of rows) {
+    if (row.kind === 'action' && row.evidenceId === evidenceId) {
+      return { actionId: row.id };
+    }
+    if (row.kind === 'group') {
+      const hit = row.actions.find(action => action.evidenceId === evidenceId);
+      if (hit) return { actionId: hit.id, groupId: row.id };
+    }
+  }
+  return undefined;
 }

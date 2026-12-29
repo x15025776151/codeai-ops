@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { TOOL_OPERATIONS, type DiagnosticEvent } from '../shared/contracts.js';
-import { buildTrace, groupTrace, currentTruncation, formatDuration, contextUsage, formatTokens, operationMeta } from './trace.js';
+import { buildTrace, groupTrace, currentTruncation, formatDuration, contextUsage, formatTokens, operationMeta, filterTraceRows, findTraceTargetByEvidence } from './trace.js';
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
 
@@ -141,9 +141,9 @@ test('category filter keeps notes and drops rows from other categories', () => {
     { seq: 5, at: at(4), type: 'evidence', callId: 'c2', evidence: { id: 'e2', at: at(4), operation: 'sql_query', resourceId: 'r1', excerpt: 'row' } },
   ];
   const rows = groupTrace(buildTrace(events));
-  const categories = Array.from(new Set(rows.flatMap(row => row.kind === 'note' ? [] : [row.category])));
+  const categories = Array.from(new Set(rows.flatMap(row => row.kind === 'action' || row.kind === 'group' ? [row.category] : [])));
   assert.deepEqual(categories, ['repo', 'database']);
-  const onlyDb = rows.filter(row => row.kind === 'note' || row.category === 'database');
+  const onlyDb = filterTraceRows(rows, { category: 'database', onlyFailures: false });
   assert.equal(onlyDb.length, 2);
   assert.ok(onlyDb.some(row => row.kind === 'note'));
   assert.ok(onlyDb.some(row => row.kind === 'action' && row.operation === 'sql_query'));
@@ -199,4 +199,34 @@ test('every tool operation and analyze has explicit operation metadata instead o
   assert.equal(operationMeta('nginx_read').short, 'NGINX');
   assert.equal(operationMeta('evidence_read').short, 'TABLE');
   assert.equal(operationMeta('analyze').short, 'ANALYZE');
+});
+
+test('multi-turn traces insert turn dividers, bind evidenceId, and support failure filter + evidence lookup', () => {
+  const events: DiagnosticEvent[] = [
+    { seq: 1, at: at(0), type: 'state', status: 'running' },
+    { seq: 2, at: at(1), type: 'tool_start', callId: 'c1', operation: 'repo_search', argument: 'pool' },
+    { seq: 3, at: at(2), type: 'evidence', callId: 'c1', evidence: { id: 'ev-1', at: at(2), operation: 'repo_search', excerpt: 'match1' } },
+    { seq: 4, at: at(3), type: 'tool_start', callId: 'c2', operation: 'repo_read', argument: 'a.ts' },
+    { seq: 5, at: at(4), type: 'evidence', callId: 'c2', evidence: { id: 'ev-2', at: at(4), operation: 'repo_read', excerpt: 'code' } },
+    { seq: 6, at: at(5), type: 'tool_start', callId: 'c3', operation: 'repo_read', argument: 'b.ts' },
+    { seq: 7, at: at(6), type: 'tool_error', callId: 'c3', operation: 'repo_read', message: 'not found' },
+    { seq: 8, at: at(7), type: 'state', status: 'completed' },
+    { seq: 9, at: at(10), type: 'state', status: 'running' },
+    { seq: 10, at: at(11), type: 'tool_start', callId: 'c4', operation: 'sql_query', resourceId: 'db1', argument: 'SELECT 1' },
+    { seq: 11, at: at(12), type: 'evidence', callId: 'c4', evidence: { id: 'ev-4', at: at(12), operation: 'sql_query', resourceId: 'db1', excerpt: '1' } },
+  ];
+  const rows = groupTrace(buildTrace(events));
+  assert.deepEqual(rows.map(row => row.kind), ['group', 'turn', 'action']);
+  assert.ok(rows[1].kind === 'turn' && rows[1].round === 2);
+
+  // 分组内证据反查
+  const inGroup = findTraceTargetByEvidence(rows, 'ev-2');
+  assert.ok(inGroup && inGroup.actionId === 'c2' && inGroup.groupId === rows[0].id);
+  const topLevel = findTraceTargetByEvidence(rows, 'ev-4');
+  assert.deepEqual(topLevel, { actionId: 'c4' });
+
+  // 仅看失败筛选（剔除第 2 轮空分隔与成功项）
+  const onlyFailures = filterTraceRows(rows, { category: 'all', onlyFailures: true });
+  assert.equal(onlyFailures.length, 1);
+  assert.ok(onlyFailures[0].kind === 'action' && onlyFailures[0].id === 'c3');
 });

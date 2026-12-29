@@ -725,3 +725,58 @@ test('a completed session accepts follow-ups while another diagnosis is running'
   assert.equal((await waitForSettled(doneRun.id, headers)).status, 'completed');
   assert.equal((await waitForSettled(blockingRun.id, headers)).status, 'completed');
 });
+
+test('resource health check routes return 404 for unknown resource and check saved HTTP resources', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const mockApi = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  let closed = false;
+  const closeMock = async () => {
+    if (closed) return;
+    closed = true;
+    await new Promise<void>(resolve => mockApi.close(() => resolve()));
+  };
+  await new Promise<void>(resolve => mockApi.listen(0, '127.0.0.1', resolve));
+  const addr = mockApi.address();
+  if (!addr || typeof addr === 'string') throw new Error('missing mock addr');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  try {
+    const project = await createParallelProject(headers, 'health-check-project');
+    const created = await fetch(`${url}/api/v1/projects/${project.id}/resources`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        config: { kind: 'http', name: 'orders-api', environment: 'prod', baseUrl, auth: 'none', allowedMethods: ['GET'], allowedPaths: ['/*'], docs: '' },
+      }),
+    });
+    assert.equal(created.status, 201);
+    const resource = (await created.json() as { data: { id: string } }).data;
+
+    const missing = await fetch(`${url}/api/v1/projects/${project.id}/resources/00000000-0000-4000-8000-000000000000/check`, { method: 'POST', headers });
+    assert.equal(missing.status, 404);
+
+    const okCheck = await fetch(`${url}/api/v1/projects/${project.id}/resources/${resource.id}/check`, { method: 'POST', headers });
+    assert.equal(okCheck.status, 200);
+    const okData = (await okCheck.json() as { data: { resourceId: string; ok: boolean; latencyMs: number } }).data;
+    assert.equal(okData.resourceId, resource.id);
+    assert.equal(okData.ok, true);
+    assert.ok(okData.latencyMs >= 0);
+
+    await closeMock();
+    const batch = await fetch(`${url}/api/v1/projects/${project.id}/resources/check`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ environment: 'prod' }),
+    });
+    assert.equal(batch.status, 200);
+    const batchData = (await batch.json() as { data: Array<{ resourceId: string; ok: boolean; error?: string }> }).data;
+    assert.equal(batchData.length, 1);
+    assert.equal(batchData[0].resourceId, resource.id);
+    assert.equal(batchData[0].ok, false);
+    assert.ok(batchData[0].error);
+  } finally {
+    await closeMock();
+  }
+});
