@@ -18,6 +18,7 @@ export interface PlanTableRisk {
   estimatedRows: number;
   cost?: number;
   key?: string | null;
+  usedKeyParts?: string[];
   possibleKeys?: string[];
   reason: 'full_scan' | 'large_scan' | 'high_cost';
 }
@@ -109,12 +110,39 @@ function toNumber(value: unknown): number {
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
+const MAX_SAFE_TOP_N_ROWS = 1_000;
+const SAFE_TOP_N_ACCESS_TYPES = new Set(['range', 'index', 'ref', 'ref_or_null', 'eq_ref', 'const', 'system']);
+
+/**
+ * 判断 SQL 是否为单层简单 Top-N（无聚合/分组/去重/集合运算，且 LIMIT+OFFSET <= 1000）。
+ * 仅作保守前置条件，需结合 EXPLAIN 确认单表纯索引扫描且无 filesort / temp table / attached_condition。
+ */
+function hasBoundedSimpleTopNLimit(sql: string | undefined): boolean {
+  if (!sql) return false;
+  const trimmed = sql.trim().replace(/;\s*$/, '');
+  if (!/^SELECT\b/i.test(trimmed)) return false;
+  if (/\b(GROUP\s+BY|HAVING|UNION|DISTINCT|FOR\s+UPDATE)\b/i.test(trimmed)) return false;
+  if (/\b(COUNT|SUM|AVG|MIN|MAX|GROUP_CONCAT|JSON_ARRAYAGG|JSON_OBJECTAGG)\s*\(/i.test(trimmed)) return false;
+  const limitOffset = /\bLIMIT\s+(\d+)\s+OFFSET\s+(\d+)\s*$/i.exec(trimmed);
+  if (limitOffset) return Number(limitOffset[1]) + Number(limitOffset[2]) <= MAX_SAFE_TOP_N_ROWS;
+  const offsetLimit = /\bLIMIT\s+(\d+)\s*,\s*(\d+)\s*$/i.exec(trimmed);
+  if (offsetLimit) return Number(offsetLimit[1]) + Number(offsetLimit[2]) <= MAX_SAFE_TOP_N_ROWS;
+  const simpleLimit = /\bLIMIT\s+(\d+)\s*$/i.exec(trimmed);
+  if (simpleLimit) return Number(simpleLimit[1]) <= MAX_SAFE_TOP_N_ROWS;
+  return false;
+}
+
 /** 解析 MySQL 5.7 / 8.0 `EXPLAIN FORMAT=JSON` 结果树。 */
-export function parseMysqlExplainJson(rawJson: unknown, config: PlanGuardConfig = planGuardConfig()): ExplainAnalysis {
+export function parseMysqlExplainJson(rawJson: unknown, config: PlanGuardConfig = planGuardConfig(), sql?: string): ExplainAnalysis {
   const root = typeof rawJson === 'string' ? JSON.parse(rawJson) as unknown : rawJson;
   const risks: PlanTableRisk[] = [];
   const tables = new Set<string>();
   let totalEstimatedRows = 0;
+  let tableNodeCount = 0;
+  let hasFilesort = false;
+  let hasTempTable = false;
+  let hasGrouping = false;
+  let hasAttachedCondition = false;
 
   const visit = (node: unknown) => {
     if (!node || typeof node !== 'object') return;
@@ -123,18 +151,28 @@ export function parseMysqlExplainJson(rawJson: unknown, config: PlanGuardConfig 
       return;
     }
     const obj = node as Record<string, unknown>;
+    if (obj.using_filesort === true) hasFilesort = true;
+    if (obj.using_temporary_table === true) hasTempTable = true;
+    if ('grouping_operation' in obj || 'duplicates_removal' in obj) hasGrouping = true;
     if (typeof obj.table_name === 'string' && typeof obj.access_type === 'string') {
+      tableNodeCount += 1;
       const table = obj.table_name;
       const scanType = obj.access_type;
       const rows = toNumber(obj.rows_examined_per_scan ?? obj.rows_produced_per_join ?? obj.rows);
       const key = typeof obj.key === 'string' ? obj.key : null;
+      const usedKeyParts = Array.isArray(obj.used_key_parts)
+        ? obj.used_key_parts.filter((k): k is string => typeof k === 'string')
+        : undefined;
       const possibleKeys = Array.isArray(obj.possible_keys) ? obj.possible_keys.filter((k): k is string => typeof k === 'string') : undefined;
+      if (typeof obj.attached_condition === 'string' && obj.attached_condition.trim() !== '') {
+        hasAttachedCondition = true;
+      }
       if (!table.startsWith('<')) tables.add(table);
       totalEstimatedRows += rows;
       if (scanType === 'ALL' && rows > config.maxFullScanRows) {
-        risks.push({ table, scanType, estimatedRows: rows, key, possibleKeys, reason: 'full_scan' });
+        risks.push({ table, scanType, estimatedRows: rows, key, usedKeyParts, possibleKeys, reason: 'full_scan' });
       } else if (rows > config.maxEstimatedRows) {
-        risks.push({ table, scanType, estimatedRows: rows, key, possibleKeys, reason: 'large_scan' });
+        risks.push({ table, scanType, estimatedRows: rows, key, usedKeyParts, possibleKeys, reason: 'large_scan' });
       }
     }
     for (const value of Object.values(obj)) {
@@ -149,6 +187,19 @@ export function parseMysqlExplainJson(rawJson: unknown, config: PlanGuardConfig 
       estimatedRows: totalEstimatedRows,
       reason: 'large_scan',
     });
+  }
+  const isSafeIndexTopN = hasBoundedSimpleTopNLimit(sql)
+    && tableNodeCount === 1
+    && tables.size === 1
+    && !hasFilesort
+    && !hasTempTable
+    && !hasGrouping
+    && !hasAttachedCondition
+    && risks.length === 1
+    && risks[0].reason === 'large_scan'
+    && SAFE_TOP_N_ACCESS_TYPES.has(risks[0].scanType);
+  if (isSafeIndexTopN) {
+    return { risks: [], totalEstimatedRows, tables: [...tables] };
   }
   return { risks, totalEstimatedRows, tables: [...tables] };
 }
@@ -198,8 +249,8 @@ export function parsePostgresExplainJson(rawJson: unknown, config: PlanGuardConf
   return { risks, totalEstimatedRows, tables: [...tables] };
 }
 
-export function parseExplainPlan(dialect: SqlDialect, rawJson: unknown, config: PlanGuardConfig = planGuardConfig()): ExplainAnalysis {
-  return dialect === 'mysql' ? parseMysqlExplainJson(rawJson, config) : parsePostgresExplainJson(rawJson, config);
+export function parseExplainPlan(dialect: SqlDialect, rawJson: unknown, config: PlanGuardConfig = planGuardConfig(), sql?: string): ExplainAnalysis {
+  return dialect === 'mysql' ? parseMysqlExplainJson(rawJson, config, sql) : parsePostgresExplainJson(rawJson, config);
 }
 
 /** 仅允许安全标识符进入 SHOW INDEX / pg_indexes 查索引。 */
@@ -212,6 +263,56 @@ export function safeTableName(table: string): string | undefined {
   return undefined;
 }
 
+const MAX_INDEXES_PER_TABLE = 10;
+const INDEX_SUMMARY_TOTAL_BUDGET = 480;
+
+/** 按相关性排序并去重同列组合，把每张表的索引列表控制在安全字节预算内，避免撑爆上游 1500B 错误截断线。 */
+function formatCompactIndexes(indexes: readonly IndexInfo[], risk: PlanTableRisk, maxBytes: number): string {
+  const possible = new Set((risk.possibleKeys ?? []).map(name => name.toLowerCase()));
+  const chosen = risk.key?.toLowerCase();
+  const priority = (idx: IndexInfo) => {
+    const lower = idx.name.toLowerCase();
+    if (chosen && lower === chosen) return 0;
+    if (possible.has(lower)) return 1;
+    if (lower === 'primary' || idx.unique) return 2;
+    return 3;
+  };
+  const ranked = [...indexes]
+    .map((idx, order) => ({ idx, order, rank: priority(idx) }))
+    .sort((a, b) => a.rank - b.rank || a.order - b.order);
+
+  const uniqueByColumns: IndexInfo[] = [];
+  const seenColumns = new Set<string>();
+  let duplicateColumnSets = 0;
+  for (const { idx } of ranked) {
+    const signature = idx.columns.map(col => col.toLowerCase()).join('\0');
+    if (seenColumns.has(signature)) {
+      duplicateColumnSets += 1;
+      continue;
+    }
+    seenColumns.add(signature);
+    uniqueByColumns.push(idx);
+  }
+
+  const kept: string[] = [];
+  let usedBytes = 0;
+  for (const idx of uniqueByColumns) {
+    if (kept.length >= MAX_INDEXES_PER_TABLE) break;
+    const item = `${idx.name}(${idx.columns.join(', ')})${idx.unique ? ' [unique]' : ''}`;
+    const sep = kept.length ? '; ' : '';
+    const nextBytes = usedBytes + Buffer.byteLength(sep + item);
+    if (kept.length > 0 && nextBytes > maxBytes) break;
+    kept.push(item);
+    usedBytes = nextBytes;
+  }
+
+  const omitted = uniqueByColumns.length - kept.length;
+  const notes: string[] = [];
+  if (omitted > 0) notes.push(`+${omitted} more`);
+  if (duplicateColumnSets > 0) notes.push(`${duplicateColumnSets} duplicate column ${duplicateColumnSets === 1 ? 'set' : 'sets'} omitted`);
+  return `${kept.join('; ')}${notes.length ? ` (${notes.join(', ')})` : ''}`;
+}
+
 export function formatBlockedPlanMessage(
   analysis: ExplainAnalysis,
   indexesByTable: Record<string, IndexInfo[]>,
@@ -219,18 +320,18 @@ export function formatBlockedPlanMessage(
   semanticTables?: readonly DataTableSpec[],
 ): string {
   const lines = ['Blocked by SQL plan guard before execution (online OLTP database protection):'];
+  const indexLines: string[] = [];
+  const indexedRiskCount = analysis.risks.filter(risk => indexesByTable[risk.table]?.length).length;
+  const perTableIndexBudget = Math.max(200, Math.floor(INDEX_SUMMARY_TOTAL_BUDGET / Math.max(1, indexedRiskCount)));
+
   for (const risk of analysis.risks) {
+    const usedParts = risk.usedKeyParts?.length ? ` [used: ${risk.usedKeyParts.join(', ')}]` : '';
     const detail = risk.reason === 'full_scan'
       ? `full table scan (${risk.scanType}), estimated ${risk.estimatedRows.toLocaleString('en-US')} rows (limit ${config.maxFullScanRows.toLocaleString('en-US')})`
       : risk.reason === 'high_cost'
         ? `high-cost scan (${risk.scanType}), cost ${Math.round(risk.cost ?? 0).toLocaleString('en-US')} (limit ${config.maxPgCost.toLocaleString('en-US')})`
-        : `large scan (${risk.scanType}${risk.key ? ` via ${risk.key}` : ''}), estimated ${risk.estimatedRows.toLocaleString('en-US')} rows (limit ${config.maxEstimatedRows.toLocaleString('en-US')})`;
+        : `large scan (${risk.scanType}${risk.key ? ` via ${risk.key}${usedParts}` : ''}), estimated ${risk.estimatedRows.toLocaleString('en-US')} rows (limit ${config.maxEstimatedRows.toLocaleString('en-US')})`;
     lines.push(`- Table \`${risk.table}\`: ${detail}.`);
-    const indexes = indexesByTable[risk.table];
-    if (indexes?.length) {
-      const formatted = indexes.map(idx => `${idx.name}(${idx.columns.join(', ')})${idx.unique ? ' [unique]' : ''}`).join('; ');
-      lines.push(`  Available indexes on \`${risk.table}\`: ${formatted}.`);
-    }
     const spec = semanticTables?.find(t => t.table.toLowerCase() === risk.table.toLowerCase() || t.table.toLowerCase().endsWith(`.${risk.table.toLowerCase()}`));
     if (spec?.preferredSummaryTable) {
       lines.push(`  Project catalog hint: prefer summary table \`${spec.preferredSummaryTable}\`.`);
@@ -238,8 +339,13 @@ export function formatBlockedPlanMessage(
     if (spec?.preferredChunkColumn) {
       lines.push(`  Project catalog hint: slice with sql_chunked_query on \`${spec.preferredChunkColumn}\` (${spec.preferredChunkMode ?? 'time'}).`);
     }
+    const indexes = indexesByTable[risk.table];
+    if (indexes?.length) {
+      indexLines.push(`Relevant indexes on \`${risk.table}\`: ${formatCompactIndexes(indexes, risk, perTableIndexBudget)}.`);
+    }
   }
-  lines.push('Action: narrow the WHERE predicate to an indexed column, query a summary table, or use `sql_chunked_query` to aggregate across small indexed time/ID slices serially.');
+  lines.push('Action: narrow the WHERE range or add a more selective leading indexed column, query a summary table, or use `sql_chunked_query` to aggregate across small indexed time/integer slices serially (use chunkMode="integer" for Unix epoch timestamp or ID columns).');
+  lines.push(...indexLines);
   return lines.join('\n');
 }
 
@@ -268,7 +374,7 @@ export async function enforceSqlPlanGuard(
     // 语法错误 / 权限错误等直接上抛，让模型立刻修正 SQL，而不是继续盲跑同一句错误 SQL
     throw error;
   }
-  const analysis = parseExplainPlan(dialect, rawPlan, config);
+  const analysis = parseExplainPlan(dialect, rawPlan, config, sql);
   if (!analysis.risks.length) return;
 
   const indexesByTable: Record<string, IndexInfo[]> = {};
