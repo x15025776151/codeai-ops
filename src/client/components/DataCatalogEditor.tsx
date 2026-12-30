@@ -104,7 +104,20 @@ export function DataCatalogEditor({ project, ops }: { project: Project; ops: Ops
         method: 'POST',
         body: JSON.stringify({ resourceId: importResourceId }),
       });
+      const candidateByName = new Map(res.candidates.map(c => [c.table.toLowerCase(), c]));
       const existingByName = new Set(catalog.tables.map(item => item.table.toLowerCase()));
+      let updatedCount = 0;
+      const mergedExisting = catalog.tables.map(item => {
+        const c = candidateByName.get(item.table.toLowerCase());
+        if (!c) return item;
+        const isDefaultSummary = item.summary === item.table || item.summary.startsWith(`${item.table} (~`);
+        const nextSummary = isDefaultSummary && c.tableComment ? c.suggestedSummary : item.summary;
+        const canEnrichNotes = Boolean(c.suggestedNotes) && (!item.notes || (item.notes.startsWith('Indexes:') && !item.notes.includes('Columns:') && Boolean(c.columnComments?.length)));
+        const nextNotes = canEnrichNotes ? c.suggestedNotes : item.notes;
+        if (nextSummary === item.summary && nextNotes === item.notes) return item;
+        updatedCount += 1;
+        return { ...item, summary: nextSummary, ...(nextNotes ? { notes: nextNotes } : {}) };
+      });
       const additions = res.candidates
         .filter(c => !existingByName.has(c.table.toLowerCase()))
         .map(c => ({
@@ -112,25 +125,26 @@ export function DataCatalogEditor({ project, ops }: { project: Project; ops: Ops
           table: c.table,
           tier: c.tier,
           ...(c.estimatedRows ? { estimatedRows: c.estimatedRows } : {}),
-          summary: `${c.table}${c.sizeMb ? ` (~${c.sizeMb}MB)` : ''}`,
+          summary: c.suggestedSummary,
           requiredFilterColumns: c.suggestedFilterColumns,
           ...(c.suggestedChunkColumn ? { preferredChunkColumn: c.suggestedChunkColumn, preferredChunkMode: c.suggestedChunkMode } : {}),
-          ...(c.indexes.length ? { notes: `Indexes: ${c.indexes.map(i => `${i.name}(${i.columns.join(',')})`).join('; ')}`.slice(0, 1000) } : {}),
+          ...(c.suggestedNotes ? { notes: c.suggestedNotes } : {}),
         }));
       setImportMeta(t('ops.repositories.dataImportMeta', {
         dialect: res.dialect,
         version: res.serverVersion ? ` ${res.serverVersion}` : '',
         count: res.candidates.length,
       }));
-      if (additions.length) {
+      const changedCount = additions.length + updatedCount;
+      if (changedCount) {
         const saved = await request<ProjectDataCatalog>(`/api/v1/projects/${project.id}/data-catalog`, {
           method: 'PUT',
-          body: JSON.stringify({ ...catalog, tables: [...catalog.tables, ...additions] }),
+          body: JSON.stringify({ ...catalog, tables: [...mergedExisting, ...additions] }),
         });
         setCatalog(saved);
         await ops.refresh();
       }
-      ops.notify(t('ops.toast.schemaImported', { count: additions.length }));
+      ops.notify(t('ops.toast.schemaImported', { count: changedCount }));
     } catch (reason) {
       ops.setError(errorMessage(reason));
     } finally {

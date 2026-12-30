@@ -9,6 +9,8 @@ export interface RawTableMeta {
   table: string;
   estimatedRows: number;
   sizeMb: number;
+  tableComment?: string;
+  columnComments?: Array<{ column: string; comment: string }>;
   indexes: Array<{ name: string; columns: string[]; unique: boolean }>;
   columnTypes: Record<string, string>;
 }
@@ -17,6 +19,30 @@ const SUMMARY_NAME_REGEX = /(^|_)(dws|ads|dm|agg|stat|stats|summary|report|daily
 const TIME_TYPE_REGEX = /(timestamp|datetime|date)/i;
 const INT_TYPE_REGEX = /(int|serial|bigint|smallint)/i;
 const PREFERRED_TIME_COL_REGEX = /(created?_?at|create_?time|order_?time|pay_?time|event_?time|biz_?time|log_?time|^dt$|^stat_?date$)/i;
+const MYSQL_INNODB_FREE_REGEX = /^InnoDB free:/i;
+
+function cleanComment(raw: unknown, maxLen: number): string | undefined {
+  const text = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!text || MYSQL_INNODB_FREE_REGEX.test(text)) return undefined;
+  return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text;
+}
+
+function formatSuggestedNotes(
+  indexes: ReadonlyArray<{ name: string; columns: string[] }>,
+  columnComments: ReadonlyArray<{ column: string; comment: string }>,
+): string | undefined {
+  const parts: string[] = [];
+  if (indexes.length) {
+    parts.push(`Indexes: ${indexes.map(i => `${i.name}(${i.columns.join(',')})`).join('; ')}`);
+  }
+  if (columnComments.length) {
+    const formatted = columnComments.map(c => `${c.column}(${c.comment})`).join('; ');
+    parts.push(`Columns: ${formatted}`);
+  }
+  if (!parts.length) return undefined;
+  const joined = parts.join('\n');
+  return joined.length > 1000 ? `${joined.slice(0, 999)}…` : joined;
+}
 
 export function formatEstimatedRows(rows: number): string | undefined {
   if (!Number.isFinite(rows) || rows <= 0) return undefined;
@@ -53,14 +79,30 @@ export function buildSchemaCandidates(rawTables: readonly RawTableMeta[]): Schem
       suggestedFilterColumns.push(suggestedChunkColumn);
     }
 
+    const tableComment = cleanComment(meta.tableComment, 240);
+    const columnComments = (meta.columnComments ?? [])
+      .map(item => {
+        const comment = cleanComment(item.comment, 120);
+        return comment ? { column: item.column, comment } : undefined;
+      })
+      .filter((item): item is { column: string; comment: string } => Boolean(item))
+      .slice(0, 40);
+    const sizeSuffix = meta.sizeMb ? ` (~${meta.sizeMb}MB)` : '';
+    const suggestedSummary = (tableComment ? `${tableComment}${sizeSuffix}` : `${meta.table}${sizeSuffix}`).slice(0, 300);
+    const suggestedNotes = formatSuggestedNotes(meta.indexes, columnComments);
+
     return {
       table: meta.table,
       estimatedRows: formatEstimatedRows(meta.estimatedRows),
       sizeMb: meta.sizeMb,
       tier,
+      ...(tableComment ? { tableComment } : {}),
+      ...(columnComments.length ? { columnComments } : {}),
       indexes: meta.indexes,
       suggestedFilterColumns,
       ...(suggestedChunkColumn ? { suggestedChunkColumn, suggestedChunkMode } : {}),
+      suggestedSummary,
+      ...(suggestedNotes ? { suggestedNotes } : {}),
     };
   });
 }
@@ -94,7 +136,8 @@ export async function inspectSqlResourceSchema(
         const serverVersion = Array.isArray(verRows) ? String((verRows[0] as Record<string, unknown> | undefined)?.version ?? '') || undefined : undefined;
         const [tableRows] = await db.query(
           `SELECT TABLE_NAME AS table_name, COALESCE(TABLE_ROWS, 0) AS estimated_rows,
-                  ROUND((COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0)) / 1024 / 1024, 1) AS size_mb
+                  ROUND((COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0)) / 1024 / 1024, 1) AS size_mb,
+                  COALESCE(TABLE_COMMENT, '') AS table_comment
              FROM information_schema.TABLES
             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
             ORDER BY (COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0)) DESC
@@ -112,9 +155,10 @@ export async function inspectSqlResourceSchema(
           names,
         );
         const [colRows] = await db.query(
-          `SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name, DATA_TYPE AS data_type
+          `SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name, DATA_TYPE AS data_type, COALESCE(COLUMN_COMMENT, '') AS column_comment
              FROM information_schema.COLUMNS
-            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${placeholders})`,
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${placeholders})
+            ORDER BY TABLE_NAME, ORDINAL_POSITION`,
           names,
         );
         const idxByTable = new Map<string, Map<string, { unique: boolean; columns: string[] }>>();
@@ -130,13 +174,21 @@ export async function inspectSqlResourceSchema(
           idxByTable.set(t, tMap);
         }
         const colsByTable = new Map<string, Record<string, string>>();
+        const commentsByTable = new Map<string, Array<{ column: string; comment: string }>>();
         for (const row of (Array.isArray(colRows) ? colRows : []) as Array<Record<string, unknown>>) {
           const t = String(row.table_name ?? '');
-          const c = String(row.column_name ?? '').toLowerCase();
+          const rawCol = String(row.column_name ?? '');
+          const c = rawCol.toLowerCase();
           if (!t || !c) continue;
           const rec = colsByTable.get(t) ?? {};
           rec[c] = String(row.data_type ?? '');
           colsByTable.set(t, rec);
+          const comment = cleanComment(row.column_comment, 120);
+          if (comment) {
+            const list = commentsByTable.get(t) ?? [];
+            list.push({ column: rawCol, comment });
+            commentsByTable.set(t, list);
+          }
         }
         const rawMeta: RawTableMeta[] = tables.map(r => {
           const name = String(r.table_name);
@@ -145,6 +197,8 @@ export async function inspectSqlResourceSchema(
             table: name,
             estimatedRows: Number(r.estimated_rows ?? 0),
             sizeMb: Number(r.size_mb ?? 0),
+            tableComment: String(r.table_comment ?? ''),
+            columnComments: commentsByTable.get(name),
             indexes: idxMap ? [...idxMap.entries()].map(([idxName, v]) => ({ name: idxName, columns: v.columns, unique: v.unique })) : [],
             columnTypes: colsByTable.get(name) ?? {},
           };
@@ -169,13 +223,15 @@ export async function inspectSqlResourceSchema(
       const tableRes = await db.query(
         pgSchema
           ? `SELECT relname AS table_name, COALESCE(n_live_tup, 0) AS estimated_rows,
-                    round(pg_total_relation_size(relid) / 1024.0 / 1024.0, 1) AS size_mb
+                    round(pg_total_relation_size(relid) / 1024.0 / 1024.0, 1) AS size_mb,
+                    COALESCE(pg_catalog.obj_description(relid, 'pg_class'), '') AS table_comment
                FROM pg_stat_user_tables
               WHERE schemaname = $1
               ORDER BY pg_total_relation_size(relid) DESC
               LIMIT 50`
           : `SELECT relname AS table_name, COALESCE(n_live_tup, 0) AS estimated_rows,
-                    round(pg_total_relation_size(relid) / 1024.0 / 1024.0, 1) AS size_mb
+                    round(pg_total_relation_size(relid) / 1024.0 / 1024.0, 1) AS size_mb,
+                    COALESCE(pg_catalog.obj_description(relid, 'pg_class'), '') AS table_comment
                FROM pg_stat_user_tables
               WHERE schemaname = current_schema()
               ORDER BY pg_total_relation_size(relid) DESC
@@ -192,8 +248,22 @@ export async function inspectSqlResourceSchema(
       );
       const colRes = await db.query(
         pgSchema
-          ? 'SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = $1 AND table_name = ANY($2::text[])'
-          : 'SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ANY($1::text[])',
+          ? `SELECT c.relname AS table_name, a.attname AS column_name,
+                    pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
+                    COALESCE(pg_catalog.col_description(c.oid, a.attnum), '') AS column_comment
+               FROM pg_catalog.pg_class c
+               JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+               JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+              WHERE n.nspname = $1 AND c.relname = ANY($2::text[]) AND a.attnum > 0 AND NOT a.attisdropped
+              ORDER BY c.relname, a.attnum`
+          : `SELECT c.relname AS table_name, a.attname AS column_name,
+                    pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
+                    COALESCE(pg_catalog.col_description(c.oid, a.attnum), '') AS column_comment
+               FROM pg_catalog.pg_class c
+               JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+               JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+              WHERE n.nspname = current_schema() AND c.relname = ANY($1::text[]) AND a.attnum > 0 AND NOT a.attisdropped
+              ORDER BY c.relname, a.attnum`,
         pgSchema ? [pgSchema, names] : [names],
       );
       const idxByTable = new Map<string, Array<{ name: string; columns: string[]; unique: boolean }>>();
@@ -205,11 +275,19 @@ export async function inspectSqlResourceSchema(
         idxByTable.set(t, list);
       }
       const colsByTable = new Map<string, Record<string, string>>();
+      const commentsByTable = new Map<string, Array<{ column: string; comment: string }>>();
       for (const row of colRes.rows) {
         const t = String(row.table_name ?? '');
+        const rawCol = String(row.column_name ?? '');
         const rec = colsByTable.get(t) ?? {};
-        rec[String(row.column_name ?? '').toLowerCase()] = String(row.data_type ?? '');
+        rec[rawCol.toLowerCase()] = String(row.data_type ?? '');
         colsByTable.set(t, rec);
+        const comment = cleanComment(row.column_comment, 120);
+        if (comment) {
+          const list = commentsByTable.get(t) ?? [];
+          list.push({ column: rawCol, comment });
+          commentsByTable.set(t, list);
+        }
       }
       const rawMeta: RawTableMeta[] = tableRes.rows.map(r => {
         const name = String(r.table_name);
@@ -217,6 +295,8 @@ export async function inspectSqlResourceSchema(
           table: name,
           estimatedRows: Number(r.estimated_rows ?? 0),
           sizeMb: Number(r.size_mb ?? 0),
+          tableComment: String(r.table_comment ?? ''),
+          columnComments: commentsByTable.get(name),
           indexes: idxByTable.get(name) ?? [],
           columnTypes: colsByTable.get(name) ?? {},
         };

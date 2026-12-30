@@ -99,10 +99,14 @@ export type SchemaImportCandidate = {
   estimatedRows?: string;
   sizeMb?: number;
   tier: DataTableTier;
+  tableComment?: string;
+  columnComments?: Array<{ column: string; comment: string }>;
   indexes: Array<{ name: string; columns: string[]; unique: boolean }>;
   suggestedFilterColumns: string[];
   suggestedChunkColumn?: string;
   suggestedChunkMode?: 'time' | 'integer';
+  suggestedSummary: string;
+  suggestedNotes?: string;
 };
 export type SchemaImportResult = {
   resourceId: string;

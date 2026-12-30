@@ -69,6 +69,11 @@ test('buildSchemaCandidates infers detail/summary/dimension tiers and time vs in
       table: 'orders',
       estimatedRows: 82_400_000,
       sizeMb: 42000,
+      tableComment: '线上订单主表',
+      columnComments: [
+        { column: 'status', comment: '1待支付 2已支付 3已完成' },
+        { column: 'amount_cents', comment: '实付金额(分)' },
+      ],
       indexes: [
         { name: 'PRIMARY', columns: ['id'], unique: true },
         { name: 'idx_created_at', columns: ['created_at', 'status'], unique: false },
@@ -96,6 +101,10 @@ test('buildSchemaCandidates infers detail/summary/dimension tiers and time vs in
   assert.deepEqual(candidates[0].suggestedFilterColumns, ['created_at']);
   assert.equal(candidates[0].suggestedChunkColumn, 'created_at');
   assert.equal(candidates[0].suggestedChunkMode, 'time');
+  assert.equal(candidates[0].tableComment, '线上订单主表');
+  assert.match(candidates[0].suggestedSummary, /线上订单主表.*42000MB/);
+  assert.match(candidates[0].suggestedNotes ?? '', /Indexes: PRIMARY\(id\)/);
+  assert.match(candidates[0].suggestedNotes ?? '', /Columns: status\(1待支付 2已支付 3已完成\); amount_cents\(实付金额\(分\)\)/);
 
   assert.equal(candidates[1].tier, 'summary');
   assert.equal(candidates[1].suggestedChunkColumn, 'dt');
