@@ -12,6 +12,16 @@ export interface PlanGuardConfig {
   maxPgCost: number;
 }
 
+export interface PlanScanBreakdown {
+  table: string;
+  scans: number;
+  scanType: string;
+  estimatedRows: number;
+  key?: string | null;
+  usedKeyParts?: string[];
+  possibleKeys?: string[];
+}
+
 export interface PlanTableRisk {
   table: string;
   scanType: string;
@@ -20,6 +30,7 @@ export interface PlanTableRisk {
   key?: string | null;
   usedKeyParts?: string[];
   possibleKeys?: string[];
+  breakdown?: PlanScanBreakdown[];
   reason: 'full_scan' | 'large_scan' | 'high_cost';
 }
 
@@ -61,18 +72,123 @@ export function shouldRunPlanGuard(sql: string): boolean {
   return true;
 }
 
-/** 提取 SQL 中 FROM / JOIN 后的表名（去引号与 schema 前缀，供语义约束静态匹配）。 */
-export function extractReferencedTables(sql: string): string[] {
-  const found = new Set<string>();
-  const regex = /\b(?:FROM|JOIN)\s+([`"']?[A-Za-z_][A-Za-z0-9_$]*[`"']?(?:\.[`"']?[A-Za-z_][A-Za-z0-9_$]*[`"']?)?)/gi;
-  for (const match of sql.matchAll(regex)) {
-    const raw = match[1].replace(/[`"']/g, '');
-    if (/^(SELECT|LATERAL|UNNEST|VALUES)$/i.test(raw)) continue;
-    found.add(raw.toLowerCase());
-    const dot = raw.lastIndexOf('.');
-    if (dot >= 0) found.add(raw.slice(dot + 1).toLowerCase());
+const SQL_NON_ALIAS_KEYWORDS = new Set([
+  'where', 'on', 'using', 'join', 'inner', 'left', 'right', 'full', 'cross', 'straight_join',
+  'natural', 'outer', 'group', 'order', 'having', 'limit', 'offset', 'union', 'except',
+  'intersect', 'set', 'values', 'force', 'use', 'ignore', 'partition', 'into', 'for',
+  'lock', 'window', 'qualify', 'fetch', 'lateral', 'as', 'select', 'from', 'and', 'or',
+]);
+
+function stripSqlStringLiterals(sql: string): string {
+  return sql.replace(/'(?:\\.|''|[^'\\])*'/g, "''");
+}
+
+function unquoteIdent(raw: string): string {
+  return raw.replace(/[`"]/g, '');
+}
+
+function isIdentToken(token: string | undefined): token is string {
+  if (!token) return false;
+  return /^(?:`[^`]+`|"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)$/.test(token);
+}
+
+/** 轻量词法扫描：提取 SQL 中所有物理表引用及 `alias -> physical_table` 映射（兼容 schema 前缀、引号、JOIN 与逗号隐式连接）。 */
+function parseSqlTableReferences(sql: string): { tables: string[]; aliases: Record<string, string> } {
+  const cleaned = stripSqlStringLiterals(sql);
+  const tokens = cleaned.match(/`[^`]+`|"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*|[(),.]/g) ?? [];
+  const tables = new Set<string>();
+  const aliases: Record<string, string> = {};
+  const fromDepthStack: number[] = [];
+  let depth = 0;
+
+  const consumeTableItem = (startIndex: number): number => {
+    let i = startIndex;
+    if (tokens[i] === '(') return i; // 子查询派生表：保留括号继续向内扫描内层表
+    if (tokens[i]?.toUpperCase() === 'LATERAL') i += 1;
+    if (!isIdentToken(tokens[i])) return startIndex;
+    const first = unquoteIdent(tokens[i]);
+    if (/^(SELECT|LATERAL|UNNEST|VALUES)$/i.test(first)) return startIndex;
+    i += 1;
+
+    let fullName = first;
+    let shortName = first;
+    if (tokens[i] === '.' && isIdentToken(tokens[i + 1])) {
+      shortName = unquoteIdent(tokens[i + 1]);
+      fullName = `${first}.${shortName}`;
+      i += 2;
+    }
+    tables.add(fullName.toLowerCase());
+    tables.add(shortName.toLowerCase());
+
+    // 可选表别名：`table AS alias` 或 `table alias`
+    if (tokens[i]?.toUpperCase() === 'AS' && isIdentToken(tokens[i + 1])) {
+      const alias = unquoteIdent(tokens[i + 1]);
+      if (alias.toLowerCase() !== shortName.toLowerCase()) {
+        aliases[alias.toLowerCase()] = shortName;
+      }
+      i += 2;
+    } else if (isIdentToken(tokens[i])) {
+      const candidate = unquoteIdent(tokens[i]);
+      if (!SQL_NON_ALIAS_KEYWORDS.has(candidate.toLowerCase())) {
+        if (candidate.toLowerCase() !== shortName.toLowerCase()) {
+          aliases[candidate.toLowerCase()] = shortName;
+        }
+        i += 1;
+      }
+    }
+    return i;
+  };
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token === '(') {
+      depth += 1;
+      continue;
+    }
+    if (token === ')') {
+      while (fromDepthStack.length && fromDepthStack[fromDepthStack.length - 1] >= depth) {
+        fromDepthStack.pop();
+      }
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    const upper = token.toUpperCase();
+    if (upper === 'FROM') {
+      if (fromDepthStack[fromDepthStack.length - 1] !== depth) fromDepthStack.push(depth);
+      const next = consumeTableItem(i + 1);
+      if (next > i + 1) i = next - 1;
+      continue;
+    }
+    if (upper === 'JOIN' || upper === 'STRAIGHT_JOIN') {
+      const next = consumeTableItem(i + 1);
+      if (next > i + 1) i = next - 1;
+      continue;
+    }
+    if (token === ',' && fromDepthStack[fromDepthStack.length - 1] === depth) {
+      const next = consumeTableItem(i + 1);
+      if (next > i + 1) i = next - 1;
+      continue;
+    }
+    if (
+      fromDepthStack[fromDepthStack.length - 1] === depth
+      && (upper === 'WHERE' || upper === 'GROUP' || upper === 'ORDER' || upper === 'HAVING'
+        || upper === 'LIMIT' || upper === 'UNION' || upper === 'EXCEPT' || upper === 'INTERSECT'
+        || upper === 'WINDOW' || upper === 'FOR' || upper === 'LOCK' || upper === 'SET')
+    ) {
+      fromDepthStack.pop();
+    }
   }
-  return [...found];
+  return { tables: [...tables], aliases };
+}
+
+/** 提取 SQL 中 FROM / JOIN / 逗号连接后的表名（去引号与 schema 前缀，供语义约束静态匹配）。 */
+export function extractReferencedTables(sql: string): string[] {
+  return parseSqlTableReferences(sql).tables;
+}
+
+/** 提取 SQL 中表别名到物理表名的映射（key 为小写别名，value 为去 schema 后的物理表名）。 */
+export function extractTableAliases(sql: string): Record<string, string> {
+  return parseSqlTableReferences(sql).aliases;
 }
 
 /** 检查项目数据语义中声明的必选过滤列；命中违规时在发往数据库前直接拦截。 */
@@ -93,8 +209,11 @@ export function checkSemanticTableConstraints(sql: string, tables: readonly Data
       return !new RegExp(`(?:^|[^A-Za-z0-9_$])${escaped}(?:$|[^A-Za-z0-9_$])`, 'i').test(filterRegion);
     });
     if (missing.length === spec.requiredFilterColumns.length) {
+      const colClause = spec.requiredFilterColumns.length > 1
+        ? `at least one of [${spec.requiredFilterColumns.join(', ')}]`
+        : `[${spec.requiredFilterColumns.join(', ')}]`;
       const parts = [
-        `Table \`${spec.table}\` requires an indexed filter on [${spec.requiredFilterColumns.join(', ')}] in WHERE.`,
+        `Table \`${spec.table}\` requires an indexed filter on ${colClause} in WHERE.`,
       ];
       if (spec.preferredSummaryTable) parts.push(`Prefer summary table \`${spec.preferredSummaryTable}\` when possible.`);
       if (spec.preferredChunkColumn) parts.push(`For multi-day totals, use sql_chunked_query sliced by \`${spec.preferredChunkColumn}\` (${spec.preferredChunkMode ?? 'time'}).`);
@@ -132,11 +251,40 @@ function hasBoundedSimpleTopNLimit(sql: string | undefined): boolean {
   return false;
 }
 
+function recordBreakdown(
+  map: Map<string, PlanScanBreakdown & { peakRows: number }>,
+  entry: Omit<PlanScanBreakdown, 'scans'>,
+): void {
+  const existing = map.get(entry.table);
+  if (!existing) {
+    map.set(entry.table, { ...entry, scans: 1, peakRows: entry.estimatedRows });
+    return;
+  }
+  existing.scans += 1;
+  existing.estimatedRows += entry.estimatedRows;
+  if (entry.possibleKeys?.length) {
+    existing.possibleKeys = [...new Set([...(existing.possibleKeys ?? []), ...entry.possibleKeys])];
+  }
+  if (entry.estimatedRows > existing.peakRows) {
+    existing.peakRows = entry.estimatedRows;
+    existing.scanType = entry.scanType;
+    existing.key = entry.key;
+    existing.usedKeyParts = entry.usedKeyParts;
+  }
+}
+
+function finalizeBreakdown(map: Map<string, PlanScanBreakdown & { peakRows: number }>): PlanScanBreakdown[] {
+  return [...map.values()]
+    .sort((a, b) => b.estimatedRows - a.estimatedRows)
+    .map(({ peakRows: _peak, ...rest }) => rest);
+}
+
 /** 解析 MySQL 5.7 / 8.0 `EXPLAIN FORMAT=JSON` 结果树。 */
 export function parseMysqlExplainJson(rawJson: unknown, config: PlanGuardConfig = planGuardConfig(), sql?: string): ExplainAnalysis {
   const root = typeof rawJson === 'string' ? JSON.parse(rawJson) as unknown : rawJson;
   const risks: PlanTableRisk[] = [];
   const tables = new Set<string>();
+  const breakdownMap = new Map<string, PlanScanBreakdown & { peakRows: number }>();
   let totalEstimatedRows = 0;
   let tableNodeCount = 0;
   let hasFilesort = false;
@@ -169,6 +317,7 @@ export function parseMysqlExplainJson(rawJson: unknown, config: PlanGuardConfig 
       }
       if (!table.startsWith('<')) tables.add(table);
       totalEstimatedRows += rows;
+      recordBreakdown(breakdownMap, { table, scanType, estimatedRows: rows, key, usedKeyParts, possibleKeys });
       if (scanType === 'ALL' && rows > config.maxFullScanRows) {
         risks.push({ table, scanType, estimatedRows: rows, key, usedKeyParts, possibleKeys, reason: 'full_scan' });
       } else if (rows > config.maxEstimatedRows) {
@@ -185,6 +334,7 @@ export function parseMysqlExplainJson(rawJson: unknown, config: PlanGuardConfig 
       table: [...tables].join(', '),
       scanType: 'combined',
       estimatedRows: totalEstimatedRows,
+      breakdown: finalizeBreakdown(breakdownMap),
       reason: 'large_scan',
     });
   }
@@ -209,6 +359,7 @@ export function parsePostgresExplainJson(rawJson: unknown, config: PlanGuardConf
   const root = typeof rawJson === 'string' ? JSON.parse(rawJson) as unknown : rawJson;
   const risks: PlanTableRisk[] = [];
   const tables = new Set<string>();
+  const breakdownMap = new Map<string, PlanScanBreakdown & { peakRows: number }>();
   let totalEstimatedRows = 0;
 
   const visit = (node: unknown) => {
@@ -226,6 +377,7 @@ export function parsePostgresExplainJson(rawJson: unknown, config: PlanGuardConf
       const key = typeof obj['Index Name'] === 'string' ? obj['Index Name'] : null;
       tables.add(relation);
       totalEstimatedRows += rows;
+      recordBreakdown(breakdownMap, { table: relation, scanType: nodeType, estimatedRows: rows, key });
       if (nodeType === 'Seq Scan' && rows > config.maxFullScanRows) {
         risks.push({ table: relation, scanType: nodeType, estimatedRows: rows, cost, key, reason: 'full_scan' });
       } else if (rows > config.maxEstimatedRows) {
@@ -243,6 +395,7 @@ export function parsePostgresExplainJson(rawJson: unknown, config: PlanGuardConf
       table: [...tables].join(', '),
       scanType: 'combined',
       estimatedRows: totalEstimatedRows,
+      breakdown: finalizeBreakdown(breakdownMap),
       reason: 'large_scan',
     });
   }
@@ -265,38 +418,74 @@ export function safeTableName(table: string): string | undefined {
 
 const MAX_INDEXES_PER_TABLE = 10;
 const INDEX_SUMMARY_TOTAL_BUDGET = 480;
+const BLOCKED_MESSAGE_MAX_BYTES = 1460;
+const MAX_BREAKDOWN_ITEMS = 4;
 
-/** 按相关性排序并去重同列组合，把每张表的索引列表控制在安全字节预算内，避免撑爆上游 1500B 错误截断线。 */
-function formatCompactIndexes(indexes: readonly IndexInfo[], risk: PlanTableRisk, maxBytes: number): string {
-  const possible = new Set((risk.possibleKeys ?? []).map(name => name.toLowerCase()));
-  const chosen = risk.key?.toLowerCase();
+type IndexHintTarget = Pick<PlanTableRisk, 'scanType' | 'key' | 'usedKeyParts' | 'possibleKeys'>;
+
+function analyzeRangeTruncation(indexes: readonly IndexInfo[], target: IndexHintTarget) {
+  const chosenLower = target.key?.toLowerCase();
+  const chosenIndex = chosenLower ? indexes.find(idx => idx.name.toLowerCase() === chosenLower) : undefined;
+  const usedCount = target.usedKeyParts?.length ?? 0;
+  if (target.scanType !== 'range' || !chosenIndex || usedCount === 0 || chosenIndex.columns.length <= usedCount) {
+    return { rangePrefixCol: undefined as string | undefined, truncatedCols: new Set<string>(), truncatedOriginal: [] as string[] };
+  }
+  const truncatedOriginal = chosenIndex.columns.slice(usedCount);
+  return {
+    rangePrefixCol: target.usedKeyParts?.[0]?.toLowerCase(),
+    truncatedCols: new Set(truncatedOriginal.map(col => col.toLowerCase())),
+    truncatedOriginal,
+  };
+}
+
+function rankIndexes(indexes: readonly IndexInfo[], target: IndexHintTarget) {
+  const possible = new Set((target.possibleKeys ?? []).map(name => name.toLowerCase()));
+  const chosen = target.key?.toLowerCase();
+  const { rangePrefixCol, truncatedCols, truncatedOriginal } = analyzeRangeTruncation(indexes, target);
+
   const priority = (idx: IndexInfo) => {
     const lower = idx.name.toLowerCase();
+    const lead = idx.columns[0]?.toLowerCase() ?? '';
+    const isPrimary = lower === 'primary';
     if (chosen && lower === chosen) return 0;
-    if (possible.has(lower)) return 1;
-    if (lower === 'primary' || idx.unique) return 2;
-    return 3;
+    if (possible.has(lower)) {
+      if (truncatedCols.size > 0) {
+        if (truncatedCols.has(lead)) return 1;
+        if (rangePrefixCol && lead !== rangePrefixCol && !isPrimary) return 2;
+      }
+      return 3;
+    }
+    if (truncatedCols.size > 0 && truncatedCols.has(lead)) return 4;
+    if (isPrimary || idx.unique) return 5;
+    return 6;
   };
+
   const ranked = [...indexes]
     .map((idx, order) => ({ idx, order, rank: priority(idx) }))
     .sort((a, b) => a.rank - b.rank || a.order - b.order);
 
-  const uniqueByColumns: IndexInfo[] = [];
+  const uniqueByColumns: Array<{ idx: IndexInfo; rank: number }> = [];
   const seenColumns = new Set<string>();
   let duplicateColumnSets = 0;
-  for (const { idx } of ranked) {
-    const signature = idx.columns.map(col => col.toLowerCase()).join('\0');
+  for (const item of ranked) {
+    const signature = item.idx.columns.map(col => col.toLowerCase()).join('\0');
     if (seenColumns.has(signature)) {
       duplicateColumnSets += 1;
       continue;
     }
     seenColumns.add(signature);
-    uniqueByColumns.push(idx);
+    uniqueByColumns.push({ idx: item.idx, rank: item.rank });
   }
+  return { uniqueByColumns, duplicateColumnSets, rangePrefixCol, truncatedOriginal };
+}
+
+/** 按相关性排序并去重同列组合，把每张表的索引列表控制在安全字节预算内，避免撑爆上游 1500B 错误截断线。 */
+function formatCompactIndexes(indexes: readonly IndexInfo[], target: IndexHintTarget, maxBytes: number): string {
+  const { uniqueByColumns, duplicateColumnSets } = rankIndexes(indexes, target);
 
   const kept: string[] = [];
   let usedBytes = 0;
-  for (const idx of uniqueByColumns) {
+  for (const { idx } of uniqueByColumns) {
     if (kept.length >= MAX_INDEXES_PER_TABLE) break;
     const item = `${idx.name}(${idx.columns.join(', ')})${idx.unique ? ' [unique]' : ''}`;
     const sep = kept.length ? '; ' : '';
@@ -313,16 +502,86 @@ function formatCompactIndexes(indexes: readonly IndexInfo[], risk: PlanTableRisk
   return `${kept.join('; ')}${notes.length ? ` (${notes.join(', ')})` : ''}`;
 }
 
+function buildRangeIndexHint(indexes: readonly IndexInfo[], target: IndexHintTarget, dialect?: SqlDialect): string | undefined {
+  if (dialect === 'postgresql' || !target.key || !target.usedKeyParts?.length) return undefined;
+  const { uniqueByColumns, truncatedOriginal } = rankIndexes(indexes, target);
+  if (!truncatedOriginal.length) return undefined;
+  const preferred = uniqueByColumns.filter(item => item.rank === 1 || item.rank === 2).slice(0, 2);
+  const candidates = preferred.length ? preferred : uniqueByColumns.filter(item => item.rank === 4).slice(0, 2);
+  if (!candidates.length) return undefined;
+  const cols = truncatedOriginal.slice(0, 2).map(col => `\`${col}\``).join('/');
+  const hints = candidates.map(item => `\`FORCE INDEX (${item.idx.name})\``).join(' or ');
+  return `  Index hint: \`${target.key}\` stopped at range prefix \`${target.usedKeyParts[0]}\`; if filtering by ${cols}, try ${hints}.`;
+}
+
+function resolvePhysicalTable(table: string, tableAliases?: Readonly<Record<string, string>>): string {
+  const mapped = tableAliases?.[table.toLowerCase()];
+  return mapped || table;
+}
+
+function formatTableLabel(table: string, tableAliases?: Readonly<Record<string, string>>): string {
+  const real = resolvePhysicalTable(table, tableAliases);
+  return real.toLowerCase() !== table.toLowerCase() ? `\`${table}\` (\`${real}\`)` : `\`${table}\``;
+}
+
+function findSemanticSpec(table: string, semanticTables?: readonly DataTableSpec[]): DataTableSpec | undefined {
+  const lower = table.toLowerCase();
+  return semanticTables?.find(t => t.table.toLowerCase() === lower || t.table.toLowerCase().endsWith(`.${lower}`));
+}
+
+function lookupIndexes(table: string, realTable: string, indexesByTable: Record<string, IndexInfo[]>): IndexInfo[] | undefined {
+  return indexesByTable[realTable]
+    ?? indexesByTable[realTable.toLowerCase()]
+    ?? indexesByTable[table]
+    ?? indexesByTable[table.toLowerCase()];
+}
+
+export interface BlockedPlanFormatContext {
+  dialect?: SqlDialect;
+  tableAliases?: Readonly<Record<string, string>>;
+}
+
 export function formatBlockedPlanMessage(
   analysis: ExplainAnalysis,
   indexesByTable: Record<string, IndexInfo[]>,
   config: PlanGuardConfig,
   semanticTables?: readonly DataTableSpec[],
+  context?: BlockedPlanFormatContext,
 ): string {
   const lines = ['Blocked by SQL plan guard before execution (online OLTP database protection):'];
-  const indexLines: string[] = [];
-  const indexedRiskCount = analysis.risks.filter(risk => indexesByTable[risk.table]?.length).length;
-  const perTableIndexBudget = Math.max(200, Math.floor(INDEX_SUMMARY_TOTAL_BUDGET / Math.max(1, indexedRiskCount)));
+  const aliases = context?.tableAliases;
+  const seenCatalogTables = new Set<string>();
+  const indexTargets = new Map<string, { table: string; indexes: IndexInfo[]; target: IndexHintTarget }>();
+
+  const appendCatalogHints = (realTable: string) => {
+    const key = realTable.toLowerCase();
+    if (seenCatalogTables.has(key)) return;
+    const spec = findSemanticSpec(realTable, semanticTables);
+    if (!spec) return;
+    seenCatalogTables.add(key);
+    if (spec.preferredSummaryTable) {
+      lines.push(`  Project catalog hint: prefer summary table \`${spec.preferredSummaryTable}\`.`);
+    }
+    if (spec.preferredChunkColumn) {
+      lines.push(`  Project catalog hint: slice with sql_chunked_query on \`${spec.preferredChunkColumn}\` (${spec.preferredChunkMode ?? 'time'}).`);
+    }
+  };
+
+  const registerIndexTarget = (realTable: string, indexes: IndexInfo[] | undefined, target: IndexHintTarget) => {
+    if (!indexes?.length) return;
+    const key = realTable.toLowerCase();
+    const existing = indexTargets.get(key);
+    if (!existing) {
+      indexTargets.set(key, { table: realTable, indexes, target });
+      return;
+    }
+    if (target.possibleKeys?.length) {
+      existing.target = {
+        ...existing.target,
+        possibleKeys: [...new Set([...(existing.target.possibleKeys ?? []), ...target.possibleKeys])],
+      };
+    }
+  };
 
   for (const risk of analysis.risks) {
     const usedParts = risk.usedKeyParts?.length ? ` [used: ${risk.usedKeyParts.join(', ')}]` : '';
@@ -331,21 +590,84 @@ export function formatBlockedPlanMessage(
       : risk.reason === 'high_cost'
         ? `high-cost scan (${risk.scanType}), cost ${Math.round(risk.cost ?? 0).toLocaleString('en-US')} (limit ${config.maxPgCost.toLocaleString('en-US')})`
         : `large scan (${risk.scanType}${risk.key ? ` via ${risk.key}${usedParts}` : ''}), estimated ${risk.estimatedRows.toLocaleString('en-US')} rows (limit ${config.maxEstimatedRows.toLocaleString('en-US')})`;
-    lines.push(`- Table \`${risk.table}\`: ${detail}.`);
-    const spec = semanticTables?.find(t => t.table.toLowerCase() === risk.table.toLowerCase() || t.table.toLowerCase().endsWith(`.${risk.table.toLowerCase()}`));
-    if (spec?.preferredSummaryTable) {
-      lines.push(`  Project catalog hint: prefer summary table \`${spec.preferredSummaryTable}\`.`);
+
+    if (risk.scanType === 'combined') {
+      lines.push(`- Table \`${risk.table}\`: ${detail}.`);
+      const items = risk.breakdown ?? [];
+      if (items.length) {
+        const shown = items.slice(0, MAX_BREAKDOWN_ITEMS).map(item => {
+          const real = resolvePhysicalTable(item.table, aliases);
+          const meta: string[] = [];
+          if (real.toLowerCase() !== item.table.toLowerCase()) meta.push(`\`${real}\``);
+          if (item.scans > 1) meta.push(`x${item.scans}`);
+          const used = item.usedKeyParts?.length ? ` [used: ${item.usedKeyParts.join(', ')}]` : '';
+          meta.push(`${item.scanType}${item.key ? ` via ${item.key}${used}` : ''}`);
+          meta.push(item.estimatedRows.toLocaleString('en-US'));
+          return `\`${item.table}\` (${meta.join(', ')})`;
+        });
+        const extra = items.length > MAX_BREAKDOWN_ITEMS ? `; +${items.length - MAX_BREAKDOWN_ITEMS} more` : '';
+        lines.push(`  Breakdown: ${shown.join('; ')}${extra}.`);
+
+        let emittedIndexHint = false;
+        for (const item of items) {
+          if (item.table.startsWith('<')) continue;
+          const real = resolvePhysicalTable(item.table, aliases);
+          appendCatalogHints(real);
+          const indexes = lookupIndexes(item.table, real, indexesByTable);
+          if (indexes?.length) {
+            if (!emittedIndexHint) {
+              const hint = buildRangeIndexHint(indexes, item, context?.dialect);
+              if (hint) {
+                lines.push(hint);
+                emittedIndexHint = true;
+              }
+            }
+            if (indexTargets.size < 2 || indexTargets.has(real.toLowerCase())) {
+              registerIndexTarget(real, indexes, item);
+            }
+          }
+        }
+      } else {
+        for (const part of risk.table.split(/,\s*/)) {
+          const real = resolvePhysicalTable(part, aliases);
+          appendCatalogHints(real);
+          const indexes = lookupIndexes(part, real, indexesByTable);
+          if (indexes?.length && (indexTargets.size < 2 || indexTargets.has(real.toLowerCase()))) {
+            registerIndexTarget(real, indexes, risk);
+          }
+        }
+      }
+      continue;
     }
-    if (spec?.preferredChunkColumn) {
-      lines.push(`  Project catalog hint: slice with sql_chunked_query on \`${spec.preferredChunkColumn}\` (${spec.preferredChunkMode ?? 'time'}).`);
-    }
-    const indexes = indexesByTable[risk.table];
+
+    const realTable = resolvePhysicalTable(risk.table, aliases);
+    lines.push(`- Table ${formatTableLabel(risk.table, aliases)}: ${detail}.`);
+    appendCatalogHints(realTable);
+    const indexes = lookupIndexes(risk.table, realTable, indexesByTable);
     if (indexes?.length) {
-      indexLines.push(`Relevant indexes on \`${risk.table}\`: ${formatCompactIndexes(indexes, risk, perTableIndexBudget)}.`);
+      const hint = buildRangeIndexHint(indexes, risk, context?.dialect);
+      if (hint) lines.push(hint);
+      registerIndexTarget(realTable, indexes, risk);
     }
   }
+
   lines.push('Action: narrow the WHERE range or add a more selective leading indexed column, query a summary table, or use `sql_chunked_query` to aggregate across small indexed time/integer slices serially (use chunkMode="integer" for Unix epoch timestamp or ID columns).');
-  lines.push(...indexLines);
+
+  const targets = [...indexTargets.values()];
+  if (targets.length) {
+    const baseBytes = Buffer.byteLength(lines.join('\n'));
+    const available = BLOCKED_MESSAGE_MAX_BYTES - baseBytes;
+    if (available >= 120) {
+      const totalIndexBudget = Math.min(INDEX_SUMMARY_TOTAL_BUDGET, available);
+      const perTableBudget = Math.max(120, Math.floor((totalIndexBudget - targets.length * 36) / targets.length));
+      for (const entry of targets) {
+        const line = `Relevant indexes on \`${entry.table}\`: ${formatCompactIndexes(entry.indexes, entry.target, perTableBudget)}.`;
+        if (Buffer.byteLength(lines.join('\n')) + 1 + Buffer.byteLength(line) <= BLOCKED_MESSAGE_MAX_BYTES) {
+          lines.push(line);
+        }
+      }
+    }
+  }
   return lines.join('\n');
 }
 
@@ -377,14 +699,24 @@ export async function enforceSqlPlanGuard(
   const analysis = parseExplainPlan(dialect, rawPlan, config, sql);
   if (!analysis.risks.length) return;
 
+  const tableAliases = extractTableAliases(sql);
   const indexesByTable: Record<string, IndexInfo[]> = {};
-  const distinctTables = [...new Set(analysis.risks.flatMap(risk => risk.table.split(/,\s*/)))].slice(0, 5);
-  for (const table of distinctTables) {
+  const rawNames = analysis.risks.flatMap(risk => (
+    risk.breakdown?.length
+      ? risk.breakdown.map(item => item.table)
+      : risk.table.split(/,\s*/)
+  ));
+  const distinctPhysical = [...new Set(
+    rawNames
+      .filter(name => !name.startsWith('<'))
+      .map(name => resolvePhysicalTable(name, tableAliases)),
+  )].slice(0, 5);
+  for (const table of distinctPhysical) {
     const safe = safeTableName(table);
     if (!safe) continue;
     try {
       indexesByTable[table] = await runner.listIndexes(safe);
     } catch { /* 查索引失败不掩盖主拦截信息 */ }
   }
-  throw new Error(formatBlockedPlanMessage(analysis, indexesByTable, config, options.semanticTables));
+  throw new Error(formatBlockedPlanMessage(analysis, indexesByTable, config, options.semanticTables, { dialect, tableAliases }));
 }

@@ -5,6 +5,8 @@ import { excerpt } from './redaction.js';
 import {
   checkSemanticTableConstraints,
   enforceSqlPlanGuard,
+  extractReferencedTables,
+  extractTableAliases,
   formatBlockedPlanMessage,
   parseMysqlExplainJson,
   parsePostgresExplainJson,
@@ -253,4 +255,182 @@ test('parseMysqlExplainJson allows pure index-ordered Top-N LIMIT without fileso
     parseMysqlExplainJson(filesortPlan, cfg, 'SELECT id FROM logs WHERE created_at >= 1767000000 ORDER BY quota DESC LIMIT 20').risks.length,
     1,
   );
+});
+
+test('extractTableAliases and extractReferencedTables handle aliases, schema prefixes, comma joins, index hints and subqueries', () => {
+  const sql = `
+    SELECT c2.id, u.username
+      FROM \`prod\`.\`logs\` AS c2 FORCE INDEX (idx_logs_username)
+      JOIN users u ON u.id = c2.user_id
+      JOIN (SELECT id FROM \`orders\` o WHERE o.note = 'FROM fake_tbl f') sub ON sub.id = c2.id
+     WHERE c2.created_at >= 1798430000
+  `;
+  const aliases = extractTableAliases(sql);
+  assert.deepEqual(aliases, { c2: 'logs', u: 'users', o: 'orders' });
+  const refs = extractReferencedTables(sql);
+  assert.ok(refs.includes('logs'));
+  assert.ok(refs.includes('users'));
+  assert.ok(refs.includes('orders'));
+  assert.ok(!refs.includes('fake_tbl'));
+
+  const commaSql = 'SELECT * FROM logs e1, users u, logs e2 WHERE e1.user_id = u.id AND e2.user_id = u.id';
+  assert.deepEqual(extractTableAliases(commaSql), { e1: 'logs', u: 'users', e2: 'logs' });
+
+  const noAliasForce = 'SELECT * FROM logs FORCE INDEX (idx_logs_username) WHERE username = "alice"';
+  assert.deepEqual(extractTableAliases(noAliasForce), {});
+});
+
+test('enforceSqlPlanGuard resolves aliased tables to physical names for index lookup and catalog hints', async () => {
+  const listed: string[] = [];
+  const semanticTables: DataTableSpec[] = [{
+    id: '33333333-3333-4333-8333-333333333333',
+    table: 'logs',
+    summary: '请求日志明细表',
+    tier: 'detail',
+    requiredFilterColumns: ['created_at', 'id'],
+    preferredChunkColumn: 'created_at',
+    preferredChunkMode: 'integer',
+  }];
+  await assert.rejects(
+    () => enforceSqlPlanGuard(
+      'mysql',
+      "SELECT COUNT(*) FROM logs c2 WHERE c2.created_at >= 1798430000 AND c2.username = 'alice'",
+      {
+        async explainJson() {
+          return JSON.stringify({
+            query_block: {
+              table: {
+                table_name: 'c2',
+                access_type: 'range',
+                key: 'idx_createat_username',
+                used_key_parts: ['created_at'],
+                possible_keys: ['PRIMARY', 'idx_created_at_id', 'idx_createat_username', 'idx_logs_username', 'idx_logs_optimize'],
+                rows_examined_per_scan: 5_156_136,
+              },
+            },
+          });
+        },
+        async listIndexes(table) {
+          listed.push(table);
+          return [
+            { name: 'PRIMARY', columns: ['id'], unique: true },
+            { name: 'idx_created_at_id', columns: ['id', 'created_at'], unique: false },
+            { name: 'idx_createat_username', columns: ['created_at', 'username'], unique: false },
+            { name: 'idx_logs_username', columns: ['username'], unique: false },
+            { name: 'idx_logs_optimize', columns: ['username', 'model_name', 'created_at'], unique: false },
+          ];
+        },
+      },
+      { config: cfg, semanticTables },
+    ),
+    error => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /Table `c2` \(`logs`\)/);
+      assert.match(error.message, /Project catalog hint: slice with sql_chunked_query on `created_at` \(integer\)/);
+      assert.match(error.message, /Index hint: `idx_createat_username` stopped at range prefix `created_at`; if filtering by `username`, try `FORCE INDEX \(idx_logs_username\)` or `FORCE INDEX \(idx_logs_optimize\)`/);
+      assert.match(error.message, /Relevant indexes on `logs`: idx_createat_username\(created_at, username\); idx_logs_username\(username\); idx_logs_optimize\(username, model_name, created_at\)/);
+      assert.ok(Buffer.byteLength(error.message) < 1500);
+      return true;
+    },
+  );
+  assert.deepEqual(listed, ['logs']);
+});
+
+test('enforceSqlPlanGuard renders combined multi-table breakdown, physical indexes and catalog hints within 1500B', async () => {
+  const listed: string[] = [];
+  const semanticTables: DataTableSpec[] = [{
+    id: '44444444-4444-4444-8444-444444444444',
+    table: 'logs',
+    summary: '请求日志明细表',
+    tier: 'detail',
+    requiredFilterColumns: ['created_at', 'id'],
+    preferredChunkColumn: 'created_at',
+    preferredChunkMode: 'integer',
+  }];
+  const sql = `
+    SELECT e2.id
+      FROM logs e2
+      JOIN users u ON u.id = e2.user_id
+      JOIN logs ON logs.user_id = u.id
+      JOIN logs e1 ON e1.user_id = u.id
+     WHERE e2.created_at >= 1798430000 AND logs.created_at >= 1798430000
+  `;
+  await assert.rejects(
+    () => enforceSqlPlanGuard('mysql', sql, {
+      async explainJson() {
+        return JSON.stringify({
+          query_block: {
+            union_result: {
+              query_specifications: [
+                {
+                  query_block: {
+                    nested_loop: [
+                      { table: { table_name: 'e2', access_type: 'range', key: 'idx_createat_username', used_key_parts: ['created_at'], possible_keys: ['idx_createat_username', 'idx_logs_username'], rows_examined_per_scan: 900_000 } },
+                      { table: { table_name: 'u', access_type: 'eq_ref', key: 'PRIMARY', rows_examined_per_scan: 1 } },
+                      { table: { table_name: 'logs', access_type: 'range', key: 'idx_logs_at_model', used_key_parts: ['created_at'], possible_keys: ['idx_logs_at_model', 'idx_logs_model_name'], rows_examined_per_scan: 800_000 } },
+                      { table: { table_name: 'e1', access_type: 'ref', key: 'idx_logs_user_id', rows_examined_per_scan: 40_000 } },
+                    ],
+                  },
+                },
+                {
+                  query_block: {
+                    nested_loop: [
+                      { table: { table_name: 'e2', access_type: 'range', key: 'idx_createat_username', used_key_parts: ['created_at'], possible_keys: ['idx_createat_username', 'idx_logs_username'], rows_examined_per_scan: 900_000 } },
+                      { table: { table_name: 'logs', access_type: 'range', key: 'idx_logs_at_model', used_key_parts: ['created_at'], possible_keys: ['idx_logs_at_model', 'idx_logs_model_name'], rows_examined_per_scan: 800_000 } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        });
+      },
+      async listIndexes(table) {
+        listed.push(table);
+        if (table === 'logs') {
+          return [
+            { name: 'PRIMARY', columns: ['id'], unique: true },
+            { name: 'idx_createat_username', columns: ['created_at', 'username'], unique: false },
+            { name: 'idx_logs_username', columns: ['username'], unique: false },
+            { name: 'idx_logs_at_model', columns: ['created_at', 'model_name'], unique: false },
+            { name: 'idx_logs_model_name', columns: ['model_name'], unique: false },
+            { name: 'idx_logs_user_id', columns: ['user_id'], unique: false },
+          ];
+        }
+        if (table === 'users') {
+          return [{ name: 'PRIMARY', columns: ['id'], unique: true }];
+        }
+        return [];
+      },
+    }, { config: cfg, semanticTables }),
+    error => {
+      assert.ok(error instanceof Error);
+      const delivered = excerpt(error.message, 1500);
+      assert.doesNotMatch(delivered, /\[OUTPUT TRUNCATED\]/);
+      assert.ok(Buffer.byteLength(error.message) < 1500, `expected <1500B, got ${Buffer.byteLength(error.message)}B`);
+      assert.match(delivered, /large scan \(combined\), estimated 3,440,001 rows/);
+      assert.match(delivered, /Breakdown: `e2` \(`logs`, x2, range via idx_createat_username \[used: created_at\], 1,800,000\); `logs` \(x2, range via idx_logs_at_model \[used: created_at\], 1,600,000\)/);
+      assert.match(delivered, /Project catalog hint: slice with sql_chunked_query on `created_at` \(integer\)/);
+      assert.match(delivered, /Index hint: `idx_createat_username` stopped at range prefix `created_at`/);
+      assert.match(delivered, /Relevant indexes on `logs`: idx_createat_username\(created_at, username\); idx_logs_username\(username\)/);
+      return true;
+    },
+  );
+  assert.deepEqual(listed, ['logs', 'users']);
+});
+
+test('checkSemanticTableConstraints clarifies at-least-one wording for multi-column constraints and detects comma joins', () => {
+  const tables: DataTableSpec[] = [{
+    id: '55555555-5555-4555-8555-555555555555',
+    table: 'logs',
+    summary: '请求日志明细表',
+    tier: 'detail',
+    requiredFilterColumns: ['created_at', 'id'],
+  }];
+  const blocked = checkSemanticTableConstraints("SELECT COUNT(*) FROM users u, logs l WHERE u.username = 'alice'", tables);
+  assert.ok(blocked);
+  assert.match(blocked, /at least one of \[created_at, id\]/);
+
+  const ok = checkSemanticTableConstraints('SELECT COUNT(*) FROM users u, logs l WHERE l.created_at >= 1798430000', tables);
+  assert.equal(ok, undefined);
 });
