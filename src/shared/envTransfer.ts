@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PROJECT_KNOWLEDGE_MAX, projectSkillInput, SKILLS_MAX } from './contracts.js';
+import { MEMORY_POLICIES, PROJECT_MEMORIES_MAX, PROJECT_KNOWLEDGE_MAX, projectMemorySchema, projectSkillInput, SKILLS_MAX } from './contracts.js';
 import { modelProtocol, type ModelProtocol } from './modelConfig.js';
 
 export const ENV_BUNDLE_FORMAT = 'codeai-ops-env';
@@ -27,6 +27,8 @@ export const envBundleSchema = z.object({
     resources: z.array(z.record(z.string(), z.unknown())),
     knowledge: z.string().max(PROJECT_KNOWLEDGE_MAX).optional(),
     skills: z.array(projectSkillInput.extend({ id: z.string().min(1).max(120) })).max(SKILLS_MAX).optional(),
+    memories: z.array(projectMemorySchema).max(PROJECT_MEMORIES_MAX).optional(),
+    memoryPolicy: z.enum(MEMORY_POLICIES).optional(),
   })),
   modelConfig: z.object({
     provider: z.string().min(1).max(120),

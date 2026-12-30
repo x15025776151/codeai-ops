@@ -9,6 +9,7 @@ import { CONTEXT_WINDOW_TOKENS, contextUsage, currentTruncation, formatTokens } 
 import { ContextSidebar } from './ContextSidebar.js';
 import { CopyButton } from './CopyButton.js';
 import { OnboardingChecklist } from './OnboardingChecklist.js';
+import { RunMemoryBar } from './RunMemoryBar.js';
 import { SkillDraftDialog } from './SkillDraftDialog.js';
 import { StarterPrompts } from './StarterPrompts.js';
 import { TurnReportCard } from './TurnReportCard.js';
@@ -324,6 +325,8 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
             )}
           </section>
         ) : null}
+
+        <RunMemoryBar ops={ops} />
 
         <CollectionTrace
           events={ops.events}

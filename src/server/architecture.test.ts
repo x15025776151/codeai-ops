@@ -51,10 +51,10 @@ test('every resource kind module is complete', () => {
   }
 });
 
-test('collectors cover every tool operation exactly once (inventory, evidence_read, skill_read and data_catalog_read are host-local branches)', () => {
+test('collectors cover every tool operation exactly once (inventory, evidence_read, skill_read, data_catalog_read and memory_read are host-local branches)', () => {
   const operations = COLLECTORS.flatMap(collector => collector.operations);
   assert.equal(new Set(operations).size, operations.length);
-  assert.deepEqual([...operations, 'inventory', 'evidence_read', 'skill_read', 'data_catalog_read'].sort(), [...TOOL_OPERATIONS].sort());
+  assert.deepEqual([...operations, 'inventory', 'evidence_read', 'skill_read', 'data_catalog_read', 'memory_read'].sort(), [...TOOL_OPERATIONS].sort());
   for (const legacy of LEGACY_EVIDENCE_OPERATIONS) {
     assert.ok((evidenceOperation.options as readonly string[]).includes(legacy), `legacy ${legacy} kept for historical runs`);
     assert.ok(!(TOOL_OPERATIONS as readonly string[]).includes(legacy as never), `legacy ${legacy} excluded from tool input`);

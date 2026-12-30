@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { ArrowUpRight, BookOpen, Database, FileText, FolderGit2, GitCommitHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowUpRight, BookOpen, Brain, Database, FileText, FolderGit2, GitCommitHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { PROJECT_KNOWLEDGE_MAX, projectEnvironmentNames, type Project } from '../../shared/contracts.js';
+import { PROJECT_KNOWLEDGE_MAX, assessMemoryFreshness, projectEnvironmentNames, type Project } from '../../shared/contracts.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnDanger, btnPrimary, btnSecondary, card, input, label, textarea } from '../styles.js';
 import { DataCatalogEditor } from './DataCatalogEditor.js';
+import { ProjectMemoriesEditor } from './ProjectMemoriesEditor.js';
 import { ProjectSkillsEditor } from './ProjectSkillsEditor.js';
 
-type ProjectTab = 'repos' | 'knowledge' | 'skills' | 'dataCatalog';
+type ProjectTab = 'repos' | 'knowledge' | 'memories' | 'skills' | 'dataCatalog';
 
 export function ProjectCard({ project, ops, onAddRepository }: {
   project: Project;
@@ -21,6 +22,10 @@ export function ProjectCard({ project, ops, onAddRepository }: {
   const isActive = project.id === ops.selected;
   const runActive = ops.run?.status === 'running';
   const hasKnowledge = Boolean(project.knowledge?.trim());
+  const activeMemories = (project.memories ?? []).filter(item => item.status === 'active');
+  const activeMemoriesCount = activeMemories.length;
+  const pendingMemoriesCount = (project.memories ?? []).filter(item => item.status === 'pending').length;
+  const staleMemoriesCount = activeMemories.filter(item => assessMemoryFreshness(item, project).level === 'stale').length;
   const skillsCount = project.skills?.length ?? 0;
   const catalogCount = (project.dataCatalog?.tables.length ?? 0)
     + (project.dataCatalog?.metrics.length ?? 0)
@@ -40,9 +45,10 @@ export function ProjectCard({ project, ops, onAddRepository }: {
     ops.notify(t('ops.toast.projectActivated', { name: project.name }));
   }
 
-  const tabs: Array<{ id: ProjectTab; label: string; icon: typeof FolderGit2; count?: number; dot?: boolean }> = [
+  const tabs: Array<{ id: ProjectTab; label: string; icon: typeof FolderGit2; count?: number; dot?: boolean; alertCount?: number }> = [
     { id: 'repos', label: t('ops.repositories.tabRepos'), icon: FolderGit2, count: project.repositories.length },
     { id: 'knowledge', label: t('ops.repositories.tabKnowledge'), icon: FileText, dot: hasKnowledge },
+    { id: 'memories', label: t('ops.repositories.tabMemories'), icon: Brain, count: activeMemoriesCount, alertCount: pendingMemoriesCount, dot: staleMemoriesCount > 0 },
     { id: 'skills', label: t('ops.repositories.tabSkills'), icon: BookOpen, count: skillsCount },
     { id: 'dataCatalog', label: t('ops.repositories.tabDataCatalog'), icon: Database, count: catalogCount },
   ];
@@ -136,6 +142,11 @@ export function ProjectCard({ project, ops, onAddRepository }: {
                   {tab.count}
                 </span>
               )}
+              {tab.alertCount ? (
+                <span className="rounded-full bg-amber-100 px-1.5 py-0.25 font-mono text-[10px] font-medium leading-tight text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+                  +{tab.alertCount}
+                </span>
+              ) : null}
               {tab.dot && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
             </button>
           );
@@ -327,6 +338,7 @@ export function ProjectCard({ project, ops, onAddRepository }: {
           </div>
         )}
 
+        {activeTab === 'memories' && <ProjectMemoriesEditor project={project} ops={ops} />}
         {activeTab === 'skills' && <ProjectSkillsEditor project={project} ops={ops} />}
         {activeTab === 'dataCatalog' && <DataCatalogEditor project={project} ops={ops} />}
       </div>

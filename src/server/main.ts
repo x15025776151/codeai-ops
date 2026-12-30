@@ -24,6 +24,7 @@ import { registerLabRoutes } from './routes/lab.js';
 import { migrateDockerViaResources } from './resourceMigration.js';
 import { configureWorktreeDir } from './repoWorktree.js';
 import { registerProjectRoutes } from './routes/projects.js';
+import { registerProjectMemoryRoutes } from './routes/projectMemories.js';
 import { registerProjectSkillRoutes } from './routes/projectSkills.js';
 import { registerDataCatalogRoutes } from './routes/dataCatalog.js';
 import { registerSkillDraftRoutes } from './routes/skillDraft.js';
@@ -97,6 +98,7 @@ const deps: RouteDeps = {
 };
 registerSystemRoutes(deps);
 registerProjectRoutes(deps);
+registerProjectMemoryRoutes(deps);
 registerProjectSkillRoutes(deps);
 registerDataCatalogRoutes(deps);
 registerSkillDraftRoutes(deps);

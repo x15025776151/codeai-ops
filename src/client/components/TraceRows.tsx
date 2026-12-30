@@ -50,6 +50,7 @@ export const OPERATION_KEYS: Record<EvidenceOperation, string> = {
   repo_architecture: 'opRepoArchitecture',
   skill_read: 'opSkillRead',
   data_catalog_read: 'opDataCatalogRead',
+  memory_read: 'opMemoryRead',
   evidence_read: 'opEvidenceRead',
   analyze: 'opAnalyze',
   script: 'opScript',

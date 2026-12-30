@@ -29,8 +29,8 @@ export const EVAL_TRIGGER_RULES: EvalTriggerRule[] = [
   },
   {
     id: 'skills', kind: 'lab', scenarios: '*',
-    patterns: ['src/server/skills.ts', 'src/shared/builtinSkills.ts', 'src/shared/builtinSkills/*'],
-    reason: '排查手册目录与正文注入变更，影响所有场景首轮行为',
+    patterns: ['src/server/skills.ts', 'src/server/memory.ts', 'src/shared/builtinSkills.ts', 'src/shared/builtinSkills/*'],
+    reason: '排查手册与项目经验记忆注入变更，影响所有场景首轮行为',
   },
   {
     id: 'collector-ssh', kind: 'lab', scenarios: '*',

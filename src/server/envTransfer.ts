@@ -76,6 +76,10 @@ export async function buildEnvBundle(options: {
     resources: project.resources.map(resource => ({ ...resource }) as Record<string, unknown>),
     ...(project.knowledge ? { knowledge: project.knowledge } : {}),
     ...(project.skills?.length ? { skills: project.skills } : {}),
+    ...(project.memories?.some(memory => memory.status !== 'pending')
+      ? { memories: project.memories.filter(memory => memory.status !== 'pending') }
+      : {}),
+    ...(project.memoryPolicy ? { memoryPolicy: project.memoryPolicy } : {}),
   }));
   const model = options.includeModelConfig ? await options.modelConfig.read() : undefined;
   const modelConfig = model?.stored ? { provider: model.stored.provider, protocol: model.stored.protocol, baseUrl: model.stored.baseUrl, model: model.stored.model, contextWindow: model.stored.contextWindow ?? DEFAULT_CONTEXT_WINDOW_TOKENS } : undefined;
@@ -195,7 +199,16 @@ export async function applyEnvBundle(options: {
       }
       resources.push(normalizeResource({ ...parsed.data, ...(typeof enabled === 'boolean' ? { enabled } : {}), id: typeof id === 'string' && id ? id : randomUUID() } as Resource));
     }
-    imported.push({ id: rawProject.id, name: rawProject.name, repositories, resources, ...(rawProject.knowledge ? { knowledge: rawProject.knowledge } : {}), ...(rawProject.skills?.length ? { skills: rawProject.skills } : {}) });
+    imported.push({
+      id: rawProject.id,
+      name: rawProject.name,
+      repositories,
+      resources,
+      ...(rawProject.knowledge ? { knowledge: rawProject.knowledge } : {}),
+      ...(rawProject.skills?.length ? { skills: rawProject.skills } : {}),
+      ...(rawProject.memories?.length ? { memories: rawProject.memories.filter(memory => memory.status !== 'pending') } : {}),
+      ...(rawProject.memoryPolicy ? { memoryPolicy: rawProject.memoryPolicy } : {}),
+    });
   }
 
   if (options.mode === 'replace' && options.bundle.projects.length > 0 && imported.length === 0) {

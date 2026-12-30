@@ -780,3 +780,39 @@ test('resource health check routes return 404 for unknown resource and check sav
     await closeMock();
   }
 });
+
+test('project memories CRUD, verify refresh, approve-all, and run recommendation work end-to-end', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Array<{ id: string }> }).data;
+  const projectId = projects[0].id;
+
+  const initial = await fetch(`${url}/api/v1/projects/${projectId}/memories`, { headers });
+  assert.equal(initial.status, 200);
+
+  const created = await fetch(`${url}/api/v1/projects/${projectId}/memories`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ category: 'pitfall', title: '避免全表扫描', content: '订单明细表查询请加 created_at 范围', pinned: true, tags: ['mysql'] }),
+  });
+  assert.equal(created.status, 201);
+  const mem = (await created.json() as { data: { id: string; pinned: boolean; status: string; verifiedAt?: string } }).data;
+  assert.equal(mem.pinned, true);
+  assert.equal(mem.status, 'active');
+  assert.ok(mem.verifiedAt);
+
+  const verified = await fetch(`${url}/api/v1/projects/${projectId}/memories/${mem.id}/verify`, { method: 'POST', headers });
+  assert.equal(verified.status, 200);
+  assert.ok((await verified.json() as { data: { verifiedAt?: string } }).data.verifiedAt);
+
+  const approveAll = await fetch(`${url}/api/v1/projects/${projectId}/memories/approve-all`, { method: 'POST', headers, body: '{}' });
+  assert.equal(approveAll.status, 200);
+  assert.equal((await approveAll.json() as { data: { approvedCount: number } }).data.approvedCount, 0);
+
+  const patched = await fetch(`${url}/api/v1/projects/${projectId}/memories/${mem.id}`, {
+    method: 'PATCH', headers, body: JSON.stringify({ status: 'archived', pinned: false }),
+  });
+  assert.equal(patched.status, 200);
+  assert.equal((await patched.json() as { data: { status: string } }).data.status, 'archived');
+
+  const deleted = await fetch(`${url}/api/v1/projects/${projectId}/memories/${mem.id}`, { method: 'DELETE', headers });
+  assert.equal(deleted.status, 204);
+});

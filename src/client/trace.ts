@@ -18,6 +18,7 @@ export const OPERATION_META: Record<EvidenceOperation, { label: string; category
   repo_architecture: { label: '查看代码架构', category: 'repo', short: 'ARCH' },
   skill_read: { label: '读取排查手册', category: 'other', short: 'SKILL' },
   data_catalog_read: { label: '读取数据语义目录', category: 'database', short: 'CATALOG' },
+  memory_read: { label: '读取项目经验记忆', category: 'other', short: 'MEMORY' },
   evidence_read: { label: '分页读取结果表', category: 'other', short: 'TABLE' },
   analyze: { label: '分析结构化数据', category: 'other', short: 'ANALYZE' },
   script: { label: '执行只读批量脚本', category: 'other', short: 'SCRIPT' },

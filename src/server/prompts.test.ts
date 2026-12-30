@@ -197,3 +197,12 @@ test('initialInventory is injected on first turn only and not duplicated in foll
   const followup = buildPrompt({ ...base, mode: 'incident', isFollowup: true, initialInventory: snapshot });
   assert.doesNotMatch(followup, /Pre-loaded inventory/);
 });
+
+test('projectMemories is injected into both initial and follow-up user prompts without touching agentSystemPrompt', () => {
+  const memorySnippet = ' Project long-term memories (test): [{"id":"m1","category":"pitfall","title":"t","content":"c"}].';
+  const first = buildPrompt({ ...base, mode: 'general', projectMemories: memorySnippet });
+  const followup = buildPrompt({ ...base, mode: 'general', isFollowup: true, projectMemories: memorySnippet });
+  assert.ok(first.includes(memorySnippet));
+  assert.ok(followup.includes(memorySnippet));
+  assert.doesNotMatch(agentSystemPrompt('general'), /Project long-term memories/);
+});

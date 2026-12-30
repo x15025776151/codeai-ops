@@ -357,3 +357,38 @@ test('env bundle carries the model context window and defaults legacy bundles to
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test('env bundle exports/imports active memories and memoryPolicy while excluding transient pending proposals', async () => {
+  const { store } = memoryStore();
+  const base = project('p-mem');
+  base.memoryPolicy = 'review';
+  base.memories = [
+    {
+      id: 'm-active', category: 'pitfall', title: '有效经验', content: '避坑说明',
+      status: 'active', source: 'auto', reviewed: true, pinned: true, tags: ['mysql'],
+      hitCount: 3, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z',
+    },
+    {
+      id: 'm-pending', category: 'fact', title: '待审暂存', content: '不应导出',
+      status: 'pending', source: 'auto', reviewed: false, pinned: false, tags: [],
+      proposalKind: 'add', hitCount: 0, createdAt: '2026-12-20T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z',
+    },
+  ];
+  const bundle = await buildEnvBundle({ projects: [base], secrets: store, modelConfig: { read: async () => ({ config: { provider: 'p', protocol: 'anthropic-messages', baseUrl: '', model: '', contextWindow: 200_000, keyConfigured: false, source: 'missing' } }) }, includeModelConfig: false, includeSecrets: false });
+  assert.equal(bundle.projects[0].memoryPolicy, 'review');
+  assert.deepEqual(bundle.projects[0].memories?.map(m => m.id), ['m-active']);
+
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-env-mem-'));
+  try {
+    const existing = { projects: new Map<string, Project>(), runs: new Map<string, Run>(), evaluations: new Map<string, Run>() };
+    await applyEnvBundle({
+      bundle, mode: 'merge', repoPaths: {}, existing, secrets: store,
+      modelConfig: { save: async () => {} }, persist: async () => {}, dataDir, resolveRepo: async input => input,
+    });
+    const imported = existing.projects.get('p-mem');
+    assert.equal(imported?.memoryPolicy, 'review');
+    assert.deepEqual(imported?.memories?.map(m => m.id), ['m-active']);
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});

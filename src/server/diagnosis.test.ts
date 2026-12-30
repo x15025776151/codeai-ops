@@ -1141,3 +1141,46 @@ test('diagnose script callback orchestrates repo reads, registers real evidenceI
     await rm(repo, { recursive: true, force: true });
   }
 });
+
+test('diagnose injects active project memories, emits memory_injected, handles memory_read locally and increments hitCount', async () => {
+  const projectWithMemories: Project = {
+    id: 'p-mem',
+    name: 'mem-proj',
+    repositories: [],
+    resources: [],
+    memories: [{
+      id: 'mem-1',
+      category: 'pitfall',
+      title: '慢查询分片规则',
+      content: '查询 billing_logs 必须按 biz_date 走 sql_chunked_query',
+      status: 'active',
+      source: 'auto',
+      reviewed: true,
+      pinned: true,
+      tags: ['billing_logs'],
+      hitCount: 0,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-20T00:00:00.000Z',
+    }],
+  };
+  const run = createRun();
+  let seenPrompt = '';
+  let readOut = '';
+  const agent: DiagnosticAgentPort = {
+    engine: 'test',
+    async run({ prompt, collect }) {
+      seenPrompt = prompt;
+      readOut = await collect({ operation: 'memory_read', memoryId: 'mem-1' });
+      return JSON.stringify({ ...report, findings: [] });
+    },
+  };
+  const emit = (event: Parameters<typeof appendEvent>[1]) => { appendEvent(run, event); };
+  assert.equal(await diagnose(run, projectWithMemories, agent, secrets, new AbortController().signal, emit), 'completed');
+  assert.match(seenPrompt, /慢查询分片规则/);
+  assert.match(readOut, /sql_chunked_query/);
+  assert.ok(run.events.some(event => event.type === 'memory_injected' && event.memories.some(m => m.id === 'mem-1')));
+  assert.ok(run.events.some(event => event.type === 'tool_start' && event.operation === 'memory_read'));
+  assert.equal(run.events.some(event => event.type === 'evidence' && event.evidence.operation === 'memory_read'), false);
+  // 注入 1 次 + memory_read 1 次 = 2
+  assert.equal(projectWithMemories.memories?.[0].hitCount, 2);
+});

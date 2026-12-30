@@ -11,6 +11,7 @@ import { log } from './log.js';
 
 export { readEvidenceTable };
 import { readProjectSkill, skillsPromptSection } from './skills.js';
+import { buildMemoryPromptContext, readProjectMemory, touchMemoryHits } from './memory.js';
 import { excerpt } from './redaction.js';
 import { agentSystemPrompt, buildPrompt } from './prompts.js';
 import { scenarioFor } from './scenarios.js';
@@ -178,8 +179,11 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   return withRunScope(signal, async () => {
   try {
     const initialInventory = isFollowup ? undefined : excerpt(await collectInventorySnapshot(), 8192);
+    const memoryContext = buildMemoryPromptContext(scopedProject, { mode, environment, query: isFollowup ? `${run.symptom}\n${userMessage}` : run.symptom });
+    if (memoryContext.injected.length) { emit({ type: 'memory_injected', memories: memoryContext.injected }); touchMemoryHits(project, memoryContext.injected.map(item => item.id)); }
     const prompt = buildPrompt({
       mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '',
+      projectMemories: memoryContext.promptSection,
       dataCatalog: dataCatalogPromptSection(scopedProject, scenario.includeDataCatalog),
       skillsCatalog: skillsPromptSection(project, { mode, resources: scopedProject.resources }), userMessage, isFollowup,
       history: context.history, lastReport: context.lastReport, previousEvidence: context.previousEvidence, tables: context.tables, initialInventory,
@@ -196,7 +200,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
         return `Invalid tool input: ${message}`;
       }
       let input = parsed.data;
-      const runLocalRead = (op: 'skill_read' | 'data_catalog_read', arg: string | undefined, read: () => string) => {
+      const runLocalRead = (op: 'skill_read' | 'data_catalog_read' | 'memory_read', arg: string | undefined, read: () => string) => {
         const callId = randomUUID();
         emit({ type: 'tool_start', callId, operation: op, ...(arg ? { argument: excerpt(arg, 300) } : {}) });
         try {
@@ -212,6 +216,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       };
       if (input.operation === 'skill_read') return runLocalRead('skill_read', input.skillId, () => readProjectSkill(project, input.skillId));
       if (input.operation === 'data_catalog_read') return runLocalRead('data_catalog_read', input.argument, () => readDataCatalog(project, input.argument));
+      if (input.operation === 'memory_read') return runLocalRead('memory_read', input.memoryId ?? input.argument, () => readProjectMemory(project, input.memoryId ?? input.argument, { mode, environment, resources: scopedProject.resources, onHit: ids => touchMemoryHits(project, ids) }));
       // evidence_read 是宿主本地只读分页：直接返回分页结果，不重复登记带 table 的新证据。
       if (input.operation === 'evidence_read') {
         const callId = randomUUID();
