@@ -8,6 +8,7 @@ import {
   PROJECT_MEMORIES_MAX,
   captureRepoCommitSnapshot,
   normalizeEnvironmentName,
+  type ApprovedMemoryRecord,
   type DiagnosticEvent,
   type MemoryApproveInput,
   type Project,
@@ -33,6 +34,7 @@ import { lastReport } from './skillDraft.js';
 export interface MemoryServiceDeps {
   projectLock: ReturnType<typeof createProjectLock>;
   persist: () => Promise<void>;
+  runs?: Map<string, Run>;
 }
 
 export interface MemoryLlmDeps extends MemoryServiceDeps {
@@ -330,6 +332,51 @@ function applySingleProposal(
   return { nextList, applied };
 }
 
+function recordApprovedOnRun(
+  runs: Map<string, Run> | undefined,
+  proposal: ProjectMemory,
+  outcome: { applied?: ProjectMemory; archivedId?: string },
+  now: string,
+  snapshots: Map<string, Run['memoryExtraction']>,
+) {
+  if (!runs || !proposal.sourceRunId) return;
+  const run = runs.get(proposal.sourceRunId);
+  if (!run) return;
+  if (!snapshots.has(run.id)) snapshots.set(run.id, run.memoryExtraction ? { ...run.memoryExtraction, approved: run.memoryExtraction.approved?.slice() } : undefined);
+
+  const memoryId = outcome.applied?.id ?? outcome.archivedId ?? proposal.targetMemoryId ?? proposal.id;
+  const record: ApprovedMemoryRecord = {
+    memoryId,
+    proposalKind: proposal.proposalKind ?? 'add',
+    category: outcome.applied?.category ?? proposal.category,
+    title: outcome.applied?.title ?? proposal.title,
+    content: outcome.applied?.content ?? proposal.content,
+    approvedAt: now,
+    ...(outcome.archivedId ? { archivedId: outcome.archivedId } : {}),
+  };
+  const current = run.memoryExtraction ?? {
+    status: 'completed' as const,
+    turnCount: completedUserTurnCount(run),
+    at: now,
+    pendingIds: [],
+  };
+  const existingApproved = (current.approved ?? []).filter(item => !(item.memoryId === record.memoryId && item.proposalKind === record.proposalKind));
+  run.memoryExtraction = {
+    ...current,
+    pendingIds: current.pendingIds.filter(id => id !== proposal.id),
+    approved: [...existingApproved, record],
+  };
+}
+
+function rollbackRunSnapshots(runs: Map<string, Run> | undefined, snapshots: Map<string, Run['memoryExtraction']>) {
+  if (!runs) return;
+  for (const [runId, prior] of snapshots) {
+    const run = runs.get(runId);
+    if (!run) continue;
+    if (prior) run.memoryExtraction = prior; else delete run.memoryExtraction;
+  }
+}
+
 export async function approvePendingMemory(
   deps: MemoryServiceDeps,
   project: Project,
@@ -341,9 +388,16 @@ export async function approvePendingMemory(
     const proposal = previous.find(item => item.id === memoryId && item.status === 'pending');
     if (!proposal) throw new DomainError(404, 'Pending memory proposal not found');
 
-    const outcome = applySingleProposal(previous, project, proposal, overrides, new Date().toISOString());
+    const now = new Date().toISOString();
+    const runSnapshots = new Map<string, Run['memoryExtraction']>();
+    const outcome = applySingleProposal(previous, project, proposal, overrides, now);
     assignMemories(project, outcome.nextList);
-    try { await deps.persist(); } catch (error) { project.memories = previous; throw error; }
+    recordApprovedOnRun(deps.runs, proposal, outcome, now, runSnapshots);
+    try { await deps.persist(); } catch (error) {
+      project.memories = previous;
+      rollbackRunSnapshots(deps.runs, runSnapshots);
+      throw error;
+    }
     return { ...(outcome.applied ? { applied: outcome.applied } : {}), ...(outcome.archivedId ? { archivedId: outcome.archivedId } : {}) };
   });
 }
@@ -361,6 +415,7 @@ export async function approveAllPendingMemories(
     if (!pending.length) return { approvedCount: 0 };
 
     const now = new Date().toISOString();
+    const runSnapshots = new Map<string, Run['memoryExtraction']>();
     let list = [...previous];
     let approvedCount = 0;
     for (const proposal of pending) {
@@ -368,10 +423,15 @@ export async function approveAllPendingMemories(
       if (!current) continue;
       const outcome = applySingleProposal(list, project, current, {}, now);
       list = outcome.nextList;
+      recordApprovedOnRun(deps.runs, current, outcome, now, runSnapshots);
       approvedCount++;
     }
     assignMemories(project, list);
-    try { await deps.persist(); } catch (error) { project.memories = previous; throw error; }
+    try { await deps.persist(); } catch (error) {
+      project.memories = previous;
+      rollbackRunSnapshots(deps.runs, runSnapshots);
+      throw error;
+    }
     return { approvedCount };
   });
 }
@@ -432,11 +492,13 @@ export async function queuePendingProposals(
       assignMemories(project, [...keptExisting, ...additions]);
     }
     if (options.run) {
+      const priorApproved = previousSummary?.approved;
       options.run.memoryExtraction = {
         status: 'completed',
         turnCount: completedUserTurnCount(options.run),
         at: now,
         pendingIds: additions.map(item => item.id),
+        ...(priorApproved?.length ? { approved: priorApproved } : {}),
       };
     }
 
@@ -466,10 +528,26 @@ export function buildRunMemoryView(
       if (target) targets[target.id] = target;
     }
   }
+  const approved: ApprovedMemoryRecord[] = [...(extraction?.approved ?? [])];
+  const approvedIds = new Set(approved.map(item => item.memoryId));
+  // 兼容旧数据：此前在加入 approved 记录前已从本次会话采纳的记忆也能回显
+  for (const item of project.memories ?? []) {
+    if (item.status !== 'pending' && item.sourceRunId === run.id && !approvedIds.has(item.id)) {
+      approved.push({
+        memoryId: item.id,
+        proposalKind: 'add',
+        category: item.category,
+        title: item.title,
+        content: item.content,
+        approvedAt: item.verifiedAt ?? item.updatedAt,
+      });
+    }
+  }
   return {
     recommendation: recommendMemoryExtraction(run, options),
     ...(extraction ? { extraction } : {}),
     pending,
+    approved,
     targets,
   };
 }

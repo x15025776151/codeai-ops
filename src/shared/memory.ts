@@ -115,11 +115,22 @@ export type MemoryRecommendation = {
   reasons: string[];
 };
 
+export type ApprovedMemoryRecord = {
+  memoryId: string;
+  proposalKind: MemoryProposalKind;
+  category: MemoryCategory;
+  title: string;
+  content: string;
+  approvedAt: string;
+  archivedId?: string;
+};
+
 export type RunMemoryExtractionSummary = {
   status: 'completed' | 'skipped' | 'failed';
   turnCount: number;
   at: string;
   pendingIds: string[];
+  approved?: ApprovedMemoryRecord[];
   reason?: string;
 };
 
@@ -127,6 +138,7 @@ export type RunMemoryExtractionView = {
   recommendation: MemoryRecommendation;
   extraction?: RunMemoryExtractionSummary;
   pending: ProjectMemory[];
+  approved: ApprovedMemoryRecord[];
   targets: Record<string, ProjectMemory>;
 };
 

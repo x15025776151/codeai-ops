@@ -46,6 +46,7 @@ export function RunMemoryBar({ ops }: { ops: OpsState }) {
   if (!runId || (!injected.length && runStatus !== 'completed')) return null;
 
   const pending = view?.pending ?? [];
+  const approved = view?.approved ?? [];
   const targets = view?.targets ?? {};
   const recommendation = view?.recommendation;
 
@@ -133,6 +134,11 @@ export function RunMemoryBar({ ops }: { ops: OpsState }) {
           {injected.length > 0 && (
             <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-normal text-slate-500 dark:bg-obsidian-800 dark:text-slate-400">
               {t('ops.memories.runInjectedBadge', { count: injected.length })}
+            </span>
+          )}
+          {approved.length > 0 && (
+            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+              {t('ops.memories.runApprovedBadge', { count: approved.length })}
             </span>
           )}
           {pending.length > 0 && (
@@ -245,7 +251,40 @@ export function RunMemoryBar({ ops }: { ops: OpsState }) {
             </div>
           )}
 
-          {!injected.length && !pending.length && (
+          {approved.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">{t('ops.memories.runApprovedHeading')}</div>
+              {approved.map(record => {
+                const live = projectMemoriesById.get(record.memoryId);
+                const title = live?.title ?? record.title;
+                const content = live?.content ?? record.content;
+                return (
+                  <div key={`${record.memoryId}-${record.proposalKind}`} className="rounded-md border border-emerald-200/70 bg-emerald-50/40 px-2.5 py-1.5 dark:border-emerald-500/20 dark:bg-emerald-500/5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                        <Check size={10} />
+                        {t('ops.memories.approvedTag', { kind: t(`ops.memories.proposal.${record.proposalKind}`) })}
+                      </span>
+                      <span className="text-[10px] text-slate-400">{t(`ops.memories.category.${record.category}`)}</span>
+                      <b className="text-slate-700 dark:text-slate-200">{title}</b>
+                      {live?.status === 'archived' && (
+                        <span className="rounded bg-slate-100 px-1 py-0.25 text-[9px] text-slate-500 dark:bg-obsidian-800 dark:text-slate-400">
+                          {t('ops.memories.archivedBadge')}
+                        </span>
+                      )}
+                    </div>
+                    {content ? (
+                      <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">{content}</p>
+                    ) : (
+                      <p className="mt-0.5 text-[11px] italic text-slate-500 dark:text-slate-400">{t('ops.memories.deprecateOnly')}</p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {!injected.length && !pending.length && !approved.length && (
             <p className="text-[11px] text-slate-400 dark:text-slate-500">
               {view?.extraction ? t('ops.memories.runNoNewMemory') : t('ops.memories.runManualHint')}
             </p>

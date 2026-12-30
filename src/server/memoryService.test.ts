@@ -5,6 +5,7 @@ import { createProjectLock } from './projectLock.js';
 import {
   approveAllPendingMemories,
   approvePendingMemory,
+  buildRunMemoryView,
   createProjectMemory,
   enforceMemoryCapacity,
   queuePendingProposals,
@@ -42,10 +43,11 @@ function makeRun(): Run {
   };
 }
 
-test('manual extraction always queues proposals as pending (never auto-applies) and supports approve/confirm/reject', async () => {
+test('manual extraction always queues proposals as pending (never auto-applies) and records approved items on the run', async () => {
   const project = makeProject();
   const run = makeRun();
-  const deps = { projectLock: createProjectLock(() => false), persist: async () => {} };
+  const runs = new Map([[run.id, run]]);
+  const deps = { projectLock: createProjectLock(() => false), persist: async () => {}, runs };
 
   const existing = await createProjectMemory(deps, project, {
     category: 'fact',
@@ -69,6 +71,7 @@ test('manual extraction always queues proposals as pending (never auto-applies) 
   }, run, project);
 
   assert.equal(view.pending.length, 2);
+  assert.equal(view.approved.length, 0);
   // 没有任何新条目自动生效
   assert.equal(project.memories?.filter(m => m.status === 'active').length, 1);
 
@@ -81,8 +84,24 @@ test('manual extraction always queues proposals as pending (never auto-applies) 
 
   const addProp = view.pending.find(p => p.proposalKind === 'add');
   assert.ok(addProp);
-  await rejectPendingMemory(deps, project, addProp.id);
-  assert.equal(project.memories?.some(m => m.id === addProp.id), false);
+  await approvePendingMemory(deps, project, addProp.id);
+
+  // 采纳后在本次对话视图中依然可见（pending 清空，approved 保留全部 2 条）
+  const afterView = buildRunMemoryView(run, project);
+  assert.equal(afterView.pending.length, 0);
+  assert.equal(afterView.approved.length, 2);
+  assert.deepEqual(afterView.approved.map(a => a.proposalKind).sort(), ['add', 'confirm']);
+
+  // 后续追问再次提炼时，不覆盖已采纳历史
+  await queuePendingProposals(deps, project, [
+    { action: 'add', confidence: 'medium', category: 'shortcut', title: '第二轮新增', content: '新发现', tags: [] },
+  ], { run });
+  const afterSecond = buildRunMemoryView(run, project);
+  assert.equal(afterSecond.approved.length, 2);
+  assert.equal(afterSecond.pending.length, 1);
+
+  await rejectPendingMemory(deps, project, afterSecond.pending[0].id);
+  assert.equal(buildRunMemoryView(run, project).pending.length, 0);
 });
 
 test('verifyProjectMemory refreshes verifiedAt, syncs commits, and prunes removed resource IDs; approveAll handles batch', async () => {

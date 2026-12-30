@@ -31,7 +31,7 @@ function validationMessage(issues: Array<{ path: PropertyKey[]; message: string 
 export function registerProjectMemoryRoutes(deps: RouteDeps) {
   const { app, store, persist, projectLock } = deps;
   const { projects, runs } = store;
-  const serviceDeps = { projectLock, persist };
+  const serviceDeps = { projectLock, persist, runs };
   const findProject = (id: string) => {
     const project = projects.get(id);
     return project && !deps.environment().isTestProject(project.id) ? project : undefined;
