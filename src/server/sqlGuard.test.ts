@@ -43,5 +43,6 @@ test('only allows dialect-appropriate statement types', () => {
   assert.throws(() => guardReadOnlySql('DESCRIBE t', 'postgresql'));
   assert.throws(() => guardReadOnlySql('KILL 12', 'mysql'));
   assert.throws(() => guardReadOnlySql('', 'mysql'));
-  assert.throws(() => guardReadOnlySql(`SELECT ${'a'.repeat(2001)}`, 'mysql'));
+  assert.ok(guardReadOnlySql(`SELECT ${'a'.repeat(3000)}`, 'mysql').startsWith('SELECT '));
+  assert.throws(() => guardReadOnlySql(`SELECT ${'a'.repeat(8001)}`, 'mysql'));
 });

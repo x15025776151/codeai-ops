@@ -51,10 +51,10 @@ test('every resource kind module is complete', () => {
   }
 });
 
-test('collectors cover every tool operation exactly once (inventory, evidence_read and skill_read are host-local branches)', () => {
+test('collectors cover every tool operation exactly once (inventory, evidence_read, skill_read and data_catalog_read are host-local branches)', () => {
   const operations = COLLECTORS.flatMap(collector => collector.operations);
   assert.equal(new Set(operations).size, operations.length);
-  assert.deepEqual([...operations, 'inventory', 'evidence_read', 'skill_read'].sort(), [...TOOL_OPERATIONS].sort());
+  assert.deepEqual([...operations, 'inventory', 'evidence_read', 'skill_read', 'data_catalog_read'].sort(), [...TOOL_OPERATIONS].sort());
   for (const legacy of LEGACY_EVIDENCE_OPERATIONS) {
     assert.ok((evidenceOperation.options as readonly string[]).includes(legacy), `legacy ${legacy} kept for historical runs`);
     assert.ok(!(TOOL_OPERATIONS as readonly string[]).includes(legacy as never), `legacy ${legacy} excluded from tool input`);
@@ -152,6 +152,10 @@ test('prompts are driven by scenario specs', () => {
     assert.ok(buildPrompt({ ...baseInput, mode }).includes(`${scenario.subject}:`), `${mode} first prompt lacks subject`);
     assert.ok(buildPrompt({ ...baseInput, mode, isFollowup: true }).includes(scenario.followupLead), `${mode} followup prompt lacks followupLead`);
   }
+  const dataSystem = agentSystemPrompt('data', fixtures);
+  assert.match(dataSystem, /sql_chunked_query/);
+  assert.equal(dataSystem.includes('k8s_status'), false, 'data mode trims unrelated k8s collector guide');
+  assert.equal(dataSystem.includes('nginx_status'), false, 'data mode trims unrelated nginx collector guide');
 });
 
 test('runtime providers registry is consistent', () => {

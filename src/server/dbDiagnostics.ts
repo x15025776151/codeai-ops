@@ -149,13 +149,26 @@ export function sqlTimeoutNote(): string {
   return `Statement exceeded the ${sqlTimeoutLabel()} read-only timeout. Narrow it: aggregate in SQL (COUNT/SUM/GROUP BY), narrow the time range, add ORDER BY ... LIMIT/OFFSET, or start with a COUNT(*) to size the dataset.`;
 }
 
-/** 把语句超时包装成带缩放指引的错误；其它数据库错误原样返回。 */
-export function formatSqlFailure(dialect: SqlDialect, error: unknown) {
+export function isSqlTimeoutError(dialect: SqlDialect, error: unknown): boolean {
   const failure = error as { code?: string; errno?: number; message?: string } | undefined;
   const message = failure?.message ?? String(error);
-  const timedOut = dialect === 'mysql'
+  return dialect === 'mysql'
     ? failure?.errno === 3024 || /maximum statement execution time/i.test(message)
     : failure?.code === '57014' || /statement timeout|canceling statement/i.test(message);
-  if (!timedOut) return error instanceof Error ? error : new Error(message);
-  return new Error(`SQL query timed out: ${message}. ${sqlTimeoutNote()}`);
+}
+
+/** 把语句超时与 MySQL 5.7 语法差异包装成带行动指引的错误；其它数据库错误原样返回。 */
+export function formatSqlFailure(dialect: SqlDialect, error: unknown, sql?: string) {
+  const failure = error as { code?: string; errno?: number; message?: string } | undefined;
+  const message = failure?.message ?? String(error);
+  if (isSqlTimeoutError(dialect, error)) {
+    return new Error(`SQL query timed out: ${message}. ${sqlTimeoutNote()}`);
+  }
+  if (dialect === 'mysql' && (failure?.errno === 1064 || /syntax to use near/i.test(message))) {
+    const usesCteOrWindow = sql ? /^\s*WITH\b/i.test(sql) || /\bOVER\s*\(/i.test(sql) : /near ['"`](WITH|OVER)\b/i.test(message);
+    if (usesCteOrWindow) {
+      return new Error(`${message}. Note: MySQL 5.7 does not support CTEs (WITH) or window functions (OVER); rewrite using derived tables / subqueries and GROUP BY.`);
+    }
+  }
+  return error instanceof Error ? error : new Error(message);
 }

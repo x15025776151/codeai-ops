@@ -11,10 +11,12 @@ const LOCK_CLAUSE = /\bFOR\s+(NO\s+KEY\s+UPDATE|KEY\s+SHARE|UPDATE|SHARE)\b|\bLO
 const DANGEROUS_FUNCTION = /\b(pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_switch_wal|pg_create_restore_point|pg_drop_replication_slot|pg_create_physical_replication_slot|pg_create_logical_replication_slot|pg_promote|pg_backup_start|pg_backup_stop|pg_advisory_lock|pg_advisory_lock_shared|pg_try_advisory_lock|pg_try_advisory_lock_shared|pg_advisory_xact_lock|pg_advisory_xact_lock_shared|pg_try_advisory_xact_lock|pg_try_advisory_xact_lock_shared|pg_advisory_unlock|pg_advisory_unlock_all|dblink_exec|lo_import|lo_export|pg_read_file|pg_read_binary_file|pg_stat_file|pg_ls_dir|pg_ls_logdir|pg_ls_waldir|pg_ls_tmpdir|pg_ls_archive_statusdir)\s*\(/i;
 const MYSQL_DANGEROUS_FUNCTION = /\bLOAD_FILE\s*\(/i;
 
+export const MAX_SQL_LENGTH = 8000;
+
 export function guardReadOnlySql(source: string, dialect: SqlDialect): string {
   const trimmed = source.trim();
   if (!trimmed) throw new Error('Enter one read-only SQL statement');
-  if (trimmed.length > 2000) throw new Error('SQL statement is too long (2000 characters max)');
+  if (trimmed.length > MAX_SQL_LENGTH) throw new Error(`SQL statement is too long (${MAX_SQL_LENGTH} characters max)`);
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(trimmed)) throw new Error('Control characters are not allowed');
   if (/--|\/\*|\*\/|#/.test(trimmed)) throw new Error('SQL comments are not allowed');
   const statement = trimmed.replace(/;\s*$/, '');

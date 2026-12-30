@@ -27,7 +27,7 @@ const LEGACY_BUILTIN_NAMES = [
   'container-k8s-unhealthy',
 ] as const;
 
-const HOST_LOCAL_OPERATIONS = new Set(['inventory', 'evidence_read', 'skill_read']);
+const HOST_LOCAL_OPERATIONS = new Set(['inventory', 'evidence_read', 'skill_read', 'data_catalog_read']);
 const TOOL_OPERATION_SET = new Set<string>(TOOL_OPERATIONS);
 
 function extractMentionedCollectOperations(content: string): string[] {
@@ -48,7 +48,7 @@ function extractSubcommands(content: string, operation: string): string[] {
 }
 
 test('builtin skills have unique ids and names, preserve legacy names, and valid field lengths', () => {
-  assert.equal(BUILTIN_SKILLS.length, 13);
+  assert.equal(BUILTIN_SKILLS.length, 14);
   const ids = BUILTIN_SKILLS.map(skill => skill.id);
   const names = BUILTIN_SKILLS.map(skill => skill.name);
   assert.equal(new Set(ids).size, ids.length);
@@ -65,7 +65,9 @@ test('builtin skills have unique ids and names, preserve legacy names, and valid
     assert.ok(skill.modes.length > 0, `${skill.id} modes empty`);
     for (const mode of skill.modes) {
       assert.ok((RUN_MODES as readonly string[]).includes(mode), `${skill.id} unknown mode ${mode}`);
-      assert.notEqual(mode, 'data', `${skill.id} should not apply to data mode`);
+    }
+    if (skill.modes.includes('data')) {
+      assert.deepEqual([...skill.modes], ['data'], `${skill.id} data skill must stay dedicated to data mode`);
     }
   }
 });
@@ -102,7 +104,10 @@ test('builtin skills keep operations in sync with content and keep required sect
     const mentioned = extractMentionedCollectOperations(skill.content);
     const declared = [...skill.operations].sort();
     assert.deepEqual(mentioned, declared, `${skill.id} content operations drift from declared operations`);
-    for (const section of ['## Goal', '## Workflow', '## Synthesize Findings', '## Remediation Draft']) {
+    const requiredSections = skill.modes.includes('data')
+      ? ['## Goal', '## Workflow', '## Synthesize Findings']
+      : ['## Goal', '## Workflow', '## Synthesize Findings', '## Remediation Draft'];
+    for (const section of requiredSections) {
       assert.ok(skill.content.includes(section), `${skill.id} missing ${section}`);
     }
   }

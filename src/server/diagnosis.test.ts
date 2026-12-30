@@ -558,8 +558,44 @@ test('diagnose filters injected builtin skills by mode and enabled environment r
     engine: 'test',
     async run({ prompt }) { dataPrompt = prompt; return JSON.stringify(report); },
   }, secrets, new AbortController().signal, () => undefined);
-  assert.doesNotMatch(dataPrompt, /Available troubleshooting skills/);
+  assert.match(dataPrompt, /large-table-safe-aggregation/);
   assert.doesNotMatch(dataPrompt, /mysql-slow-query/);
+  assert.doesNotMatch(dataPrompt, /app-exception/);
+});
+
+test('diagnose in data mode injects data catalog index, trims non-SQL resources from inventory, and supports data_catalog_read', async () => {
+  const mysqlEnabled = { id: '33333333-3333-4333-8333-333333333341', kind: 'mysql' as const, name: 'orders-db', host: '127.0.0.1', port: 3306, username: 'reader', database: 'orders', environment: 'default', enabled: true };
+  const redisEnabled = { id: '33333333-3333-4333-8333-333333333342', kind: 'redis' as const, mode: 'standalone' as const, name: 'cache', host: '127.0.0.1', port: 6379, environment: 'default', enabled: true };
+  const scoped: Project = {
+    ...project,
+    resources: [mysqlEnabled, redisEnabled],
+    dataCatalog: {
+      tables: [{ id: '11111111-1111-4111-8111-111111111111', table: 'orders', summary: '订单主表', tier: 'detail', requiredFilterColumns: ['created_at'], preferredChunkColumn: 'created_at', preferredChunkMode: 'time' }],
+      metrics: [{ id: '22222222-2222-4222-8222-222222222222', name: '有效 GMV', aliases: [], definition: '已支付订单总额', sourceTables: ['orders'], additive: true }],
+      templates: [],
+    },
+  };
+  const run = { ...createRun(), mode: 'data' as const };
+  let capturedPrompt = '';
+  let catalogReply = '';
+  let capturedToolDesc = '';
+  const status = await diagnose(run, scoped, {
+    engine: 'test',
+    async run({ prompt, collect, context }) {
+      capturedPrompt = prompt;
+      capturedToolDesc = context?.toolDescription ?? '';
+      catalogReply = await collect({ operation: 'data_catalog_read', argument: 'table:orders' });
+      return JSON.stringify(report);
+    },
+  }, secrets, new AbortController().signal, event => { appendEvent(run, event); });
+  assert.equal(status, 'completed');
+  assert.match(capturedPrompt, /Project data catalog/);
+  assert.match(capturedPrompt, /orders-db/);
+  assert.doesNotMatch(capturedPrompt, /"name":"cache"/, 'data mode inventory omits non-SQL resources');
+  assert.doesNotMatch(capturedToolDesc, /redis_read/, 'data mode toolDescription omits Redis');
+  assert.match(catalogReply, /created_at/);
+  assert.ok(run.events.some(event => event.type === 'tool_start' && event.operation === 'data_catalog_read'));
+  assert.ok(run.events.some(event => event.type === 'tool_done'));
 });
 
 test('streaming text deltas are buffered at newline boundaries and flushed at run end', async () => {

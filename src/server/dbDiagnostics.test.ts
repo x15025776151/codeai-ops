@@ -52,6 +52,8 @@ test('formats SQL statement timeouts with an actionable hint and passes other er
     assert.match(pg.message, /SQL query timed out: .*statement timeout.*60s.*aggregate in SQL/i);
     const other = formatSqlFailure('mysql', new Error('Unknown column'));
     assert.equal(other.message, 'Unknown column');
+    const mysql57Cte = formatSqlFailure('mysql', Object.assign(new Error("You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'cte AS (SELECT 1)'"), { errno: 1064 }), 'WITH cte AS (SELECT 1) SELECT * FROM cte');
+    assert.match(mysql57Cte.message, /MySQL 5\.7 does not support CTEs/);
     process.env.CODEAI_OPS_SQL_TIMEOUT_MS = '90000';
     assert.match(formatSqlFailure('mysql', Object.assign(new Error('maximum statement execution time exceeded'), { errno: 3024 })).message, /90s/);
   } finally {

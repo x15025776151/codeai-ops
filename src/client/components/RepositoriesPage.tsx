@@ -1,15 +1,17 @@
 import { useState } from 'react';
-import { BookOpen, FolderGit2, GitCommitHorizontal, Trash2 } from 'lucide-react';
+import { BookOpen, Database, FolderGit2, GitCommitHorizontal, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { PROJECT_KNOWLEDGE_MAX, projectEnvironmentNames } from '../../shared/contracts.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnDanger, btnPrimary, btnSecondary, card, eyebrow, input, label } from '../styles.js';
+import { DataCatalogEditor } from './DataCatalogEditor.js';
 import { DirectoryPickerModal } from './DirectoryPickerModal.js';
 import { ProjectSkillsEditor } from './ProjectSkillsEditor.js';
 
 export function RepositoriesPage({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
   const [showPicker, setShowPicker] = useState(false);
+  const [dataCatalogProjectId, setDataCatalogProjectId] = useState<string>();
   return (
     <div className="mx-auto w-full max-w-5xl space-y-4">
       <div>
@@ -81,6 +83,10 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
                   <BookOpen size={12} />
                   {t('ops.repositories.skills')}
                 </button>
+                <button className={btnSecondary} onClick={() => setDataCatalogProjectId(current => current === item.id ? undefined : item.id)}>
+                  <Database size={12} />
+                  {t('ops.repositories.dataCatalog')}
+                </button>
                 <button disabled={ops.busy} className={btnDanger} onClick={() => { if (window.confirm(t('ops.repositories.confirmRemoveProject', { name: item.name }))) void ops.removeProject(item.id); }}>
                   <Trash2 size={12} />
                   {t('ops.common.remove')}
@@ -114,6 +120,7 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
             </div>
 
             {ops.skillsEditor?.projectId === item.id && <ProjectSkillsEditor ops={ops} />}
+            {dataCatalogProjectId === item.id && <DataCatalogEditor project={item} ops={ops} />}
 
             <div className="mt-3 space-y-2">
               {item.repositories.map(repository => {

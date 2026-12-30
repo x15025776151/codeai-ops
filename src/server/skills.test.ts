@@ -19,7 +19,7 @@ const nginxRes: Resource = { ...baseResource, kind: 'nginx', host: '127.0.0.1', 
 
 test('catalog lists all builtin skills without content when unfiltered', () => {
   const catalog = skillCatalog({});
-  assert.equal(catalog.length, 13);
+  assert.equal(catalog.length, 14);
   for (const item of catalog) {
     assert.equal(item.source, 'builtin');
     assert.equal('content' in item, false);
@@ -29,19 +29,23 @@ test('catalog lists all builtin skills without content when unfiltered', () => {
 test('project skill with the same name overrides the builtin entry in catalog and reads', () => {
   const skill = projectSkill({});
   const catalog = skillCatalog({ skills: [skill] });
-  assert.equal(catalog.length, 13);
+  assert.equal(catalog.length, 14);
   const overridden = catalog.find(item => item.name === 'mysql-slow-query');
   assert.deepEqual(overridden, { id: skill.id, name: 'mysql-slow-query', description: 'proj desc', source: 'project' });
   assert.match(readProjectSkill({ skills: [skill] }, 'mysql-slow-query'), /proj body/);
 });
 
-test('data mode omits builtin troubleshooting skills while keeping project-defined skills', () => {
-  assert.deepEqual(skillCatalog({}, { mode: 'data', resources: [mysqlRes, sshRes] }), []);
-  assert.equal(skillsPromptSection({}, { mode: 'data', resources: [mysqlRes, sshRes] }), '');
+test('data mode includes only data-dedicated builtin skills for SQL resources and keeps project-defined skills', () => {
+  assert.deepEqual(skillCatalog({}, { mode: 'data', resources: [sshRes] }), []);
+  assert.equal(skillsPromptSection({}, { mode: 'data', resources: [sshRes] }), '');
+  assert.deepEqual(
+    skillCatalog({}, { mode: 'data', resources: [mysqlRes, sshRes] }).map(item => item.name),
+    ['large-table-safe-aggregation'],
+  );
 
   const custom = projectSkill({ name: 'revenue-metric-check', description: 'custom metric query', content: '## Workflow\n1. Query' });
   const catalog = skillCatalog({ skills: [custom] }, { mode: 'data', resources: [mysqlRes] });
-  assert.deepEqual(catalog.map(item => item.name), ['revenue-metric-check']);
+  assert.deepEqual(catalog.map(item => item.name), ['large-table-safe-aggregation', 'revenue-metric-check']);
   assert.match(skillsPromptSection({ skills: [custom] }, { mode: 'data', resources: [mysqlRes] }), /revenue-metric-check/);
 });
 

@@ -6,6 +6,8 @@ export { DOCKER_DEFAULT_SOCKET_PATH };
 
 /** 环境管理表单支持的资源类型顺序。 */
 export const RESOURCE_KINDS = ['ssh', 'mysql', 'postgresql', 'redis', 'runtime', 'kubernetes', 'docker', 'http', 'nginx', 'grafana', 'skywalking'] as const satisfies readonly Resource['kind'][];
+export const SQL_RESOURCE_KINDS: readonly Resource['kind'][] = ['mysql', 'postgresql'];
+export const isSqlResource = (resource: Pick<Resource, 'kind'>) => SQL_RESOURCE_KINDS.includes(resource.kind);
 
 /** 各资源类型在环境管理表单中的默认端口。 */
 export const RESOURCE_DEFAULT_PORTS: Record<Resource['kind'], number> = {

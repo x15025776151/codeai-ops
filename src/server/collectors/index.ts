@@ -50,19 +50,31 @@ export function resolveResourceId(project: Project, raw: string): ResourceResolu
   return resolution.ok ? { ok: true, id: resolution.item.id } : resolution;
 }
 
-/** 按当前资源组启用的资源筛选采集器；未传 resources 时返回全部（保持兼容与契约测试）。 */
-function activeCollectors(resources?: readonly Resource[]): readonly Collector[] {
-  if (!resources) return COLLECTORS;
-  return [repoCollector, ...REMOTE_COLLECTORS.filter(collector => resources.some(resource => collector.supports(resource)))];
+/** 按当前资源组启用的资源及场景声明的 collectorIds 筛选采集器；未传 resources 时返回全部（保持兼容与契约测试）。 */
+function activeCollectors(resources?: readonly Resource[], allowedIds?: readonly string[]): readonly Collector[] {
+  const allowed = allowedIds ? new Set(allowedIds) : undefined;
+  if (!resources) return allowed ? COLLECTORS.filter(collector => allowed.has(collector.id)) : COLLECTORS;
+  return [
+    ...(!allowed || allowed.has(repoCollector.id) ? [repoCollector] : []),
+    ...REMOTE_COLLECTORS.filter(collector => (!allowed || allowed.has(collector.id)) && resources.some(resource => collector.supports(resource))),
+  ];
 }
 
-/** 工具说明按采集器聚合：每个采集器只描述自己的操作与边界；传入 resources 时仅保留当前环境需要的采集器。 */
-export function toolDescription(resources?: readonly Resource[]): string {
-  const list = activeCollectors(resources);
+/** 按场景声明的 collectorIds 过滤面向模型展示的资源清单（底层 scopedProject 仍保留跳板机供隧道复用）。 */
+export function visibleResourcesForCollectors(resources: readonly Resource[], allowedIds?: readonly string[]): Resource[] {
+  if (!allowedIds) return [...resources];
+  const allowed = new Set(allowedIds);
+  const remoteAllowed = REMOTE_COLLECTORS.filter(collector => allowed.has(collector.id));
+  return resources.filter(resource => remoteAllowed.some(collector => collector.supports(resource)));
+}
+
+/** 工具说明按采集器聚合：每个采集器只描述自己的操作与边界；传入 resources / allowedIds 时仅保留当前场景与环境需要的采集器。 */
+export function toolDescription(resources?: readonly Resource[], allowedIds?: readonly string[]): string {
+  const list = activeCollectors(resources, allowedIds);
   return `Collect bounded read-only evidence (all read-only calls in the same turn run concurrently). Inventory is pre-loaded in the first turn; call inventory only if you need to refresh. ${list.map(collector => collector.describeTool()).join(' ')}`;
 }
 
-/** 各模式共用的只读工具策略：直接取自采集器声明的 prompt 指南；传入 resources 时按当前环境裁剪。 */
-export function toolPolicyGuide(resources?: readonly Resource[]): string {
-  return activeCollectors(resources).map(collector => collector.describe()).filter(Boolean).join(' ');
+/** 各模式共用的只读工具策略：直接取自采集器声明的 prompt 指南；传入 resources / allowedIds 时按当前场景与环境裁剪。 */
+export function toolPolicyGuide(resources?: readonly Resource[], allowedIds?: readonly string[]): string {
+  return activeCollectors(resources, allowedIds).map(collector => collector.describe()).filter(Boolean).join(' ');
 }

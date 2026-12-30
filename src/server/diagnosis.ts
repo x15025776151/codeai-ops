@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { type ConversationTurn, type Evidence, type EvidenceOperation, type ErrorCategory, type Project, type Report, type Run, type RunMode, type RunStatus, type DiagnosticEvent, DEFAULT_ENVIRONMENT, analyzeInput, isRepositoryEnabled, isResourceEnabled, reportSchema, repositoryCommit, toolInput } from '../shared/contracts.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import { applyAnalyze } from './analysis.js';
-import { collectRepo, evidenceLimitFor, isRepoOperation, resolveResourceId, toolDescription } from './collectors/index.js';
+import { collectRepo, evidenceLimitFor, isRepoOperation, resolveResourceId, toolDescription, visibleResourcesForCollectors } from './collectors/index.js';
 import { collectRemote, type SecretStore } from './connectors.js';
 import { buildConversationContext } from './conversationContext.js';
+import { dataCatalogPromptSection, readDataCatalog } from './dataCatalog.js';
 import { evidenceForAgent, readEvidenceTable, sanitizeEvidenceIds } from './diagnosisEvidence.js';
 import { log } from './log.js';
 
@@ -82,8 +83,9 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
     const productionCommit = repositoryCommit(repository, environment);
     return { id: repository.id, name: repository.name, ...(repository.description ? { description: repository.description } : {}), ...(productionCommit ? { productionCommit } : {}) };
   });
-  const inventory = scopedProject.resources.map(inventoryEntry);
   const mode = run.mode ?? 'incident';
+  const scenario = scenarioFor(mode);
+  const inventory = visibleResourcesForCollectors(scopedProject.resources, scenario.collectorIds).map(inventoryEntry);
   if (!run.turns) restoreConversation(run);
   const context = buildConversationContext(run);
   // 历史或证据被预算裁剪时告知前端，避免用户误以为 Agent 仍掌握完整上下文
@@ -177,7 +179,9 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
   try {
     const initialInventory = isFollowup ? undefined : excerpt(await collectInventorySnapshot(), 8192);
     const prompt = buildPrompt({
-      mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '', skillsCatalog: skillsPromptSection(project, { mode, resources: scopedProject.resources }), userMessage, isFollowup,
+      mode, symptom: run.symptom, repositories, environment, projectKnowledge: scopedProject.knowledge ?? '',
+      dataCatalog: dataCatalogPromptSection(scopedProject, scenario.includeDataCatalog),
+      skillsCatalog: skillsPromptSection(project, { mode, resources: scopedProject.resources }), userMessage, isFollowup,
       history: context.history, lastReport: context.lastReport, previousEvidence: context.previousEvidence, tables: context.tables, initialInventory,
     });
     const collectEvidence = async (raw: unknown): Promise<string> => {
@@ -192,22 +196,22 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
         return `Invalid tool input: ${message}`;
       }
       let input = parsed.data;
-      // skill_read 是宿主本地只读操作：返回手册正文指引，不登记证据，不需要 resourceId。
-      if (input.operation === 'skill_read') {
+      const runLocalRead = (op: 'skill_read' | 'data_catalog_read', arg: string | undefined, read: () => string) => {
         const callId = randomUUID();
-        const argument = input.skillId ? excerpt(input.skillId, 300) : undefined;
-        emit({ type: 'tool_start', callId, operation: 'skill_read', ...(argument ? { argument } : {}) });
+        emit({ type: 'tool_start', callId, operation: op, ...(arg ? { argument: excerpt(arg, 300) } : {}) });
         try {
-          const body = readProjectSkill(project, input.skillId);
+          const body = read();
           emit({ type: 'tool_done', callId });
           return body;
         } catch (error) {
           signal.throwIfAborted();
           const message = excerpt(error instanceof Error ? error.message : String(error), 1200);
-          emit({ type: 'tool_error', callId, operation: 'skill_read', message });
+          emit({ type: 'tool_error', callId, operation: op, message });
           return message;
         }
-      }
+      };
+      if (input.operation === 'skill_read') return runLocalRead('skill_read', input.skillId, () => readProjectSkill(project, input.skillId));
+      if (input.operation === 'data_catalog_read') return runLocalRead('data_catalog_read', input.argument, () => readDataCatalog(project, input.argument));
       // evidence_read 是宿主本地只读分页：直接返回分页结果，不重复登记带 table 的新证据。
       if (input.operation === 'evidence_read') {
         const callId = randomUUID();
@@ -235,7 +239,8 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
         input = { ...input, resourceId: resolution.id };
       }
       const callId = randomUUID();
-      const argument = input.argument ? excerpt(input.argument, 300) : undefined;
+      const rawArg = input.argument ?? (input.chunked ? `${input.chunked.chunkMode} [${input.chunked.rangeStart}, ${input.chunked.rangeEnd}) step=${input.chunked.initialStep}` : undefined);
+      const argument = rawArg ? excerpt(rawArg, 300) : undefined;
       emit({ type: 'tool_start', callId, operation: input.operation, ...(input.resourceId ? { resourceId: input.resourceId } : {}), ...(argument ? { argument } : {}) });
       let value: unknown;
       try {
@@ -272,7 +277,7 @@ export async function diagnose(run: Run, project: Project, agent: DiagnosticAgen
       collect: collectEvidence,
       signal,
       cwd: enabledRepositories[0]?.path ?? process.cwd(),
-      context: { mode, systemPrompt: agentSystemPrompt(mode, scopedProject.resources), toolDescription: toolDescription(scopedProject.resources) },
+      context: { mode, systemPrompt: agentSystemPrompt(mode, scopedProject.resources), toolDescription: toolDescription(scopedProject.resources, scenario.collectorIds) },
       callbacks: {
         onText,
         onUsage: usage => emit({ type: 'usage', usage }),

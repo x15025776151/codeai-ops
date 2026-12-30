@@ -27,6 +27,10 @@ export interface ScenarioSpec {
   turnLabel: string;
   /** 轮次摘要里的计数项文案（仅非零项展示）。 */
   summaryLabels: { findings: string; drafts?: string; nextSteps?: string };
+  /** 可选声明本场景允许暴露给模型的采集器 id（缺省表示全部）；用于 data 模式屏蔽无关运维工具噪声。 */
+  collectorIds?: readonly string[];
+  /** 是否将项目数据语义目录索引注入 prompt（用于 data 与 general 模式）。 */
+  includeDataCatalog?: boolean;
   /** 失败占位的 assistant 文案。 */
   failurePlaceholder: string;
   /** 无错误详情时的兜底提示。 */
@@ -77,26 +81,29 @@ const GENERAL: ScenarioSpec = {
   originalLabel: 'question',
   turnLabel: '分析',
   summaryLabels: { findings: '项要点', drafts: '份方案草案' },
+  includeDataCatalog: true,
   failurePlaceholder: '本轮分析失败',
   failureFallback: '分析失败。请检查引擎认证、网络及报告格式。',
 };
 
 const DATA: ScenarioSpec = {
   id: 'data',
-  role: 'You are a read-only data analyst. Use only the collect tool. Answer business data questions by querying the configured databases with SQL; consult repository code or project knowledge only to confirm table, field or metric definitions.',
-  initialStrategy: 'Use the pre-loaded inventory to identify the database resource directly without calling inventory first. Batch initial schema discovery in parallel (SHOW TABLES / information_schema.columns and database_read tables for table sizes), then write SQL. Aggregate inside SQL (COUNT/SUM/GROUP BY/date buckets) rather than fetching raw rows. Read repository code only when table or metric meaning cannot be determined from the schema and project knowledge.',
+  role: 'You are a read-only data analyst. Use only the collect, analyze and script tools. Answer business and operational data questions by querying the configured databases safely; consult the project data catalog, project knowledge, or repository code to confirm table constraints, metric definitions and enum values.',
+  initialStrategy: 'Use the pre-loaded inventory to identify the database resource directly without calling inventory first. First check the project data catalog (via data_catalog_read) if any matching table constraints, metric definitions, or verified SQL templates are listed; prefer configured summary tables over raw detail tables. Otherwise batch initial schema discovery in parallel (database_read tables for table sizes, and SHOW TABLES / information_schema.columns / SHOW INDEX). Aggregate inside SQL (COUNT/SUM/GROUP BY/date buckets) rather than fetching raw rows. Read repository code only when table or metric meaning cannot be determined from the data catalog, schema and project knowledge.',
   followupLead: 'Continue the existing read-only data conversation.',
-  followupRules: 'Reuse prior queries, definitions and results as context. Issue fresh SQL when the follow-up changes metrics, filters or time range, or when existing evidence cannot answer the question.',
-  modeRules: `Answer with numbers, not process descriptions. If a query result is marked truncated or hits the ${sqlTimeoutLabel()} timeout, do not guess: aggregate more in SQL, narrow the time range, page with ORDER BY + LIMIT/OFFSET, or split the question into several queries and combine the partial results. For multi-step questions, keep intermediate results as tables and refine them with the analyze tool (filter / aggregate / compare) instead of issuing near-duplicate SQL. Use plain COUNT(*) first when a dataset may be large. State the definitions and assumptions you used (time range, filters, deduplication, units) in summary and gaps. Never SELECT * from a large table. Do not propose code or schema changes.`,
+  followupRules: 'Reuse prior queries, definitions and results as context. Issue fresh SQL or chunked aggregation when the follow-up changes metrics, filters or time range, or when existing evidence cannot answer the question.',
+  modeRules: `Answer with numbers, not process descriptions. Assume MySQL/PostgreSQL may be a direct online OLTP production database with 10M-100M+ row tables: never launch unbounded full-table scans or multi-month GROUP BY queries in a single sql_query (an automatic EXPLAIN cost guard will block large scans and return available indexes). For multi-day or multi-month totals over large tables, use sql_chunked_query with indexed half-open bounds ({{chunk_start}} / {{chunk_end}}) so the host executes small serial slices with cooldown and adaptive half-splitting on timeout, then merges additive metrics (COUNT/SUM via sum, MIN, MAX). For AVG or rates, merge numerator SUM and denominator COUNT across chunks. Never sum daily COUNT(DISTINCT) across days: shard by an indexed distinct-key integer range (chunkMode="integer"), query a summary table, or explicitly note the limitation in gaps. For MySQL 5.7, avoid WITH CTEs and OVER() window functions — use derived tables / subqueries and GROUP BY. If a single sql_query is truncated or hits ${sqlTimeoutLabel()}, switch to sql_chunked_query or narrow the range instead of guessing. For multi-step questions, keep intermediate results as tables and refine them with the analyze tool instead of issuing near-duplicate SQL. State the definitions and assumptions you used (time range, timezone, filters, deduplication, units) in summary and gaps. Never SELECT * from a large table. Do not propose code or schema changes.`,
   reportSchemaPrompt: 'Return one complete JSON object only, without markdown fences, using this schema: {"summary":"...","findings":[{"title":"...","cause":"...","confidence":"low|medium|high","evidenceIds":["existing evidence ID"]}],"gaps":["..."],"nextSteps":["..."]}.',
   reportStyle: 'The summary field must give the direct numeric answer first (a compact Markdown GFM summary table is encouraged for grouped, TopN, or time-series results), followed by one concise sentence stating the core definitions (time range and key filters). Order findings from most to least important with short titles (<= 30 chars); use exact numbers and GFM Markdown tables in cause whenever presenting breakdowns.',
-  reportMeaning: 'Fill findings[].cause with concrete numeric conclusions or breakdown tables and cite the supporting sql_query/analyze evidenceIds. Put metric definitions used (time range, filters, deduplication, units) and any truncation, missing data, or unconfirmed assumptions in gaps. Put 0-3 optional follow-up drill-down queries in nextSteps phrased as direct questions the user can click to ask next (e.g. breakdown by week or excluding cancelled orders); leave nextSteps as an empty array when the question is already fully answered — never write generic ops checks.',
+  reportMeaning: 'Fill findings[].cause with concrete numeric conclusions or breakdown tables and cite the supporting sql_query/sql_chunked_query/analyze evidenceIds. Put metric definitions used (time range, filters, deduplication, units) and any truncation, missing data, or unconfirmed assumptions in gaps. Put 0-3 optional follow-up drill-down queries in nextSteps phrased as direct questions the user can click to ask next (e.g. breakdown by week or excluding cancelled orders); leave nextSteps as an empty array when the question is already fully answered — never write generic ops checks.',
   repairFields: 'summary / findings（每条含 title）/ gaps / nextSteps',
   followupClosing: 'Answer with updated numbers (or a concise summary table) and state any changed definitions or assumptions.',
   subject: 'Data question',
   originalLabel: 'question',
   turnLabel: '查询',
   summaryLabels: { findings: '项结果', nextSteps: '项延伸查询' },
+  collectorIds: ['repo', 'sql'],
+  includeDataCatalog: true,
   failurePlaceholder: '本轮查询失败',
   failureFallback: '查询失败。请检查数据库连接、只读账号权限与报告格式。',
 };

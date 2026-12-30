@@ -2,6 +2,11 @@ import { z } from 'zod';
 import { runtimeDefaultBasePath, type RuntimeProviderId } from './runtime.js';
 import { K8S_API_TYPES } from './kubernetes.js';
 import { RUN_MODES, jsonSchemaOf, type Report, type RunMode } from './reportContract.js';
+import { sqlChunkedSpecSchema } from './sqlChunked.js';
+import type { ProjectDataCatalog } from './dataCatalog.js';
+
+export * from './sqlChunked.js';
+export * from './dataCatalog.js';
 
 export {
   CHANGE_DRAFT_KINDS,
@@ -237,7 +242,7 @@ export const runFollowupInput = z.object({
   retryTurnId: z.string().trim().min(1).max(120).optional(),
 }).strict().refine(value => value.message !== undefined || value.retryTurnId !== undefined, { message: 'Enter a follow-up message' });
 export const REDIS_READ_COMMANDS = ['SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'GET', 'MGET', 'GETRANGE', 'TYPE', 'TTL', 'PTTL', 'STRLEN', 'EXISTS', 'HGET', 'HMGET', 'HLEN', 'LLEN', 'LRANGE', 'SCARD', 'SISMEMBER', 'ZCARD', 'ZSCORE', 'ZRANGE', 'XLEN', 'XRANGE', 'SLOWLOG', 'DBSIZE', 'MEMORY'] as const;
-export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_files', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'docker_status', 'docker_read', 'http_doc', 'http_call', 'grafana_status', 'grafana_read', 'grafana_query', 'nginx_status', 'nginx_read', 'skywalking_status', 'skywalking_metrics', 'skywalking_traces', 'skywalking_trace', 'evidence_read', 'skill_read'] as const;
+export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_files', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'sql_chunked_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'docker_status', 'docker_read', 'http_doc', 'http_call', 'grafana_status', 'grafana_read', 'grafana_query', 'nginx_status', 'nginx_read', 'skywalking_status', 'skywalking_metrics', 'skywalking_traces', 'skywalking_trace', 'evidence_read', 'skill_read', 'data_catalog_read'] as const;
 /** 已下线的历史仓库操作：仅保留在证据枚举中以兼容旧 state.json 回放，不可作为模型工具调用。 */
 export const LEGACY_EVIDENCE_OPERATIONS = ['repo_symbols', 'repo_trace', 'repo_architecture'] as const;
 /** 证据可来自 collect 的任一操作、宿主侧分析/脚本工具或已下线历史操作（非 collect 操作不进入 toolInput 校验）。 */
@@ -290,7 +295,8 @@ export const toolInput = z.object({
   operation: z.enum(TOOL_OPERATIONS),
   resourceId: z.string().trim().min(1).max(120).describe('Resource id (UUID) copied exactly from the inventory list; omit for repository operations').optional(),
   repoId: z.string().trim().min(1).max(120).describe('Repository id or unique repository name from inventory; omit when only one repository is configured').optional(),
-  argument: z.string().max(2048).optional(),
+  argument: z.string().max(8192).optional(),
+  chunked: sqlChunkedSpecSchema.describe('For sql_chunked_query: bounded serial chunked aggregation specification').optional(),
   // repository
   pathGlob: z.string().trim().max(300).describe('Optional path glob filter for repo_search (e.g. relay/**/*.go)').optional(),
   regex: z.boolean().describe('For repo_search: treat argument as an extended regular expression').optional(),
@@ -344,7 +350,7 @@ export type ToolInput = z.infer<typeof toolInput>;
 export type Resource = z.infer<typeof resourceInput> & { id: string; enabled?: boolean };
 export type Repository = z.infer<typeof repositoryInput> & { id: string; enabled?: boolean };
 export const repositoryCommit = (repository: Pick<Repository, 'productionCommits'>, environment: string) => repository.productionCommits?.[environment];
-export type Project = { id: string; name: string; repositories: Repository[]; resources: Resource[]; knowledge?: string; skills?: ProjectSkill[] };
+export type Project = { id: string; name: string; repositories: Repository[]; resources: Resource[]; knowledge?: string; skills?: ProjectSkill[]; dataCatalog?: ProjectDataCatalog };
 export const isResourceEnabled = (resource: Resource) => resource.enabled !== false;
 export const isRepositoryEnabled = (repository: Repository) => repository.enabled !== false;
 export const projectEnvironmentNames = (project: Pick<Project, 'resources'>) =>
