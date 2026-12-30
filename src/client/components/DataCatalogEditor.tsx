@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Database, Download, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type {
   ChunkMergeOp,
@@ -238,13 +238,10 @@ export function DataCatalogEditor({ project, ops }: { project: Project; ops: Ops
   });
 
   return (
-    <div className="mt-3 rounded-lg border border-slate-100 p-3 dark:border-slate-700/40">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
-          <Database size={12} />
-          {t('ops.repositories.dataCatalog')}
-        </span>
-        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700/50 dark:bg-obsidian-900">
+        <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">{t('ops.repositories.dataCatalogHint')}</p>
+        <div className="inline-flex shrink-0 rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700/50 dark:bg-obsidian-900">
           {([
             ['tables', t('ops.repositories.dataTabTables', { count: catalog.tables.length })],
             ['metrics', t('ops.repositories.dataTabMetrics', { count: catalog.metrics.length })],
@@ -261,10 +258,9 @@ export function DataCatalogEditor({ project, ops }: { project: Project; ops: Ops
           ))}
         </div>
       </div>
-      <p className="mt-1 text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">{t('ops.repositories.dataCatalogHint')}</p>
 
       {tab === 'tables' && (
-        <div className="mt-2.5 space-y-2">
+        <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             {sqlResources.length ? (
               <>
@@ -335,7 +331,7 @@ export function DataCatalogEditor({ project, ops }: { project: Project; ops: Ops
       )}
 
       {tab === 'metrics' && (
-        <div className="mt-2.5 space-y-2">
+        <div className="space-y-2">
           <div className="flex justify-end">
             <button type="button" className={btnSecondary} disabled={busy || !!metricDraft} onClick={() => setMetricDraft({ name: '', aliases: '', sourceTables: '', additive: true, definition: '', sqlHint: '' })}>
               <Plus size={12} />{t('ops.repositories.dataMetricAdd')}
@@ -379,7 +375,7 @@ export function DataCatalogEditor({ project, ops }: { project: Project; ops: Ops
       )}
 
       {tab === 'templates' && (
-        <div className="mt-2.5 space-y-2">
+        <div className="space-y-2">
           <div className="flex justify-end">
             <button type="button" className={btnSecondary} disabled={busy || !!templateDraft} onClick={() => setTemplateDraft({ name: '', description: '', sql: '', chunked: true, chunkMode: 'time', initialStep: '1d', groupBy: '', aggregations: '' })}>
               <Plus size={12} />{t('ops.repositories.dataTemplateAdd')}

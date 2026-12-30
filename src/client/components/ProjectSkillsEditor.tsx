@@ -1,20 +1,19 @@
 import { useRef, useState } from 'react';
 import { CopyPlus, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { SKILL_CONTENT_MAX, SKILL_DESCRIPTION_MAX, SKILL_NAME_MAX, SKILLS_MAX } from '../../shared/contracts.js';
+import { SKILL_CONTENT_MAX, SKILL_DESCRIPTION_MAX, SKILL_NAME_MAX, SKILLS_MAX, type Project } from '../../shared/contracts.js';
 import { BUILTIN_SKILLS } from '../../shared/builtinSkills.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnDanger, btnPrimary, btnSecondary, input, label, textarea } from '../styles.js';
 
 type SkillDraft = { id?: string; name: string; description: string; content: string };
 
-/** 项目排查手册编辑面板：与项目知识同位置展开，内置手册只读、项目手册可增删改。 */
-export function ProjectSkillsEditor({ ops }: { ops: OpsState }) {
+/** 项目排查手册 Tab 面板：内置手册只读、项目手册可增删改。 */
+export function ProjectSkillsEditor({ project, ops }: { project: Project; ops: OpsState }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<SkillDraft>();
   const formRef = useRef<HTMLFormElement>(null);
-  const editor = ops.skillsEditor;
-  if (!editor) return null;
+  const skills = project.skills ?? [];
 
   function openDraft(next: SkillDraft) {
     setDraft(next);
@@ -23,31 +22,30 @@ export function ProjectSkillsEditor({ ops }: { ops: OpsState }) {
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!draft || !editor) return;
-    const saved = await ops.saveProjectSkill(editor.projectId, draft);
+    if (!draft) return;
+    const saved = await ops.saveProjectSkill(project.id, draft);
     if (saved) setDraft(undefined);
   }
 
   return (
-    <div className="mt-3 rounded-lg border border-slate-100 p-3 dark:border-slate-700/40">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">{t('ops.repositories.skills')}</span>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">{t('ops.repositories.skillsBuiltinHint')}</p>
         <button
           type="button"
-          className={btnSecondary}
-          disabled={ops.busy || !!draft || editor.skills.length >= SKILLS_MAX}
+          className={`${btnSecondary} shrink-0`}
+          disabled={ops.busy || !!draft || skills.length >= SKILLS_MAX}
           onClick={() => setDraft({ name: '', description: '', content: '' })}
         >
           <Plus size={12} />
           {t('ops.repositories.skillAdd')}
         </button>
       </div>
-      <p className="mt-1 text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">{t('ops.repositories.skillsBuiltinHint')}</p>
-      {!editor.skills.length && !draft && (
-        <p className="mt-2 text-[11px] text-slate-400 dark:text-slate-500">{t('ops.repositories.skillsEmpty')}</p>
+      {!skills.length && !draft && (
+        <p className="text-[11px] text-slate-400 dark:text-slate-500">{t('ops.repositories.skillsEmpty')}</p>
       )}
-      <div className="mt-2 space-y-2">
-        {editor.skills.map(skill => (
+      <div className="space-y-2">
+        {skills.map(skill => (
           <div key={skill.id} className="rounded-lg border border-slate-100 p-2 dark:border-slate-700/40">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
@@ -68,7 +66,7 @@ export function ProjectSkillsEditor({ ops }: { ops: OpsState }) {
                   type="button"
                   className={btnDanger}
                   disabled={ops.busy}
-                  onClick={() => { if (window.confirm(t('ops.repositories.skillConfirmDelete', { name: skill.name }))) void ops.deleteProjectSkill(editor.projectId, skill.id); }}
+                  onClick={() => { if (window.confirm(t('ops.repositories.skillConfirmDelete', { name: skill.name }))) void ops.deleteProjectSkill(project.id, skill.id); }}
                 >
                   <Trash2 size={12} />
                   {t('ops.common.remove')}
@@ -79,7 +77,7 @@ export function ProjectSkillsEditor({ ops }: { ops: OpsState }) {
         ))}
       </div>
       {draft && (
-        <form ref={formRef} className="mt-3 space-y-2" onSubmit={submit}>
+        <form ref={formRef} className="space-y-2" onSubmit={event => { void submit(event); }}>
           <label className="space-y-1">
             <span className={label}>{t('ops.repositories.skillName')}</span>
             <input
@@ -124,7 +122,7 @@ export function ProjectSkillsEditor({ ops }: { ops: OpsState }) {
         <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">{t('ops.repositories.skillsBuiltin')}</span>
         <div className="mt-2 space-y-2">
           {BUILTIN_SKILLS.map(skill => {
-            const override = editor.skills.find(item => item.name.trim().toLowerCase() === skill.name.toLowerCase());
+            const override = skills.find(item => item.name.trim().toLowerCase() === skill.name.toLowerCase());
             return (
               <details key={skill.id} className="rounded-lg border border-slate-100 p-2 dark:border-slate-700/40">
                 <summary className="flex cursor-pointer items-start justify-between gap-2">
@@ -155,7 +153,7 @@ export function ProjectSkillsEditor({ ops }: { ops: OpsState }) {
                       <button
                         type="button"
                         className={`${btnSecondary} px-2 py-0.5 text-[10px]`}
-                        disabled={ops.busy || !!draft || editor.skills.length >= SKILLS_MAX}
+                        disabled={ops.busy || !!draft || skills.length >= SKILLS_MAX}
                         onClick={event => {
                           event.preventDefault();
                           openDraft({ name: skill.name, description: skill.description, content: skill.content });

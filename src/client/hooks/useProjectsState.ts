@@ -15,8 +15,6 @@ export function useProjectsState({ setBusy, setError, notify }: { setBusy: (busy
   const [projectName, setProjectName] = useState('');
   const [targetProject, setTargetProject] = useState('');
   const [repoEditor, setRepoEditor] = useState<{ projectId: string; repoId: string; description: string; productionCommits: Record<string, string> }>();
-  const [knowledgeEditor, setKnowledgeEditor] = useState<{ projectId: string; knowledge: string }>();
-  const [skillsEditor, setSkillsEditor] = useState<{ projectId: string; skills: ProjectSkill[] }>();
   const [duplicatingResource, setDuplicatingResource] = useState<{ projectId: string; resource: Resource; environment: string }>();
 
   async function refresh() {
@@ -43,8 +41,9 @@ export function useProjectsState({ setBusy, setError, notify }: { setBusy: (busy
       }
       await refresh(); setSelected(projectId); setName(''); setPath(''); setDescription(''); setProjectName(''); setTargetProject('');
       notify(i18n.t('ops.toast.repositoryAdded'));
+      return true;
     }
-    catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
+    catch (reason) { setError(errorMessage(reason)); return false; } finally { setBusy(false); }
   }
   function applyRepositoryDirectorySelected(selectedPath: string) {
     setPath(selectedPath);
@@ -79,33 +78,24 @@ export function useProjectsState({ setBusy, setError, notify }: { setBusy: (busy
       notify(i18n.t('ops.toast.repositorySaved'));
     } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   }
-  async function updateProjectKnowledge(event: React.FormEvent) {
-    event.preventDefault();
-    if (!knowledgeEditor) return;
+  async function updateProjectKnowledge(projectId: string, knowledge: string) {
     setBusy(true); setError('');
     try {
-      await request(`/api/v1/projects/${knowledgeEditor.projectId}/knowledge`, { method: 'PATCH', body: JSON.stringify({ knowledge: knowledgeEditor.knowledge.trim() }) });
-      await refresh(); setKnowledgeEditor(undefined);
+      await request(`/api/v1/projects/${projectId}/knowledge`, { method: 'PATCH', body: JSON.stringify({ knowledge: knowledge.trim() }) });
+      await refresh();
       notify(i18n.t('ops.toast.knowledgeSaved'));
-    } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
-  }
-  async function openSkillsEditor(projectId: string) {
-    setError('');
-    try {
-      const skills = await request<ProjectSkill[]>(`/api/v1/projects/${projectId}/skills`);
-      setSkillsEditor({ projectId, skills });
-    } catch (reason) { setError(errorMessage(reason)); }
+      return true;
+    } catch (reason) { setError(errorMessage(reason)); return false; } finally { setBusy(false); }
   }
   async function saveProjectSkill(projectId: string, skill: { id?: string; name: string; description: string; content: string }) {
     setBusy(true); setError('');
     const payload = { name: skill.name.trim(), description: skill.description.trim(), content: skill.content.trim() };
     try {
-      const saved = skill.id
-        ? await request<ProjectSkill>(`/api/v1/projects/${projectId}/skills/${skill.id}`, { method: 'PUT', body: JSON.stringify(payload) })
-        : await request<ProjectSkill>(`/api/v1/projects/${projectId}/skills`, { method: 'POST', body: JSON.stringify(payload) });
-      setSkillsEditor(current => current && current.projectId === projectId
-        ? { ...current, skills: skill.id ? current.skills.map(item => item.id === saved.id ? saved : item) : [...current.skills, saved] }
-        : current);
+      if (skill.id) {
+        await request<ProjectSkill>(`/api/v1/projects/${projectId}/skills/${skill.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+      } else {
+        await request<ProjectSkill>(`/api/v1/projects/${projectId}/skills`, { method: 'POST', body: JSON.stringify(payload) });
+      }
       await refresh();
       notify(i18n.t('ops.toast.skillSaved'));
       return true;
@@ -115,7 +105,6 @@ export function useProjectsState({ setBusy, setError, notify }: { setBusy: (busy
     setBusy(true); setError('');
     try {
       await request(`/api/v1/projects/${projectId}/skills/${skillId}`, { method: 'DELETE' });
-      setSkillsEditor(current => current && current.projectId === projectId ? { ...current, skills: current.skills.filter(item => item.id !== skillId) } : current);
       await refresh();
       notify(i18n.t('ops.toast.skillRemoved'));
     } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
@@ -136,8 +125,8 @@ export function useProjectsState({ setBusy, setError, notify }: { setBusy: (busy
   return {
     projects, setProjects, selected, setSelected,
     path, setPath, name, setName, description, setDescription,
-    projectName, setProjectName, targetProject, setTargetProject, repoEditor, setRepoEditor, knowledgeEditor, setKnowledgeEditor,
-    skillsEditor, setSkillsEditor, openSkillsEditor, saveProjectSkill, deleteProjectSkill,
+    projectName, setProjectName, targetProject, setTargetProject, repoEditor, setRepoEditor,
+    saveProjectSkill, deleteProjectSkill,
     refresh, addRepository, applyRepositoryDirectorySelected, removeResource, removeRepository, updateRepository, updateProjectKnowledge, toggleRepository, toggleResource,
     duplicatingResource, setDuplicatingResource, duplicateResource,
   };
