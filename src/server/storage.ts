@@ -54,11 +54,14 @@ export async function validateTarget(from: string, to: string): Promise<string> 
   return target;
 }
 
+/** 迁移时跳过的顶层项：location.json 留在引导目录，worktrees 为可按需重建的只读检出缓存。 */
+const SKIPPED_ROOT_ENTRIES = new Set(['location.json', 'worktrees']);
+
 async function listFiles(root: string, rel = ''): Promise<Map<string, number>> {
   const result = new Map<string, number>();
   for (const entry of await readdir(path.join(root, rel), { withFileTypes: true })) {
     const relPath = rel ? path.join(rel, entry.name) : entry.name;
-    if (!rel && entry.name === 'location.json') continue;
+    if (!rel && SKIPPED_ROOT_ENTRIES.has(entry.name)) continue;
     if (entry.isDirectory()) {
       for (const [key, size] of await listFiles(root, relPath)) result.set(key, size);
     } else {
@@ -73,7 +76,7 @@ export async function copyAndVerify(from: string, to: string): Promise<number> {
   const existedBefore = await stat(to).then(entry => entry.isDirectory(), () => false);
   try {
     await mkdir(to, { recursive: true, mode: 0o700 });
-    await cp(from, to, { recursive: true, filter: src => !(path.dirname(src) === from && path.basename(src) === 'location.json') });
+    await cp(from, to, { recursive: true, filter: src => !(path.dirname(src) === from && SKIPPED_ROOT_ENTRIES.has(path.basename(src))) });
     const source = await listFiles(from);
     const copied = await listFiles(to);
     if (source.size !== copied.size || ![...source].every(([rel, size]) => copied.get(rel) === size)) throw new Error('迁移校验失败：新目录内容与源数据不一致');

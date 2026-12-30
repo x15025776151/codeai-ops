@@ -110,10 +110,13 @@ test('readLocationPointer ignores corrupt pointers and resolveDataDir honours CO
   } finally { delete process.env.CODEAI_OPS_HOME; }
 });
 
-test('migrating copies data, switches the active directory and keeps the old copy', async () => {
+test('migrating copies data, skips worktrees cache, switches the active directory and keeps the old copy', async () => {
   const target = path.join(root, 'migrated');
   const created = await call<Project>('POST', '/api/v1/projects', { name: 'before-migration', repositories: [{ name: 'repo', path: repo }] });
   assert.equal(created.status, 201);
+  // 预置顶层 worktrees 缓存目录，迁移时应跳过避免在新数据目录制造失效的 git worktree 孤立残留
+  await mkdir(path.join(defaultDir, 'worktrees', 'repo-hash', 'deadbeef'), { recursive: true });
+  await writeFile(path.join(defaultDir, 'worktrees', 'repo-hash', 'deadbeef', 'cached.txt'), 'stale');
   const oldState = await readFile(path.join(defaultDir, 'state.json'), 'utf8');
 
   const migrated = await call<StorageMigrationResult>('POST', '/api/v1/storage/migrate', { targetDir: target });
@@ -128,6 +131,7 @@ test('migrating copies data, switches the active directory and keeps the old cop
   assert.equal(await readFile(path.join(defaultDir, 'state.json'), 'utf8'), oldState);
   assert.equal(await readLocationPointer(defaultDir), target);
   await assert.rejects(readFile(path.join(target, 'location.json'), 'utf8'));
+  await assert.rejects(readFile(path.join(target, 'worktrees', 'repo-hash', 'deadbeef', 'cached.txt'), 'utf8'));
 
   const info = await call<StorageInfo>('GET', '/api/v1/storage');
   assert.equal(info.data?.dataDir, target);

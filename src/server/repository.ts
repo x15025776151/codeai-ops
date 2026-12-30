@@ -14,7 +14,8 @@ function gitFailure(error: unknown): Error {
   const failure = error as NodeJS.ErrnoException & { stderr?: string; stdout?: string; code?: number | string };
   if (failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return error instanceof Error ? error : new Error(String(error));
   if (failure.code === 'ENOENT') return new Error('未找到 git 命令，请先安装 git 并确保在 PATH 中可用');
-  const stderr = typeof failure.stderr === 'string' ? failure.stderr.split('\n').map(line => line.trim()).find(Boolean) : undefined;
+  const stderrLines = typeof failure.stderr === 'string' ? failure.stderr.split('\n').map(line => line.trim()).filter(Boolean) : [];
+  const stderr = stderrLines.find(line => /^(?:fatal|error):/i.test(line)) ?? stderrLines[0];
   if (!stderr) return error instanceof Error ? error : new Error(String(error));
   const wrapped = new Error(stderr) as GitFailure;
   wrapped.code = failure.code;

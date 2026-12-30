@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { blameSource, diffSource, findFiles, isSource, listSource, logSource, readSource, repoHead, repoLayout, resolveCommit, resolveRepositoryCommits, searchSource, showSource } from './repository.js';
 import { withRunScope } from './runScope.js';
-import { configureWorktreeDir, removeWorktrees, worktreeForCommit } from './repoWorktree.js';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { configureWorktreeDir, existingWorktreeForCommit, removeWorktrees, worktreeForCommit } from './repoWorktree.js';
+import { access, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
@@ -306,6 +306,51 @@ test('worktreeForCommit checks out the given commit read-only and reuses it', as
     await removeWorktrees(repo);
     await assert.rejects(readSource(dir, 'src/app.js', signal), /文件不存在|ENOENT/);
     assert.doesNotMatch(await gitOut(repo, 'worktree', 'list'), new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('worktreeForCommit self-heals orphaned non-empty directory and broken registered worktree, and removeWorktrees cleans orphans', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ops-worktree-heal-'));
+  try {
+    const repo = path.join(root, 'repo');
+    await mkdir(path.join(repo, 'src'), { recursive: true });
+    await writeFile(path.join(repo, 'src', 'app.js'), 'export const v = 1;\n');
+    await git(repo, 'init'); await git(repo, 'add', '.');
+    await git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'v1');
+    const v1 = await gitOut(repo, 'rev-parse', 'HEAD');
+    await writeFile(path.join(repo, 'src', 'app.js'), 'export const v = 2;\n');
+    await git(repo, 'add', '.');
+    await git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'v2');
+    const worktreesRoot = path.join(root, 'worktrees');
+    configureWorktreeDir(() => worktreesRoot);
+    const signal = new AbortController().signal;
+
+    // 1. 先正常创建一次获取目标路径，再卸载并制造“未登记但非空”的孤立目录（模拟上次检出中断或数据迁移残留）
+    const dir = await worktreeForCommit(repo, v1, signal);
+    await removeWorktrees(repo);
+    await mkdir(path.join(dir, 'stale'), { recursive: true });
+    await writeFile(path.join(dir, 'stale', 'leftover.txt'), 'orphan\n');
+    assert.equal(await existingWorktreeForCommit(repo, v1, signal), undefined);
+
+    const healed = await worktreeForCommit(repo, v1, signal);
+    assert.equal(healed, dir);
+    assert.match(await readSource(healed, 'src/app.js', signal), /v = 1/);
+    assert.equal(await existingWorktreeForCommit(repo, v1, signal), dir);
+
+    // 2. 破坏已登记 worktree（删除其目录使其变为 prunable），验证 existingWorktreeForCommit 返回 undefined 且 worktreeForCommit 可重建
+    await rm(dir, { recursive: true, force: true });
+    assert.equal(await existingWorktreeForCommit(repo, v1, signal), undefined);
+    const rebuilt = await worktreeForCommit(repo, v1, signal);
+    assert.equal(rebuilt, dir);
+    assert.match(await readSource(rebuilt, 'src/app.js', signal), /v = 1/);
+
+    // 3. 在同仓库 worktree 根目录下放置额外孤立目录，removeWorktrees 应一并清理
+    const orphanSibling = path.join(path.dirname(dir), 'deadbeef00000000000000000000000000000000');
+    await mkdir(orphanSibling, { recursive: true });
+    await writeFile(path.join(orphanSibling, 'junk.txt'), 'junk');
+    await removeWorktrees(repo);
+    await assert.rejects(access(dir));
+    await assert.rejects(access(orphanSibling));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
