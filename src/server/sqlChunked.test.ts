@@ -149,3 +149,50 @@ test('executeChunkedSql aborts on Chunk #0 EXPLAIN full-scan risk without runnin
   );
   assert.equal(chunkCalls, 0);
 });
+
+test('executeChunkedSql reports progress when aborted by overall wall-clock TimeoutError and preserves manual cancellation', async () => {
+  const spec = sqlChunkedSpecSchema.parse({
+    sql: 'SELECT COUNT(*) AS cnt FROM logs WHERE id >= {{chunk_start}} AND id < {{chunk_end}}',
+    chunkMode: 'integer',
+    rangeStart: 0,
+    rangeEnd: 300_000,
+    initialStep: 100_000,
+    aggregations: [{ column: 'cnt', op: 'sum' }],
+    cooldownMs: 0,
+  });
+
+  // 模拟外层 AbortSignal.timeout 在第 2 片执行时触发 TimeoutError 并销毁连接
+  const timeoutCtrl = new AbortController();
+  let calls = 0;
+  const driver: ChunkQueryDriver = {
+    async explainJson() {
+      return JSON.stringify({ query_block: { table: { table_name: 'logs', access_type: 'range', key: 'PRIMARY', rows_examined_per_scan: 100_000 } } });
+    },
+    async listIndexes() { return []; },
+    async queryChunk() {
+      calls += 1;
+      if (calls === 1) return [{ cnt: 10 }];
+      const timeoutErr = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      timeoutCtrl.abort(timeoutErr);
+      throw new Error('Connection lost');
+    },
+  };
+
+  await assert.rejects(
+    () => executeChunkedSql({ dialect: 'mysql', spec, driver, signal: timeoutCtrl.signal, planGuardConfig: passGuard }),
+    error => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /sql_chunked_query exceeded overall timeout/);
+      assert.match(error.message, /completed 1 chunks up to 100000 \(2 remaining, adaptiveSplits=0\)/);
+      return true;
+    },
+  );
+
+  // 手动取消应保留取消原因而不是包装成超时
+  const cancelCtrl = new AbortController();
+  cancelCtrl.abort(new Error('User cancelled'));
+  await assert.rejects(
+    () => executeChunkedSql({ dialect: 'mysql', spec, driver, signal: cancelCtrl.signal, planGuardConfig: passGuard }),
+    /User cancelled/,
+  );
+});

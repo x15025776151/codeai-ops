@@ -238,6 +238,28 @@ export interface RunChunkedOptions {
   planGuardConfig?: PlanGuardConfig;
 }
 
+interface ChunkProgress {
+  startedAt: number;
+  completedChunks: number;
+  remainingChunks: number;
+  adaptiveSplits: number;
+  lastCompletedEnd?: number;
+  formatBound: (n: number) => BoundValue;
+}
+
+function throwIfChunkedAborted(signal: AbortSignal, progress: ChunkProgress): void {
+  if (!signal.aborted) return;
+  const reason = signal.reason as { name?: string } | undefined;
+  if (reason?.name === 'TimeoutError') {
+    const elapsedSec = Math.max(1, Math.round((Date.now() - progress.startedAt) / 1000));
+    const where = progress.lastCompletedEnd !== undefined
+      ? `completed ${progress.completedChunks} chunks up to ${progress.formatBound(progress.lastCompletedEnd)} (${progress.remainingChunks} remaining, adaptiveSplits=${progress.adaptiveSplits})`
+      : `failed before completing first chunk (${progress.remainingChunks} remaining, adaptiveSplits=${progress.adaptiveSplits})`;
+    throw new Error(`sql_chunked_query exceeded overall timeout (${elapsedSec}s): ${where}. Narrow the range, adjust initialStep, or split into smaller sequential sql_chunked_query calls.`);
+  }
+  signal.throwIfAborted();
+}
+
 /**
  * 串行低冲击自适应分片聚合执行器：
  * - 第 0 片先走 EXPLAIN 预检闸门，拒绝无索引分片放大线上风险；
@@ -247,34 +269,48 @@ export interface RunChunkedOptions {
  */
 export async function executeChunkedSql(options: RunChunkedOptions): Promise<ResultTable> {
   const { dialect, spec, driver, signal, semanticTables, planGuardConfig: guardCfg } = options;
-  signal.throwIfAborted();
+  const startedAt = Date.now();
   const compiled = compileChunkedSql(spec.sql, dialect);
   const { slices, formatBound } = buildInitialSlices(spec, dialect);
   const paramsFor = (slice: ChunkSlice): BoundValue[] =>
     compiled.bindOrder.map(which => formatBound(which === 'start' ? slice.start : slice.end));
 
-  // Chunk #0 EXPLAIN 预检：验证首片走索引且扫描行数可控
-  if (slices.length > 0) {
-    await enforceSqlPlanGuard(dialect, compiled.sql, driver, {
-      params: paramsFor(slices[0]),
-      semanticTables,
-      config: guardCfg,
-    });
-  }
-
   const queue: ChunkSlice[] = [...slices];
   const collected: Array<Array<Record<string, unknown>>> = [];
-  const startedAt = Date.now();
   let executedChunks = 0;
   let completedChunks = 0;
   let adaptiveSplits = 0;
   let lastCompletedEnd: number | undefined;
+  const progress = (inFlight = 0): ChunkProgress => ({
+    startedAt,
+    completedChunks,
+    remainingChunks: queue.length + inFlight,
+    adaptiveSplits,
+    lastCompletedEnd,
+    formatBound,
+  });
+
+  throwIfChunkedAborted(signal, progress());
+
+  // Chunk #0 EXPLAIN 预检：验证首片走索引且扫描行数可控
+  if (slices.length > 0) {
+    try {
+      await enforceSqlPlanGuard(dialect, compiled.sql, driver, {
+        params: paramsFor(slices[0]),
+        semanticTables,
+        config: guardCfg,
+      });
+    } catch (error) {
+      throwIfChunkedAborted(signal, progress());
+      throw error;
+    }
+  }
 
   while (queue.length > 0) {
-    signal.throwIfAborted();
+    throwIfChunkedAborted(signal, progress());
     if (executedChunks >= spec.maxChunks) {
-      const progress = lastCompletedEnd !== undefined ? `completed up to ${formatBound(lastCompletedEnd)}` : 'no chunks completed';
-      throw new Error(`sql_chunked_query reached maxChunks limit (${spec.maxChunks}, ${progress}). Narrow the time range or increase initialStep.`);
+      const done = lastCompletedEnd !== undefined ? `completed up to ${formatBound(lastCompletedEnd)}` : 'no chunks completed';
+      throw new Error(`sql_chunked_query reached maxChunks limit (${spec.maxChunks}, ${done}). Narrow the time range or increase initialStep.`);
     }
     const current = queue.shift()!;
     executedChunks += 1;
@@ -290,7 +326,7 @@ export async function executeChunkedSql(options: RunChunkedOptions): Promise<Res
         await sleepAbortable(spec.cooldownMs, signal);
       }
     } catch (error) {
-      signal.throwIfAborted();
+      throwIfChunkedAborted(signal, progress(1));
       if (isSqlTimeoutError(dialect, error)) {
         const span = current.end - current.start;
         const minSpan = spec.chunkMode === 'time' ? MIN_TIME_CHUNK_MS : MIN_INT_CHUNK_SPAN;
@@ -303,8 +339,8 @@ export async function executeChunkedSql(options: RunChunkedOptions): Promise<Res
           adaptiveSplits += 1;
           continue;
         }
-        const progress = lastCompletedEnd !== undefined ? `completed up to ${formatBound(lastCompletedEnd)}` : 'failed on first chunk';
-        throw new Error(`Chunk [${formatBound(current.start)}, ${formatBound(current.end)}) still timed out after ${spec.perChunkTimeoutMs}ms (${progress}, splits=${adaptiveSplits}). Check index selectivity or query a pre-aggregated summary table.`);
+        const done = lastCompletedEnd !== undefined ? `completed up to ${formatBound(lastCompletedEnd)}` : 'failed on first chunk';
+        throw new Error(`Chunk [${formatBound(current.start)}, ${formatBound(current.end)}) still timed out after ${spec.perChunkTimeoutMs}ms (${done}, splits=${adaptiveSplits}). Check index selectivity or query a pre-aggregated summary table.`);
       }
       throw formatSqlFailure(dialect, error, spec.sql);
     }

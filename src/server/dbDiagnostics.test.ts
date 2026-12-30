@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DATABASE_READ_SECTIONS } from '../shared/contracts.js';
-import { databaseSectionSql, formatSqlFailure, PG_SLOW_QUERIES_FALLBACK_SQL, PG_STAT_STATEMENTS_AVAILABLE_SQL, sqlTimeoutLabel, sqlTimeoutMs } from './dbDiagnostics.js';
+import { databaseSectionSql, formatSqlFailure, PG_SLOW_QUERIES_FALLBACK_SQL, PG_STAT_STATEMENTS_AVAILABLE_SQL, sqlChunkedTimeoutMs, sqlTimeoutLabel, sqlTimeoutMs } from './dbDiagnostics.js';
 
 test('maps every database section for both dialects to read-only queries', () => {
   const expected = {
@@ -54,11 +54,34 @@ test('formats SQL statement timeouts with an actionable hint and passes other er
     assert.equal(other.message, 'Unknown column');
     const mysql57Cte = formatSqlFailure('mysql', Object.assign(new Error("You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'cte AS (SELECT 1)'"), { errno: 1064 }), 'WITH cte AS (SELECT 1) SELECT * FROM cte');
     assert.match(mysql57Cte.message, /MySQL 5\.7 does not support CTEs/);
+    const reservedGroup = formatSqlFailure('mysql', Object.assign(new Error("You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'group AS grp, created_at FROM logs' at line 1"), { errno: 1064 }), 'SELECT group AS grp, created_at FROM logs');
+    assert.match(reservedGroup.message, /`group` is a MySQL reserved keyword; wrap column names or aliases in backticks/);
+    const reservedLoad = formatSqlFailure('mysql', Object.assign(new Error("You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'load FROM logs' at line 1"), { errno: 1064 }), 'SELECT COUNT(*) AS load FROM logs');
+    assert.match(reservedLoad.message, /`load` is a MySQL reserved keyword/);
+    const plainSyntax = formatSqlFailure('mysql', Object.assign(new Error("You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'foobar FROM logs' at line 1"), { errno: 1064 }), 'SELECT foobar FROM logs');
+    assert.doesNotMatch(plainSyntax.message, /reserved keyword/);
     process.env.CODEAI_OPS_SQL_TIMEOUT_MS = '90000';
     assert.match(formatSqlFailure('mysql', Object.assign(new Error('maximum statement execution time exceeded'), { errno: 3024 })).message, /90s/);
   } finally {
     if (previous === undefined) delete process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
     else process.env.CODEAI_OPS_SQL_TIMEOUT_MS = previous;
+  }
+});
+
+test('sqlChunkedTimeoutMs defaults to 300s and honors CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS', () => {
+  const previous = process.env.CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS;
+  try {
+    delete process.env.CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS;
+    assert.equal(sqlChunkedTimeoutMs(), 300_000);
+    process.env.CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS = '480000';
+    assert.equal(sqlChunkedTimeoutMs(), 480_000);
+    for (const bad of ['abc', '', '0', '-10']) {
+      process.env.CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS = bad;
+      assert.equal(sqlChunkedTimeoutMs(), 300_000);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS;
+    else process.env.CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS = previous;
   }
 });
 

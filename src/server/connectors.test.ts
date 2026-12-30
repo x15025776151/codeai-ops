@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { resourceInput } from '../shared/contracts.js';
 import type { Resource, ToolInput } from '../shared/contracts.js';
-import { formatRemoteFailure, globToRegExp, hostCommand, logEntryMatches, logStaticRoot, shellQuote } from './connectors.js';
+import { collectionTimeoutMs, formatRemoteFailure, globToRegExp, hostCommand, logEntryMatches, logStaticRoot, shellQuote } from './connectors.js';
 
 const host: Extract<Resource, { kind: 'ssh' }> = {
   id: '11111111-1111-4111-8111-111111111111', kind: 'ssh', name: 'host', host: '127.0.0.1', port: 22, username: 'ops',
@@ -135,4 +135,25 @@ test('grep_log uses a literal pattern and tail_log reuses log restrictions', () 
   assert.match(command('host_read', 'tail_log /var/log/nginx/access.log'), /readlink -f/);
   const empty = hostCommand({ ...host, logs: [] }, { operation: 'host_read', argument: 'list_logs' });
   assert.match(empty, /No log entries configured/);
+});
+
+test('collectionTimeoutMs grants dedicated wall-clock budget to sql_chunked_query', () => {
+  const prevSql = process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+  const prevChunked = process.env.CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS;
+  try {
+    delete process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+    delete process.env.CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS;
+    assert.equal(collectionTimeoutMs({ kind: 'mysql' }, 'sql_chunked_query'), 300_000);
+    assert.equal(collectionTimeoutMs({ kind: 'postgresql' }, 'sql_chunked_query'), 300_000);
+    assert.equal(collectionTimeoutMs({ kind: 'mysql' }, 'sql_query'), 90_000);
+    assert.equal(collectionTimeoutMs({ kind: 'ssh' }, 'host_read'), 60_000);
+
+    process.env.CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS = '420000';
+    assert.equal(collectionTimeoutMs({ kind: 'mysql' }, 'sql_chunked_query'), 420_000);
+  } finally {
+    if (prevSql === undefined) delete process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+    else process.env.CODEAI_OPS_SQL_TIMEOUT_MS = prevSql;
+    if (prevChunked === undefined) delete process.env.CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS;
+    else process.env.CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS = prevChunked;
+  }
 });

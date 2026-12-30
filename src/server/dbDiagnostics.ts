@@ -135,10 +135,20 @@ export function databaseSectionSql(section: string | undefined, dialect: SqlDial
 
 /** 单条只读 SQL 语句的超时毫秒数：默认 60s，可由 CODEAI_OPS_SQL_TIMEOUT_MS 覆盖（正整数毫秒，非法值回退默认）。 */
 export const DEFAULT_SQL_TIMEOUT_MS = 60_000;
-export function sqlTimeoutMs(): number {
-  const raw = process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
+/** 串行分片聚合（sql_chunked_query）的总墙钟超时毫秒数：默认 5 分钟，可由 CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS 覆盖。 */
+export const DEFAULT_SQL_CHUNKED_TIMEOUT_MS = 300_000;
+
+function parsePositiveEnvMs(name: string, fallback: number): number {
+  const raw = process.env[name];
   const n = Number(raw);
-  return raw && Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_SQL_TIMEOUT_MS;
+  return raw && Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
+export function sqlTimeoutMs(): number {
+  return parsePositiveEnvMs('CODEAI_OPS_SQL_TIMEOUT_MS', DEFAULT_SQL_TIMEOUT_MS);
+}
+export function sqlChunkedTimeoutMs(): number {
+  return parsePositiveEnvMs('CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS', DEFAULT_SQL_CHUNKED_TIMEOUT_MS);
 }
 /** 面向模型与报错文案的秒数标签，如 "60s"。 */
 export function sqlTimeoutLabel(): string {
@@ -157,7 +167,19 @@ export function isSqlTimeoutError(dialect: SqlDialect, error: unknown): boolean 
     : failure?.code === '57014' || /statement timeout|canceling statement/i.test(message);
 }
 
-/** 把语句超时与 MySQL 5.7 语法差异包装成带行动指引的错误；其它数据库错误原样返回。 */
+/** MySQL 5.7/8.0 常见易被误用作列名或别名的保留字，用于在 1064 报错时给出反引号修复指引。 */
+const MYSQL_RESERVED_KEYWORDS = new Set([
+  'group', 'groups', 'load', 'order', 'key', 'keys', 'rank', 'dense_rank', 'rows', 'range',
+  'index', 'condition', 'usage', 'system', 'window', 'lead', 'lag', 'match', 'repeat',
+  'read', 'write', 'check', 'desc', 'default', 'distinct', 'div', 'explain', 'fetch',
+  'force', 'from', 'having', 'in', 'inner', 'interval', 'into', 'join', 'leading', 'left',
+  'like', 'limit', 'lock', 'mod', 'natural', 'not', 'on', 'option', 'or', 'outer', 'over',
+  'partition', 'primary', 'regexp', 'right', 'schema', 'select', 'separator', 'set', 'show',
+  'sql', 'table', 'then', 'to', 'trailing', 'union', 'unique', 'unsigned', 'use', 'using',
+  'values', 'when', 'where', 'while', 'with', 'xor',
+]);
+
+/** 把语句超时与 MySQL 语法差异（5.7 CTE/窗口函数、保留字未加反引号）包装成带行动指引的错误；其它数据库错误原样返回。 */
 export function formatSqlFailure(dialect: SqlDialect, error: unknown, sql?: string) {
   const failure = error as { code?: string; errno?: number; message?: string } | undefined;
   const message = failure?.message ?? String(error);
@@ -168,6 +190,11 @@ export function formatSqlFailure(dialect: SqlDialect, error: unknown, sql?: stri
     const usesCteOrWindow = sql ? /^\s*WITH\b/i.test(sql) || /\bOVER\s*\(/i.test(sql) : /near ['"`](WITH|OVER)\b/i.test(message);
     if (usesCteOrWindow) {
       return new Error(`${message}. Note: MySQL 5.7 does not support CTEs (WITH) or window functions (OVER); rewrite using derived tables / subqueries and GROUP BY.`);
+    }
+    const nearMatch = /syntax to use near ['"]([A-Za-z_][A-Za-z0-9_]*)\b/i.exec(message);
+    const nearToken = nearMatch?.[1];
+    if (nearToken && MYSQL_RESERVED_KEYWORDS.has(nearToken.toLowerCase())) {
+      return new Error(`${message}. Note: \`${nearToken}\` is a MySQL reserved keyword; wrap column names or aliases in backticks (e.g. \`${nearToken}\`).`);
     }
   }
   return error instanceof Error ? error : new Error(message);

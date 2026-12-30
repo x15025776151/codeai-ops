@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { Client } from 'ssh2';
-import type { Project, ToolInput } from '../shared/contracts.js';
+import type { Project, Resource, ToolInput } from '../shared/contracts.js';
 import { findRemoteCollector } from './collectors/index.js';
 import { SSH_COLLECTION_TIMEOUT_MS, type SecretStore } from './collectors/connection.js';
-import { sqlTimeoutMs } from './dbDiagnostics.js';
+import { sqlChunkedTimeoutMs, sqlTimeoutMs } from './dbDiagnostics.js';
 
 export { openResourceConnection, formatRemoteFailure, type SecretStore } from './collectors/connection.js';
 export { publicResource, validateResource } from './resourceKinds/index.js';
@@ -40,14 +40,22 @@ export async function readSshHostFingerprint(host: string, port: number, signal:
     });
   });
 }
+export function collectionTimeoutMs(resource: Pick<Resource, 'kind'>, operation: ToolInput['operation']): number {
+  if (resource.kind === 'mysql' || resource.kind === 'postgresql') {
+    if (operation === 'sql_chunked_query') return sqlChunkedTimeoutMs();
+    if (operation === 'database_status' || operation === 'database_read' || operation === 'sql_query') {
+      return sqlTimeoutMs() + 30_000;
+    }
+  }
+  return SSH_COLLECTION_TIMEOUT_MS;
+}
+
 export async function collectRemote(project: Project, input: ToolInput, secrets: SecretStore, parent: AbortSignal) {
   const resource = project.resources.find(entry => entry.id === input.resourceId);
   if (!resource) throw new Error('Resource does not belong to this project');
   const collector = findRemoteCollector(resource, input.operation);
   if (!collector) throw new Error('Resource does not support this operation');
-  const isSqlOperation = (resource.kind === 'mysql' || resource.kind === 'postgresql')
-    && (input.operation === 'database_status' || input.operation === 'database_read' || input.operation === 'sql_query');
-  const timeoutMs = isSqlOperation ? sqlTimeoutMs() + 30_000 : SSH_COLLECTION_TIMEOUT_MS;
+  const timeoutMs = collectionTimeoutMs(resource, input.operation);
   const signal = AbortSignal.any([parent, AbortSignal.timeout(timeoutMs)]);
   return collector.collect(project, input, secrets, signal);
 }

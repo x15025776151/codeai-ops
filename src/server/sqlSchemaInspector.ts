@@ -66,14 +66,20 @@ export function buildSchemaCandidates(rawTables: readonly RawTableMeta[]): Schem
     const intIndexed = leadingCols.filter(col => INT_TYPE_REGEX.test(meta.columnTypes[col.toLowerCase()] ?? ''));
 
     const preferredTime = timeIndexed.find(col => PREFERRED_TIME_COL_REGEX.test(col)) ?? timeIndexed[0];
+    const epochTimeIndexed = intIndexed.filter(col => PREFERRED_TIME_COL_REGEX.test(col));
+    const preferredEpochTime = epochTimeIndexed[0];
     const primaryIdx = meta.indexes.find(idx => idx.name.toUpperCase() === 'PRIMARY' || idx.name.endsWith('_pkey'));
     const primaryCol = primaryIdx?.columns[0];
     const primaryIsInt = primaryCol ? INT_TYPE_REGEX.test(meta.columnTypes[primaryCol.toLowerCase()] ?? '') : false;
 
-    const suggestedChunkColumn = preferredTime ?? (primaryIsInt ? primaryCol : intIndexed[0]);
+    const suggestedChunkColumn = preferredTime ?? preferredEpochTime ?? (primaryIsInt ? primaryCol : intIndexed[0]);
     const suggestedChunkMode = preferredTime ? 'time' as const : suggestedChunkColumn ? 'integer' as const : undefined;
     const suggestedFilterColumns = tier === 'detail'
-      ? [...new Set([preferredTime, ...timeIndexed].filter((c): c is string => Boolean(c)))].slice(0, 3)
+      ? (timeIndexed.length
+        ? [...new Set([preferredTime, ...timeIndexed].filter((c): c is string => Boolean(c)))].slice(0, 3)
+        : epochTimeIndexed.length
+          ? [...new Set([preferredEpochTime, ...epochTimeIndexed, ...(primaryIsInt ? [primaryCol] : [])].filter((c): c is string => Boolean(c)))].slice(0, 3)
+          : [])
       : [];
     if (tier === 'detail' && !suggestedFilterColumns.length && suggestedChunkColumn) {
       suggestedFilterColumns.push(suggestedChunkColumn);

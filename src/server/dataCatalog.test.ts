@@ -115,3 +115,24 @@ test('buildSchemaCandidates infers detail/summary/dimension tiers and time vs in
   assert.equal(candidates[2].suggestedChunkColumn, 'id');
   assert.equal(candidates[2].suggestedChunkMode, 'integer');
 });
+
+test('buildSchemaCandidates recognizes indexed Unix epoch integer time columns on large detail tables', () => {
+  const candidates = buildSchemaCandidates([
+    {
+      table: 'logs',
+      estimatedRows: 92_600_000,
+      sizeMb: 68_000,
+      indexes: [
+        { name: 'PRIMARY', columns: ['id'], unique: true },
+        { name: 'idx_createat_username', columns: ['created_at', 'username'], unique: false },
+        { name: 'idx_logs_username', columns: ['username'], unique: false },
+      ],
+      columnTypes: { id: 'bigint', created_at: 'bigint', username: 'varchar' },
+    },
+  ]);
+
+  assert.equal(candidates[0].tier, 'detail');
+  assert.equal(candidates[0].suggestedChunkColumn, 'created_at');
+  assert.equal(candidates[0].suggestedChunkMode, 'integer');
+  assert.deepEqual(candidates[0].suggestedFilterColumns, ['created_at', 'id']);
+});
