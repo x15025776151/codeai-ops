@@ -17,7 +17,7 @@ export function ModelSettingsPage({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
   const sourceKey = ops.modelConfig.source === 'prototype'
     ? 'ops.model.sourcePrototype'
-    : ops.modelConfig.source === 'claude-settings' ? 'ops.model.sourceClaude' : 'ops.model.sourceMissing';
+    : 'ops.model.sourceMissing';
   const message = !ops.modelMessage ? ''
     : ops.modelMessage.kind === 'status' ? t(MESSAGE_KEYS[ops.modelMessage.key])
       : ops.modelMessage.kind === 'detail' ? ops.modelMessage.text

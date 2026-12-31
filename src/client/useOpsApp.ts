@@ -42,8 +42,8 @@ export function useOpsApp(options?: { onNotify?: (message: string) => void }) {
   const project = proj.projects.find(item => item.id === proj.selected);
   const consentScope = consentScopeKey(model.activeModelProfileId, model.modelConfig);
   const diagnosis = useDiagnosisRun({
-    selected: proj.selected, project, engine: model.engine, mode: model.mode, consentScope,
-    setSelected: proj.setSelected, setEngine: model.syncEngine, setMode: model.setMode, setError,
+    selected: proj.selected, project, mode: model.mode, consentScope,
+    setSelected: proj.setSelected, setMode: model.setMode, setError,
   });
   const runningSessions = diagnosis.sessions.filter(item => item.status === 'running');
   /** 任一会话运行中（含后台运行、未在当前视图的会话）都视为项目忙，用于禁用环境/仓库/资源写操作。 */
@@ -104,7 +104,7 @@ export function useOpsApp(options?: { onNotify?: (message: string) => void }) {
     modelDraft: model.modelDraft, setModelDraft: model.setModelDraft, editingProfileId: model.editingProfileId, modelFormOpen: model.modelFormOpen,
     startNewModelProfile: model.startNewModelProfile, editModelProfile: model.editModelProfile, cancelModelEdit: model.cancelModelEdit,
     activateModelProfile: model.activateModelProfile, deleteModelProfile: model.deleteModelProfile,
-    engineDefault: model.engineDefault, engine: model.engine, setEngine: model.setEngine, mode: model.mode, setMode: model.setMode,
+    mode: model.mode, setMode: model.setMode,
     environment: diagnosis.environment, setEnvironment: diagnosis.setEnvironment, projectEnvironments: diagnosis.projectEnvironments, activeEnvironment, environmentResources,
     modelApiKey: model.modelApiKey, setModelApiKey: model.setModelApiKey, modelBusy: model.modelBusy, modelMessage: model.modelMessage,
     setModelMessage: model.setModelMessage, sessionPage: diagnosis.sessionPage, setSessionPage: diagnosis.setSessionPage,

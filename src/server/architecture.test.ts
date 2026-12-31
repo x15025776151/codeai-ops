@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ANALYZE_ACTIONS, ANALYZE_INPUT_JSON_SCHEMA, ANALYZE_TOOL_NAME, LEGACY_EVIDENCE_OPERATIONS, REPORT_OUTPUT_JSON_SCHEMAS, RUN_MODES, SCRIPT_INPUT_JSON_SCHEMA, SCRIPT_TOOL_NAME, TOOL_OPERATIONS, evidenceOperation, reportOutputJsonSchemaFor, reportSchema, resourceInput, type Resource } from '../shared/contracts.js';
+import { ANALYZE_ACTIONS, ANALYZE_INPUT_JSON_SCHEMA, LEGACY_EVIDENCE_OPERATIONS, REPORT_OUTPUT_JSON_SCHEMAS, RUN_MODES, SCRIPT_INPUT_JSON_SCHEMA, TOOL_OPERATIONS, evidenceOperation, reportOutputJsonSchemaFor, reportSchema, resourceInput, type Resource } from '../shared/contracts.js';
 import { RUNTIME_PROVIDER_IDS, RUNTIME_PROVIDERS } from '../shared/runtime.js';
 import { dockerReadActionNames } from '../shared/docker.js';
 import { k8sReadActionNames } from '../shared/kubernetes.js';
@@ -65,7 +65,6 @@ test('analyze tool contract is exported from zod and covers filter, aggregate an
   assert.deepEqual([...ANALYZE_ACTIONS], ['filter', 'aggregate', 'compare']);
   const analyzeProperties = ANALYZE_INPUT_JSON_SCHEMA.properties as Record<string, unknown>;
   assert.ok(analyzeProperties.evidenceId, 'analyze schema exposes evidenceId');
-  assert.equal(ANALYZE_TOOL_NAME, 'mcp__ops_diagnostic__analyze');
   // 不走 toolInput 校验，但必须出现在证据操作集合里，才能被 report 的 evidenceIds 引用链覆盖
   assert.ok((evidenceOperation.options as readonly string[]).includes('analyze'));
   assert.ok(!(TOOL_OPERATIONS as readonly string[]).includes('analyze'), 'analyze must not be a collect operation');
@@ -77,7 +76,6 @@ test('analyze tool contract is exported from zod and covers filter, aggregate an
 test('script tool contract is exported from zod and excluded from collect TOOL_OPERATIONS', () => {
   const scriptProperties = SCRIPT_INPUT_JSON_SCHEMA.properties as Record<string, unknown>;
   assert.ok(scriptProperties.code, 'script schema exposes code');
-  assert.equal(SCRIPT_TOOL_NAME, 'mcp__ops_diagnostic__script');
   assert.ok((evidenceOperation.options as readonly string[]).includes('script'));
   assert.ok(!(TOOL_OPERATIONS as readonly string[]).includes('script'), 'script must not be a collect operation');
 });

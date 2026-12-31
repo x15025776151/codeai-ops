@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { AGENT_ENGINES } from '../../shared/contracts.js';
 import { modelProfileInput, modelTestInput } from '../../shared/modelConfig.js';
 import { envExportInput, envImportInput, envImportValidateInput } from '../../shared/envTransfer.js';
 import { storageMigrateInput } from '../../shared/storage.js';
@@ -80,7 +79,6 @@ export function registerSystemRoutes(deps: RouteDeps) {
     try { res.json({ data: await deps.modelConfig().activate(req.params.id) }); }
     catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid model configuration' }); }
   });
-  app.get('/v1/agent-engine', (_req, res) => res.json({ data: { default: deps.defaultEngine, engines: AGENT_ENGINES } }));
   if (deps.features.modelConfigRoutes) {
     app.post('/v1/model-config/profiles', async (req, res) => {
       try {

@@ -3,7 +3,7 @@
  * 故障测试夹具批量评测脚本（零依赖，Node 22 原生 fetch）。
  * 用法：
  *   CODEAI_OPS_TOKEN=<访问令牌> node scripts/lab-eval.mjs [--base http://127.0.0.1:38771]
- *     [--iterations 1] [--scenarios app-config,mysql-slow] [--engine codeai|claude] [--out eval-result.json]
+ *     [--iterations 1] [--scenarios app-config,mysql-slow] [--out eval-result.json]
  * 流程：读取 lab 场景 → 逐个 inject + 触发 probe → 创建 run → 轮询至结束 → 汇总 evaluation 与指标。
  * 需要服务端开启 CODEAI_OPS_ENABLE_LAB=1 且测试环境已启动。
  */
@@ -21,7 +21,6 @@ function usage() {
     '  --token <token>       Access token (default env CODEAI_OPS_TOKEN)',
     '  --iterations <n>      Iterations per scenario (default 1)',
     '  --scenarios <a,b>     Comma-separated scenario ids (default all)',
-    '  --engine <id>         codeai | claude (default server default engine)',
     '  --out <file>          Write JSON results to file',
     '  --baseline <file>     Compare avgScore/passRate with a baseline JSON (default: test-environment/eval-baseline.json when present)',
     '  --save-baseline <file> After the run, write the summary to this baseline file',
@@ -30,7 +29,7 @@ function usage() {
 }
 
 function parseArgs(argv) {
-  const options = { base: 'http://127.0.0.1:38771', iterations: 1, scenarios: [], out: undefined, engine: undefined, token: undefined, baseline: undefined, saveBaseline: undefined };
+  const options = { base: 'http://127.0.0.1:38771', iterations: 1, scenarios: [], out: undefined, token: undefined, baseline: undefined, saveBaseline: undefined };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const next = () => { const value = argv[++i]; if (value === undefined) throw new Error(`Missing value for ${arg}`); return value; };
@@ -39,7 +38,6 @@ function parseArgs(argv) {
     else if (arg === '--token') options.token = next();
     else if (arg === '--iterations') options.iterations = Math.max(1, Number.parseInt(next(), 10) || 1);
     else if (arg === '--scenarios') options.scenarios = next().split(',').map(value => value.trim()).filter(Boolean);
-    else if (arg === '--engine') options.engine = next();
     else if (arg === '--out') options.out = next();
     else if (arg === '--baseline') options.baseline = next();
     else if (arg === '--save-baseline') options.saveBaseline = next();
@@ -200,7 +198,7 @@ async function main() {
           method: 'POST',
           body: JSON.stringify({
             projectId: status.projectId, symptom: scenario.description, modelConsent: true, mode: 'incident',
-            scenarioId: scenario.id, ...(options.engine ? { engine: options.engine } : {}),
+            scenarioId: scenario.id,
           }),
         });
         result.runId = created.id;
@@ -233,12 +231,12 @@ async function main() {
   }
 
   if (options.out) {
-    const payload = { generatedAt: new Date().toISOString(), base: options.base, engine: options.engine ?? null, iterations: options.iterations, results, summary, compare };
+    const payload = { generatedAt: new Date().toISOString(), base: options.base, engine: 'codeai', iterations: options.iterations, results, summary, compare };
     await writeFile(options.out, JSON.stringify(payload, null, 2));
     console.log(`\nResults written to ${options.out}`);
   }
   if (options.saveBaseline) {
-    const snapshot = { generatedAt: new Date().toISOString(), base: options.base, engine: options.engine ?? null, iterations: options.iterations, summary };
+    const snapshot = { generatedAt: new Date().toISOString(), base: options.base, engine: 'codeai', iterations: options.iterations, summary };
     await mkdir(path.dirname(options.saveBaseline), { recursive: true });
     await writeFile(options.saveBaseline, JSON.stringify(snapshot, null, 2));
     console.log(`\nBaseline written to ${options.saveBaseline}`);

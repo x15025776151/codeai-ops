@@ -13,10 +13,9 @@ export function registerRunRoutes(deps: RouteDeps) {
   const { app, store, persist, controllers, projectLock, runEvents } = deps;
   const { projects, runs, evaluations } = store;
   const launchDeps = {
-    persist, secrets: deps.secrets, dataDir: deps.dataDir, environment: deps.environment,
+    persist, secrets: deps.secrets, environment: deps.environment,
     modelConfig: deps.modelConfig, controllers, activeRuns: deps.activeRuns, runEvents,
     evaluations, configuredAgent: deps.configuredAgent, codeaiAgent: deps.codeaiAgent,
-    resolveClaudeCliPath: deps.resolveClaudeCliPath,
   };
 
   app.get('/v1/runs', (_req, res) => res.json({ data: [...runs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100).map(runSummary) }));
@@ -53,20 +52,19 @@ export function registerRunRoutes(deps: RouteDeps) {
     if (projectLock.isEditing(project.id)) { res.status(409).json({ error: 'An environment is being updated. Retry after verification finishes.' }); return; }
     if (input.scenarioId && [...controllers.keys()].some(id => runs.get(id)?.scenarioId)) { res.status(409).json({ error: 'A scenario evaluation is already running for this project. Retry after it completes.' }); return; }
     if (input.scenarioId && input.projectId !== deps.environment().projectId) { res.status(403).json({ error: 'Scenarios can only be attached to the isolated test project' }); return; }
-    const engine = input.engine ?? deps.defaultEngine;
     const mode = input.mode ?? 'incident';
     const selectedEnvironment = input.environment;
     if (selectedEnvironment !== DEFAULT_ENVIRONMENT && !project.resources.some(resource => resource.environment === selectedEnvironment)) {
       res.status(400).json({ error: '所选资源组不存在' }); return;
     }
     if (input.scenarioId && mode !== 'incident') { res.status(400).json({ error: 'Scenarios require incident mode' }); return; }
-    const run: Run = { id: randomUUID(), projectId: project.id, symptom: input.symptom, engine, mode, environment: selectedEnvironment, ...(input.scenarioId ? { scenarioId: input.scenarioId } : {}), createdAt: eventTime(), status: 'running', events: [], turns: [] };
+    const run: Run = { id: randomUUID(), projectId: project.id, symptom: input.symptom, engine: 'codeai', mode, environment: selectedEnvironment, ...(input.scenarioId ? { scenarioId: input.scenarioId } : {}), createdAt: eventTime(), status: 'running', events: [], turns: [] };
     const controller = new AbortController();
     runs.set(run.id, run);
     controllers.set(run.id, controller);
     let launched = false;
     try {
-      const modelError = await checkModelAvailability(launchDeps, engine);
+      const modelError = await checkModelAvailability(launchDeps);
       if (modelError) { res.status(400).json({ error: modelError }); return; }
       if (input.scenarioId) {
         const environment = deps.environment();
@@ -99,7 +97,7 @@ export function registerRunRoutes(deps: RouteDeps) {
     restoreConversation(run);
     const previousTurns = run.turns?.slice() ?? [];
     try {
-      const modelError = await checkModelAvailability(launchDeps, run.engine);
+      const modelError = await checkModelAvailability(launchDeps);
       if (modelError) { res.status(400).json({ error: modelError }); return; }
       const message = resolveFollowupMessage(run, parsed.data);
       run.status = 'running';

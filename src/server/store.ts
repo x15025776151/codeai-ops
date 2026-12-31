@@ -97,6 +97,7 @@ export function createStore({ getDataDir, isTestProject }: OpsStoreDeps) {
   }
 
   function hydrateRun(run: Run) {
+    if ((run.engine as string) !== 'codeai') run.engine = 'codeai';
     if (!run.environment) run.environment = DEFAULT_ENVIRONMENT;
     run.environment = normalizeEnvironmentName(run.environment);
     restoreConversation(run);

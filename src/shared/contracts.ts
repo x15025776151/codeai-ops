@@ -234,12 +234,12 @@ export const resourceRequest = z.object({ config: resourceInput, secret: z.strin
 export const resourceValidationRequest = z.object({ config: resourceInput, secret: z.string().max(8192).optional(), resourceId: z.uuid().optional() }).strict();
 export const resourceUpdateRequest = z.object({ config: resourceInput, secret: z.string().max(8192).optional() }).strict();
 export const resourceDuplicateInput = z.object({ environment: environmentName }).strict();
-export const AGENT_ENGINES = ['claude', 'codeai'] as const;
+export const AGENT_ENGINES = ['codeai'] as const;
 export type AgentEngineId = typeof AGENT_ENGINES[number];
 export const MAX_RUN_TURNS = 20;
 /** 诊断会话的模型上下文窗口兜底（token）；引擎侧解析与前端用量展示共用。 */
 export const CONTEXT_WINDOW_TOKENS = 200_000;
-export const runInput = z.object({ projectId: z.uuid(), symptom: z.string().trim().min(1).max(4000), modelConsent: z.literal(true), scenarioId: z.string().regex(/^[a-z0-9-]+$/).optional(), engine: z.enum(AGENT_ENGINES).optional(), mode: z.enum(RUN_MODES).optional(), environment: environmentName.default(DEFAULT_ENVIRONMENT) }).strict();
+export const runInput = z.object({ projectId: z.uuid(), symptom: z.string().trim().min(1).max(4000), modelConsent: z.literal(true), scenarioId: z.string().regex(/^[a-z0-9-]+$/).optional(), mode: z.enum(RUN_MODES).optional(), environment: environmentName.default(DEFAULT_ENVIRONMENT) }).strict();
 export const runFollowupInput = z.object({
   message: z.string().trim().min(1).max(4000).optional(),
   retryTurnId: z.string().trim().min(1).max(120).optional(),
@@ -347,9 +347,6 @@ export const TOOL_INPUT_JSON_SCHEMA = jsonSchemaOf(toolInput);
 export const ANALYZE_INPUT_JSON_SCHEMA = jsonSchemaOf(analyzeInput);
 /** 由 scriptInput 导出的只读批量脚本入参 JSON Schema（CodeAI 引擎使用）。 */
 export const SCRIPT_INPUT_JSON_SCHEMA = jsonSchemaOf(scriptInput);
-export const TOOL_NAME = 'mcp__ops_diagnostic__collect';
-export const ANALYZE_TOOL_NAME = 'mcp__ops_diagnostic__analyze';
-export const SCRIPT_TOOL_NAME = 'mcp__ops_diagnostic__script';
 export type ToolInput = z.infer<typeof toolInput>;
 export type Resource = z.infer<typeof resourceInput> & { id: string; enabled?: boolean };
 export type Repository = z.infer<typeof repositoryInput> & { id: string; enabled?: boolean };

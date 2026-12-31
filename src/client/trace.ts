@@ -216,7 +216,7 @@ export function groupTrace(items: TraceItem[]): TraceRow[] {
   return rows;
 }
 
-/** 上下文窗口兜底：与引擎侧共用 shared 常量；claude 引擎模型未知时同用此值。 */
+/** 上下文窗口兜底：与引擎侧共用 shared 常量。 */
 export { CONTEXT_WINDOW_TOKENS } from '../shared/contracts.js';
 
 /** 会话用量：当前上下文 = 最后一条 usage 快照的输入合计（含缓存，每轮覆盖式）；输出为累计。 */

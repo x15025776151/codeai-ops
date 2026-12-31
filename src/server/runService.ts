@@ -1,5 +1,5 @@
-import { MAX_RUN_TURNS, isRepositoryEnabled, type AgentEngineId, type Project, type Run, type RunStatus } from '../shared/contracts.js';
-import { claudeAgent, type DiagnosticAgentPort } from './agent.js';
+import { MAX_RUN_TURNS, type Project, type Run, type RunStatus } from '../shared/contracts.js';
+import type { DiagnosticAgentPort } from './agent.js';
 import type { SecretStore } from './collectors/connection.js';
 import { diagnose } from './diagnosis.js';
 import { judgeEvaluation } from './evalJudge.js';
@@ -38,7 +38,6 @@ export function resolveFollowupMessage(run: Run, input: { message?: string; retr
 export interface RunLaunchDeps {
   persist: () => Promise<void>;
   secrets: SecretStore;
-  dataDir: () => string;
   environment: () => TestEnvironmentService;
   modelConfig: () => OpsModelConfigPort;
   controllers: Map<string, AbortController>;
@@ -47,14 +46,13 @@ export interface RunLaunchDeps {
   evaluations: Map<string, Run>;
   configuredAgent: () => DiagnosticAgentPort | undefined;
   codeaiAgent: () => DiagnosticAgentPort;
-  resolveClaudeCliPath?: () => Promise<string | undefined>;
 }
 
-export async function checkModelAvailability(deps: Pick<RunLaunchDeps, 'configuredAgent' | 'modelConfig'>, engine: AgentEngineId): Promise<string | undefined> {
+export async function checkModelAvailability(deps: Pick<RunLaunchDeps, 'configuredAgent' | 'modelConfig'>): Promise<string | undefined> {
   if (deps.configuredAgent()) return undefined;
   const { config } = await deps.modelConfig().read();
   if (!config.keyConfigured) return '请先在「模型设置」中配置模型 API Key';
-  if (engine === 'codeai' && !config.model) return 'CodeAI 引擎需要模型名称，请先在「模型设置」中填写模型名';
+  if (!config.model) return '请先在「模型设置」中填写模型名称';
   return undefined;
 }
 
@@ -65,16 +63,7 @@ export function launchDiagnosisRun(deps: RunLaunchDeps, run: Run, project: Proje
     runEvents.publish(run, { type: 'state', status });
     runEvents.close(run);
   };
-  const agent = deps.configuredAgent() ?? (
-    run.engine === 'codeai'
-      ? deps.codeaiAgent()
-      : claudeAgent(
-          project.repositories.find(isRepositoryEnabled)?.path ?? project.repositories[0]?.path ?? process.cwd(),
-          deps.modelConfig(),
-          deps.dataDir(),
-          deps.resolveClaudeCliPath,
-        )
-  );
+  const agent = deps.configuredAgent() ?? deps.codeaiAgent();
   let lastEvidencePersist = 0;
   const task = diagnose(run, project, agent, secrets, controller.signal, event => {
     runEvents.publish(run, event);

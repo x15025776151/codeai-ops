@@ -75,7 +75,7 @@ test('evaluation requires root-cause cues and every expected source operation', 
   const project = [...projects.values()][0];
   const scenario = (await service.listScenarios()).find(item => item.id === 'postgres-deadlock')!;
   const run = {
-    id: 'run', projectId: project.id, symptom: scenario.symptoms[0], engine: 'claude', scenarioId: scenario.id,
+    id: 'run', projectId: project.id, symptom: scenario.symptoms[0], engine: 'codeai', scenarioId: scenario.id,
     createdAt: new Date().toISOString(), status: 'completed', events: [
       { type: 'evidence', seq: 1, at: new Date().toISOString(), evidence: { id: 'e1', at: new Date().toISOString(), operation: 'log_tail', resourceId: project.resources.find(r => r.kind === 'ssh')!.id, excerpt: 'deadlock 40P01' } },
       { type: 'evidence', seq: 2, at: new Date().toISOString(), evidence: { id: 'e2', at: new Date().toISOString(), operation: 'database_status', resourceId: project.resources.find(r => r.kind === 'postgresql')!.id, excerpt: 'deadlocks: 1' } },

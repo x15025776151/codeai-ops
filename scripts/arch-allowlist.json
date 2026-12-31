@@ -1,6 +1,5 @@
 {
   "runtimeDeps": [
-    "@anthropic-ai/claude-agent-sdk",
     "@codeai/agent-core",
     "@codeai/agent-runtime",
     "express",

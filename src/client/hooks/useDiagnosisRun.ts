@@ -3,7 +3,6 @@ import {
   DEFAULT_ENVIRONMENT,
   projectEnvironmentNames,
   runInput,
-  type AgentEngineId,
   type DiagnosticEvent,
   type Project,
   type Run,
@@ -28,17 +27,15 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 export interface DiagnosisRunOptions {
   selected: string;
   project?: Project;
-  engine: AgentEngineId;
   mode: RunMode;
   consentScope: string;
   setSelected: (projectId: string) => void;
-  setEngine: (engine: AgentEngineId) => void;
   setMode: (mode: RunMode) => void;
   setError: (error: string) => void;
 }
 
 /** 诊断会话状态：新建/追问/重试/取消、SSE 事件流、会话列表与导出。 */
-export function useDiagnosisRun({ selected, project, engine, mode, consentScope, setSelected, setEngine, setMode, setError }: DiagnosisRunOptions) {
+export function useDiagnosisRun({ selected, project, mode, consentScope, setSelected, setMode, setError }: DiagnosisRunOptions) {
   const [symptom, setSymptom] = useState('');
   const [modelConsent, setModelConsentState] = useState(() => readModelConsent(consentScope));
   const setModelConsent = (accepted: boolean) => {
@@ -143,7 +140,7 @@ export function useDiagnosisRun({ selected, project, engine, mode, consentScope,
   async function startDiagnosis(event: React.FormEvent) {
     event.preventDefault(); setStarting(true); setError(''); setEvents([]); lastEventSeqRef.current = 0;
     try {
-      const input = runInput.parse({ projectId: selected, symptom, modelConsent, engine, mode, environment: effectiveEnvironment });
+      const input = runInput.parse({ projectId: selected, symptom, modelConsent, mode, environment: effectiveEnvironment });
       const created = await request<Run>('/api/v1/runs', { method: 'POST', body: JSON.stringify(input) });
       lastEventSeqRef.current = created.events.at(-1)?.seq ?? 0;
       writeModelConsent(consentScope, true);
@@ -181,7 +178,6 @@ export function useDiagnosisRun({ selected, project, engine, mode, consentScope,
       const saved = await request<Run>(`/api/v1/runs/${id}`);
       if (seq !== openRequestSeqRef.current) return;
       setSelected(saved.projectId);
-      setEngine(saved.engine === 'codeai' ? 'codeai' : 'claude');
       setMode(saved.mode ?? 'incident');
       setEnvironment(saved.environment ?? DEFAULT_ENVIRONMENT);
       lastEventSeqRef.current = saved.events.at(-1)?.seq ?? 0;

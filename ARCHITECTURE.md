@@ -105,12 +105,11 @@ CLIENT --> SH
 3. 需要的依赖只加在 `src/server/routes/deps.ts` 的 `RouteDeps` 类型与 `main.ts` 的装配对象中；**路由内部不 new 客户端、不直接引驱动库**。
 4. 运行 `pnpm verify`。
 
-### 2.5 新增 Agent 引擎
+### 2.5 替换或扩展 Agent 引擎
 
 1. 实现 `DiagnosticAgentPort`（`src/server/agent.ts`，`run(options: AgentRunOptions)` 返回报告 JSON 字符串）。
-2. `src/shared/contracts.ts` · `AGENT_ENGINES` 增加 id。
-3. `src/server/routes/runs.ts` 的引擎选择处补分支；`src/server/main.ts` 默认引擎环境变量解析保持一致。
-4. 运行 `pnpm verify`。
+2. 在 `src/server/kernel.ts` / `src/server/runService.ts` 的引擎装配处接入（单测与宿主嵌入可通过 `OpsServerHostOptions.agent` / `startServer({ agent })` 注入）。
+3. 运行 `pnpm verify`。
 
 ### 2.6 新增 Runtime Provider
 

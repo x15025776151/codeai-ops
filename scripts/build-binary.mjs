@@ -1,8 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { gzipSync } from 'node:zlib';
+import { chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -152,56 +149,6 @@ const walk = (dir, keyPrefix) => {
   }
 };
 walk(path.join(root, 'public-build'), 'web');
-
-const sdkPkg = JSON.parse(readFileSync(path.join(root, 'node_modules/@anthropic-ai/claude-agent-sdk/package.json'), 'utf8'));
-const claudeJsPath = process.env.CODEAI_OPS_CLAUDE_JS;
-const claudeNodePath = process.env.CODEAI_OPS_CLAUDE_NODE;
-if (claudeJsPath) {
-  if (!claudeNodePath) throw new Error('CODEAI_OPS_CLAUDE_JS requires CODEAI_OPS_CLAUDE_NODE');
-  const nodeBuf = readFileSync(claudeNodePath);
-  const cliBuf = readFileSync(claudeJsPath);
-  const digest = createHash('sha256').update(nodeBuf).update(cliBuf).digest('hex');
-  const digestPath = path.join(distSea, 'claude.sha256');
-  const modePath = path.join(distSea, 'claude-mode');
-  const jsDir = path.join(distSea, 'claude-js');
-  mkdirSync(jsDir, { recursive: true });
-  writeFileSync(path.join(jsDir, 'node.gz'), gzipSync(nodeBuf));
-  writeFileSync(path.join(jsDir, 'cli.js.gz'), gzipSync(cliBuf));
-  writeFileSync(digestPath, digest);
-  writeFileSync(modePath, 'js');
-  addFile('sdk/claude-node.gz', path.join(jsDir, 'node.gz'));
-  addFile('sdk/claude-cli.js.gz', path.join(jsDir, 'cli.js.gz'));
-  addFile('sdk/claude.sha256', digestPath);
-  addFile('sdk/claude-mode', modePath);
-  console.log(`[3/5] embedded Claude Code JS CLI ${claudeJsPath} with Node runtime ${claudeNodePath}`);
-} else {
-  const platformPkg = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`;
-  const claudeBinary = process.platform === 'win32' ? 'claude.exe' : 'claude';
-  const sdkDir = realpathSync(path.join(root, 'node_modules/@anthropic-ai/claude-agent-sdk'));
-  const sdkRequire = createRequire(path.join(sdkDir, 'sdk.mjs'));
-  const exactEntry = `${platformPkg.replace('/', '+')}@${sdkPkg.version}`;
-  const store = path.join(root, 'node_modules/.pnpm');
-  const storeCandidates = existsSync(store)
-    ? readdirSync(store)
-        .filter(entry => entry === exactEntry || entry.startsWith(`${exactEntry}_`))
-        .map(entry => path.join(store, entry, 'node_modules', ...platformPkg.split('/'), claudeBinary))
-    : [];
-  const claudeCandidates = [
-    (() => { try { return sdkRequire.resolve(`${platformPkg}/${claudeBinary}`); } catch { return undefined; } })(),
-    path.join(root, 'node_modules', ...platformPkg.split('/'), claudeBinary),
-    ...storeCandidates,
-  ].filter(Boolean);
-  const claudePath = claudeCandidates.find(candidate => existsSync(candidate));
-  if (!claudePath) {
-    throw new Error(`${platformPkg}@${sdkPkg.version} native CLI not found. Run pnpm install without --omit=optional.`);
-  }
-  const claudeDigest = createHash('sha256').update(readFileSync(claudePath)).digest('hex');
-  const digestPath = path.join(distSea, 'claude.sha256');
-  writeFileSync(digestPath, claudeDigest);
-  addFile('sdk/claude', claudePath);
-  addFile('sdk/claude.sha256', digestPath);
-  console.log(`[3/5] embedded Claude Code ${sdkPkg.claudeCodeVersion ?? 'unknown'} (SDK ${sdkPkg.version}) from ${path.relative(root, claudePath)}`);
-}
 
 const seaConfigPath = path.join(distSea, 'sea-config.json');
 writeFileSync(seaConfigPath, JSON.stringify({

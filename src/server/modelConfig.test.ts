@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { SecretStore } from './connectors.js';
 import { ModelConfigService } from './modelConfig.js';
 import { MODEL_SECRET_ID } from '../shared/envTransfer.js';
-import { formatContextWindow, modelProfileInput, modelTestInput, parseContextWindow, preferredProfileIdForEngine } from '../shared/modelConfig.js';
+import { formatContextWindow, modelProfileInput, modelTestInput, parseContextWindow } from '../shared/modelConfig.js';
 
 function memorySecrets(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -107,13 +107,14 @@ test('remove() promotes another profile and deletes its secret', async () => {
   });
 });
 
-test('removing the last profile falls back to Claude settings or missing', async () => {
+test('removing the last profile falls back to missing', async () => {
   await withService(async service => {
     const created = await service.create(profileInput({ name: 'only' }));
     const afterRemove = await service.remove(created.profiles[0].id);
     assert.equal(afterRemove.profiles.length, 0);
     assert.equal(afterRemove.activeId, '');
-    assert.notEqual(afterRemove.active.source, 'prototype');
+    assert.equal(afterRemove.active.source, 'missing');
+    assert.equal(afterRemove.active.keyConfigured, false);
   });
 });
 
@@ -224,13 +225,6 @@ test('test() falls back to the active profile when fields are omitted', async ()
     try { assert.equal((await service.test()).connected, true); }
     finally { globalThis.fetch = original; }
     assert.equal(url, 'https://api.anthropic.com/v1/messages');
-  });
-});
-
-test('runtimeEnv() rejects openai-chat for the Claude engine', async () => {
-  await withService(async service => {
-    await service.create(profileInput({ protocol: 'openai-chat', baseUrl: 'https://api.openai.com', model: 'gpt-x', apiKey: 'secret' }));
-    await assert.rejects(service.runtimeEnv(), /Claude 引擎仅支持 Anthropic Messages 协议/);
   });
 });
 
@@ -378,38 +372,6 @@ test('read() has no keyError when the key was never configured', async () => {
     assert.equal(config.keyConfigured, false);
     assert.equal(config.keyError, undefined);
   });
-});
-
-const profileOf = (id: string, protocol: 'anthropic-messages' | 'openai-chat') => ({
-  id, name: id, provider: 'p', protocol, baseUrl: 'https://example.test', model: 'm', contextWindow: 200_000, keyConfigured: true,
-});
-
-test('preferredProfileIdForEngine keeps an active anthropic profile for claude and picks openai for codeai', () => {
-  const profiles = [profileOf('a1', 'anthropic-messages'), profileOf('o1', 'openai-chat'), profileOf('o2', 'openai-chat')];
-  assert.equal(preferredProfileIdForEngine(profiles, 'a1', 'claude'), undefined);
-  assert.equal(preferredProfileIdForEngine(profiles, 'a1', 'codeai'), 'o1');
-});
-
-test('preferredProfileIdForEngine keeps an active openai profile for codeai and picks anthropic for claude', () => {
-  const profiles = [profileOf('o1', 'openai-chat'), profileOf('a1', 'anthropic-messages'), profileOf('a2', 'anthropic-messages')];
-  assert.equal(preferredProfileIdForEngine(profiles, 'o1', 'codeai'), undefined);
-  assert.equal(preferredProfileIdForEngine(profiles, 'o1', 'claude'), 'a1');
-});
-
-test('preferredProfileIdForEngine returns undefined when no profile matches the engine protocol or the list is empty', () => {
-  assert.equal(preferredProfileIdForEngine([profileOf('o1', 'openai-chat')], 'o1', 'claude'), undefined);
-  assert.equal(preferredProfileIdForEngine([profileOf('a1', 'anthropic-messages')], 'a1', 'codeai'), undefined);
-  assert.equal(preferredProfileIdForEngine([], '', 'claude'), undefined);
-  assert.equal(preferredProfileIdForEngine([], '', 'codeai'), undefined);
-});
-
-test('preferredProfileIdForEngine falls back to the first profile when activeId is unknown', () => {
-  const profiles = [profileOf('a1', 'anthropic-messages'), profileOf('o1', 'openai-chat')];
-  assert.equal(preferredProfileIdForEngine(profiles, 'ghost', 'claude'), undefined);
-  assert.equal(preferredProfileIdForEngine(profiles, 'ghost', 'codeai'), 'o1');
-  const openaiFirst = [profileOf('o1', 'openai-chat'), profileOf('a1', 'anthropic-messages')];
-  assert.equal(preferredProfileIdForEngine(openaiFirst, 'ghost', 'codeai'), undefined);
-  assert.equal(preferredProfileIdForEngine(openaiFirst, 'ghost', 'claude'), 'a1');
 });
 
 test('parseContextWindow accepts k/m shorthand and plain integers', () => {

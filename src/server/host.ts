@@ -1,5 +1,4 @@
 import type { ModelProvider } from '@codeai/agent-core';
-import type { AgentEngineId } from '../shared/contracts.js';
 import type { ModelProfileInput, ModelProtocol, ModelTestInput, PublicModelConfig, PublicModelSettings } from '../shared/modelConfig.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import type { SecretStore } from './collectors/connection.js';
@@ -27,7 +26,6 @@ export interface OpsModelConfigPort {
   remove(id: string): Promise<PublicModelSettings>;
   activate(id: string): Promise<PublicModelSettings>;
   save(stored: { provider: string; name?: string; protocol?: ModelProtocol; baseUrl: string; model: string; contextWindow?: number }, apiKey?: string): Promise<PublicModelConfig>;
-  runtimeEnv(profileId?: string): Promise<Record<string, string>>;
   resolveModel(profileId?: string): Promise<OpsResolvedModel>;
   complete(system: string, user: string, maxTokens?: number): Promise<string>;
   test(input?: ModelTestInput): Promise<{ connected: boolean; detail: string }>;
@@ -45,12 +43,8 @@ export interface OpsServerHostOptions {
   dataDir?: string;
   /** 锁定数据目录，不允许通过接口迁移。 */
   lockDataDir?: boolean;
-  /** 默认诊断引擎。 */
-  defaultEngine?: AgentEngineId;
   /** 宿主自定义模型配置端口；省略时使用内置 ModelConfigService。 */
   modelConfig?: OpsModelConfigPort;
-  /** 宿主提供内置 Claude Code CLI 可执行路径（嵌入态复用 webcc）。 */
-  resolveClaudeCliPath?: () => Promise<string | undefined>;
   /** 按需裁剪仅独立模式使用的路由。 */
   features?: OpsServerFeatures;
   /** 测试或宿主注入的诊断 Agent 实现。 */

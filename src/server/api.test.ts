@@ -78,18 +78,16 @@ test('project is created with a local git repository', async () => {
   assert.equal(project.repositories[0].name, 'test');
 });
 
-test('each diagnostic run records the engine chosen for it', async () => {
+test('each diagnostic run uses the codeai engine and rejects removed engine APIs', async () => {
   const headers = { 'Content-Type': 'application/json' };
-  const settings = (await (await fetch(`${url}/api/v1/agent-engine`, { headers })).json() as { data: { default: string; engines: string[] } }).data;
-  assert.deepEqual(settings.engines, ['claude', 'codeai']);
-  assert.equal(settings.default, 'codeai');
+  assert.equal((await fetch(`${url}/api/v1/agent-engine`, { headers })).status, 404);
   const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
-  const created = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: projects[0].id, symptom: '用手选引擎诊断', modelConsent: true, engine: 'codeai' }) });
+  const created = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: projects[0].id, symptom: '发起默认引擎诊断', modelConsent: true }) });
   assert.equal(created.status, 202);
   const run = (await created.json() as { data: Run }).data;
   assert.equal(run.engine, 'codeai');
   assert.equal(run.mode, 'incident');
-  const invalid = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: projects[0].id, symptom: '未知引擎', modelConsent: true, engine: 'nope' }) });
+  const invalid = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: projects[0].id, symptom: '旧引擎参数', modelConsent: true, engine: 'claude' }) });
   assert.equal(invalid.status, 400);
   for (let attempt = 0; attempt < 100; attempt++) {
     const saved = (await (await fetch(`${url}/api/v1/runs/${run.id}`)).json() as { data: Run }).data;
@@ -423,13 +421,14 @@ test('fault-lab routes are not exposed unless explicitly enabled', async () => {
 test('restart restores an interrupted legacy conversation for a new follow-up', async () => {
   const headers = { 'Content-Type': 'application/json' };
   const projects = (await (await fetch(`${url}/api/v1/projects`, { headers })).json() as { data: Project[] }).data;
-  const interrupted: Run = { id: 'a82f8cb4-4f47-407f-8781-4f0ea76484ea', projectId: projects[0].id, symptom: '重启前的诊断', engine: 'claude', createdAt: new Date().toISOString(), status: 'running', events: [] };
+  const interrupted = { id: 'a82f8cb4-4f47-407f-8781-4f0ea76484ea', projectId: projects[0].id, symptom: '重启前的诊断', engine: 'claude', createdAt: new Date().toISOString(), status: 'running', events: [] };
   // 等待上一轮诊断收尾时排队的 persist 全部落盘，避免它在本例写入 state.json 之后把文件覆盖回去
   await flushStore();
   await writeFile(path.join(root, 'data/state.json'), JSON.stringify({ projects, runs: [interrupted] }));
   await startServer({ restoreState: true, agent });
   const restored = (await (await fetch(`${url}/api/v1/runs/${interrupted.id}`, { headers })).json() as { data: Run }).data;
   assert.equal(restored.status, 'cancelled');
+  assert.equal(restored.engine, 'codeai');
   assert.equal(restored.turns?.[0].content, interrupted.symptom);
   const resumed = await fetch(`${url}/api/v1/runs/${interrupted.id}/followups`, { method: 'POST', headers, body: JSON.stringify({ message: '服务恢复了，请继续' }) });
   assert.equal(resumed.status, 202);
@@ -604,6 +603,7 @@ test('legacy resources and runs without an environment default to default', asyn
   assert.deepEqual(restoredK8s.logFiles, []);
   const restoredRun = (await (await fetch(`${url}/api/v1/runs/${legacyRun.id}`, { headers })).json() as { data: Run }).data;
   assert.equal(restoredRun.environment, 'default');
+  assert.equal(restoredRun.engine, 'codeai');
 });
 
 test('legacy skill bindings, skills and skill events are dropped on restore', async () => {

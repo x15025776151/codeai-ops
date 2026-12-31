@@ -40,7 +40,7 @@ export interface OpsModelSettings {
   resolveModel(): Promise<{ protocol: ModelProtocol; baseUrl: string; model: string; apiKey: string; contextWindow?: number; provider?: ModelProvider }>;
 }
 
-/** 「模型设置」页 → 内核 ModelRef。CodeAI 引擎与 Claude 引擎因此共用同一份模型配置。 */
+/** 「模型设置」页 → 内核 ModelRef。 */
 export function opsModelResolver(settings: OpsModelSettings): ModelProviderResolver {
   return {
     async resolve() {

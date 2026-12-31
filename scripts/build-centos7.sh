@@ -25,12 +25,6 @@ fi
 if [[ -n "${CENTOS7_NODE_URL:-}" ]]; then
   BUILD_ARGS+=(--build-arg "CENTOS7_NODE_URL=${CENTOS7_NODE_URL}")
 fi
-if [[ -n "${CLAUDE_JS_VERSION:-}" ]]; then
-  BUILD_ARGS+=(--build-arg "CLAUDE_JS_VERSION=${CLAUDE_JS_VERSION}")
-fi
-if [[ -n "${CLAUDE_JS_URL:-}" ]]; then
-  BUILD_ARGS+=(--build-arg "CLAUDE_JS_URL=${CLAUDE_JS_URL}")
-fi
 
 OUT="release/.centos7-out"
 rm -rf "${OUT}"

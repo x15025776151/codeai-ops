@@ -59,7 +59,6 @@ try {
     // 统一声明为 optional peerDependencies，既避免 client 安装服务端包（如 @codeai/agent-runtime），
     // 也保证宿主单例共享（zod / react / i18next）。
     peerDependencies: {
-      '@anthropic-ai/claude-agent-sdk': '*',
       '@codeai/agent-core': '*',
       '@codeai/agent-runtime': '*',
       express: '^5.0.0',
@@ -78,7 +77,6 @@ try {
     },
     peerDependenciesMeta: Object.fromEntries(
       [
-        '@anthropic-ai/claude-agent-sdk',
         '@codeai/agent-core',
         '@codeai/agent-runtime',
         'express',

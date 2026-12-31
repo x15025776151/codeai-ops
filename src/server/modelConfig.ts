@@ -1,4 +1,3 @@
-import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
@@ -9,7 +8,6 @@ import { MODEL_SECRET_ID } from '../shared/envTransfer.js';
 
 const LEGACY_PROFILE_ID = 'default';
 const secretIdOf = (profileId: string) => profileId === LEGACY_PROFILE_ID ? MODEL_SECRET_ID : `${MODEL_SECRET_ID}:${profileId}`;
-const allowedHosts = new Set(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_REASONING_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'API_TIMEOUT_MS', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY']);
 
 export type StoredModelProfile = { id: string; name: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string; contextWindow?: number };
 type StoredModelConfigFile = { version: 2; activeId: string; profiles: StoredModelProfile[] };
@@ -165,15 +163,11 @@ export class ModelConfigService {
       const config: PublicModelConfig = { ...profile, contextWindow: effectiveContextWindow(profile), keyConfigured: !!apiKey, source: 'prototype', ...(secretError ? { keyError: secretError } : {}) };
       return { config, stored: profile, apiKey, secretError };
     }
-    const env = await this.claudeSettingsEnv();
-    const model = env.ANTHROPIC_MODEL || env.ANTHROPIC_DEFAULT_SONNET_MODEL || env.ANTHROPIC_DEFAULT_OPUS_MODEL || '';
-    const apiKey = env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || '';
-    const source = apiKey && env.ANTHROPIC_BASE_URL && model ? 'claude-settings' : 'missing';
     const config: PublicModelConfig = {
-      provider: source === 'claude-settings' ? 'Claude settings' : '', protocol: 'anthropic-messages', baseUrl: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com', model,
-      contextWindow: DEFAULT_CONTEXT_WINDOW_TOKENS, keyConfigured: !!apiKey, source,
+      provider: '', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: '',
+      contextWindow: DEFAULT_CONTEXT_WINDOW_TOKENS, keyConfigured: false, source: 'missing',
     };
-    return { config, apiKey };
+    return { config, apiKey: '' };
   }
 
   async settings(): Promise<PublicModelSettings> {
@@ -275,25 +269,7 @@ export class ModelConfigService {
     });
   }
 
-  async runtimeEnv(profileId?: string): Promise<Record<string, string>> {
-    const current = await this.read(profileId);
-    const env = await this.claudeSettingsEnv();
-    for (const key of Object.keys(env)) if (!allowedHosts.has(key)) delete env[key];
-    if (current.config.source === 'prototype' && current.stored) {
-      if (current.stored.protocol === 'openai-chat') throw new Error('Claude 引擎仅支持 Anthropic Messages 协议，请改用 CodeAI 引擎或为 Claude 引擎配置兼容 Anthropic 的网关');
-      const apiKey = current.apiKey || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY;
-      if (!apiKey) throw new Error(current.secretError ? `模型 API Key 读取失败：${current.secretError}` : '模型 API Key 尚未配置');
-      delete env.ANTHROPIC_AUTH_TOKEN;
-      env.ANTHROPIC_API_KEY = apiKey;
-      env.ANTHROPIC_BASE_URL = current.stored.baseUrl.replace(/\/+$/, '');
-      env.ANTHROPIC_MODEL = current.stored.model;
-      env.ANTHROPIC_DEFAULT_SONNET_MODEL = current.stored.model;
-      env.ANTHROPIC_DEFAULT_OPUS_MODEL = current.stored.model;
-    }
-    return env;
-  }
-
-  /** CodeAI 引擎用：把「模型设置」页（没有时回退 Claude settings）解析成一次请求所需的连接信息。 */
+  /** 把「模型设置」页解析成一次请求所需的连接信息。 */
   async resolveModel(profileId?: string): Promise<{ protocol: ModelProtocol; baseUrl: string; model: string; apiKey: string; contextWindow: number }> {
     const { config, apiKey, secretError } = await this.read(profileId);
     if (!apiKey) throw new Error(secretError ? `模型 API Key 读取失败：${secretError}` : '模型 API Key 尚未配置');
@@ -365,12 +341,5 @@ export class ModelConfigService {
       throw new Error(`服务已响应，但没有返回文本内容${finish ? `（finish_reason: ${finish}）` : ''}`);
     }
     return { connected: true, detail: `${input?.provider || current.config.provider || '模型服务'} · ${model} 连接成功` };
-  }
-
-  private async claudeSettingsEnv() {
-    try {
-      const settings = JSON.parse(await readFile(path.join(os.homedir(), '.claude', 'settings.json'), 'utf8')) as { env?: Record<string, unknown> };
-      return Object.fromEntries(Object.entries(settings.env ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
-    } catch { return {} as Record<string, string>; }
   }
 }

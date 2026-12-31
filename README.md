@@ -144,12 +144,12 @@ Agent 的参考排查顺序（可写进项目知识引导 Agent 遵循）：网�
 
 「模型设置」页可保存多个模型配置（配置名称、服务商、协议、Base URL、模型名、API Key），并在诊断侧栏切换当前配置：新会话立即使用切换后的配置，运行中或已建立的会话保持会话建立时的配置，切换需新建会话。支持两种协议：
 
-- **Anthropic Messages**（`/v1/messages`）：Claude Agent SDK 与 CodeAI 引擎均可用；官方端点 `api.anthropic.com` 用 `x-api-key`，第三方 Anthropic 兼容网关用 `Authorization: Bearer` 且不下发 adaptive 思考。
-- **OpenAI Chat Completions**（`/v1/chat/completions`）：仅 CodeAI 引擎可用；Claude 引擎选择该协议会报错，请改用 CodeAI 引擎或配置 Anthropic 兼容网关。
+- **Anthropic Messages**（`/v1/messages`）：官方端点 `api.anthropic.com` 用 `x-api-key`，第三方 Anthropic 兼容网关用 `Authorization: Bearer` 且不下发 adaptive 思考。
+- **OpenAI Chat Completions**（`/v1/chat/completions`）：支持标准 OpenAI Chat Completions 兼容端点。
 
-API Key 使用数据目录内的加密存储独立管理，与 CodeAI 主项目不共用配置，不要求运行 CodeAI 服务；未保存任何配置时回退读取 `~/.claude/settings.json` 的 `ANTHROPIC_*` 环境变量。测试连接会向选定模型发送一条最小请求（`max_tokens: 256`），服务端以 HTTP 200 返回的网关错误或已保存 API Key 读取失败的真实原因都会透出。
+API Key 使用数据目录内的加密存储独立管理，与 CodeAI 主项目不共用配置，不要求运行 CodeAI 服务。测试连接会向选定模型发送一条最小请求（`max_tokens: 256`），服务端以 HTTP 200 返回的网关错误或已保存 API Key 读取失败的真实原因都会透出。
 
-诊断台的「诊断引擎」下拉框在每次新建诊断时选择 CodeAI 引擎或 Claude Agent SDK，默认 CodeAI 引擎；环境变量 `CODEAI_OPS_AGENT_ENGINE=claude` 可把默认值改为 Claude。两个引擎共用「模型设置」页的当前配置。CodeAI 引擎没有模型名时无法开跑，请在「模型设置」中填写模型名。引擎在会话建立时固定，追问沿用原引擎；切换引擎需新建诊断。
+诊断统一使用内置 CodeAI 引擎，并读取「模型设置」页的当前激活配置；开始诊断前请在「模型设置」中配置 API Key 与模型名。
 
 ## 会话模式
 
@@ -177,7 +177,7 @@ API Key 使用数据目录内的加密存储独立管理，与 CodeAI 主项目�
 
 ## CodeAI 集成
 
-`src/server/diagnosis.ts` 依赖 `DiagnosticAgentPort`，连接器只暴露 `src/shared/contracts.ts` 中定义的诊断工具契约。当前包含 Claude Agent SDK 和 vendored CodeAI Agent Runtime 两个适配器，便于后续改接 CodeAI 的 `IAgentService` / `AgentEventMap`。原型的项目管理、环境管理、模型密钥和诊断记录都独立于 CodeAI 服务运行。
+`src/server/diagnosis.ts` 依赖 `DiagnosticAgentPort`，连接器只暴露 `src/shared/contracts.ts` 中定义的诊断工具契约。当前由 vendored CodeAI Agent Runtime 适配器实现，便于后续改接 CodeAI 的 `IAgentService` / `AgentEventMap`。原型的项目管理、环境管理、模型密钥和诊断记录都独立于 CodeAI 服务运行。
 
 CodeAI 适配器（`src/server/codeaiAgent.ts`）直接驱动 `@codeai/agent-runtime` 的 `AgentHost`，不经过 `codeai-web-cc` 的 `CodeAIRuntimeService` / `IAgentService`；两边共用同一套内核库，vendored 版本与 `codeai-web-cc` 同步（均为 0.7.0，同一构建；来源记录见 `vendor/codeai-agent/MANIFEST.json`）。
 
@@ -194,7 +194,7 @@ CodeAI 适配器（`src/server/codeaiAgent.ts`）直接驱动 `@codeai/agent-run
 ```sh
 CODEAI_OPS_ENABLE_LAB=1 pnpm dev
 # 另开终端（lab 启动后）
-CODEAI_OPS_TOKEN=<启动终端打印的 Access token> node scripts/lab-eval.mjs --scenarios redis-oom --iterations 3 --engine codeai --out eval-result.json
+CODEAI_OPS_TOKEN=<启动终端打印的 Access token> node scripts/lab-eval.mjs --scenarios redis-oom --iterations 3 --out eval-result.json
 ```
 
 评分：每次评测给出 0–100 分与分项 `scoreBreakdown`——根因命中 60（`rootCauseTerms` 全部词组命中）、预期要点覆盖 20（按覆盖条数比例）、必需证据覆盖 20（按 `source:operation` 满足比例）；场景可声明 `distractors`（一组组错误根因关键词），报告片段（summary 或单条 finding）不含正确根因词组却命中某干扰项时，该项扣 20 分并计入 `distractorHits`，且 `passed` 为 false。确定性未命中根因/要点时由 LLM 裁判补满根因与要点分并重算总分（证据分与干扰项扣分不受影响）。`scripts/lab-eval.mjs` 输出 `score` 列与 `avgScore`（总览与分场景）。
@@ -220,8 +220,8 @@ pnpm verify:binary   # 冒烟测试产出二进制
 ```
 
 - 构建环境需要 Node 22.x（打包脚本会校验主版本号；当前解释器不满足时用 `CODEAI_OPS_NODE_BIN=/path/to/node22` 指定），且每个平台需在对应平台上各自构建一次。
-- 运行：直接执行产物即可，自动打开浏览器；终端会打印访问令牌；数据仍保存在 `~/.codeai-ops`（可用 `CODEAI_OPS_HOME` 修改），启动参数（`CODEAI_OPS_PORT`、`CODEAI_OPS_HOST`、`CODEAI_OPS_NO_OPEN`、`CODEAI_OPS_AGENT_ENGINE`）与源码运行一致。
-- 二进制内嵌了前端资源（`web/**`）与 Claude Agent SDK 的平台原生 CLI（`sdk/claude` 与 `sdk/claude.sha256`，首次使用 Claude 引擎或摘要变化时释放到数据目录的 `runtime/` 下）。
+- 运行：直接执行产物即可，自动打开浏览器；终端会打印访问令牌；数据仍保存在 `~/.codeai-ops`（可用 `CODEAI_OPS_HOME` 修改），启动参数（`CODEAI_OPS_PORT`、`CODEAI_OPS_HOST`、`CODEAI_OPS_NO_OPEN`）与源码运行一致。
+- 二进制内嵌了前端资源（`web/**`），诊断直接由内置的 CodeAI 引擎运行，无需额外释放外部 CLI。
 
 ### 凭据存储
 
@@ -283,7 +283,7 @@ CODEAI_OPS_VERIFY_PORT=38791 pnpm docker:verify:linux   # 指定宿主端口
 
 ### CentOS 7 原生运行包（不使用 Docker 时）
 
-使用 unofficial-builds 的 **Node 22 glibc-217** 构建（CentOS 7 的 glibc 2.17 可原生运行）；Claude Code CLI 使用 **JS 版 2.1.112**（之后的版本为 Bun 原生二进制）并随包内嵌 glibc-217 Node 运行时，由数据目录 `runtime/` 下的包装脚本启动。
+使用 unofficial-builds 的 **Node 22 glibc-217** 构建（CentOS 7 的 glibc 2.17 可原生运行），直接通过内置 CodeAI 引擎执行诊断。
 
 ```sh
 pnpm docker:build:centos7   # 产物：release/ops-desk-centos7-x64(.tar.gz) + .sha256
@@ -299,8 +299,8 @@ CODEAI_OPS_PORT=38771 CODEAI_OPS_HOME=~/.codeai-ops ./ops-desk-centos7-x64
 ```
 
 - 行为与「单文件二进制」章节一致，首次运行会打印 `Access token`；数据目录可用 `CODEAI_OPS_HOME` 指定。
-- 构建默认下载 `v22.24.0` 的 glibc-217 Node 与 `@anthropic-ai/claude-code@2.1.112` 的 `cli.js`；内网环境可用 `CENTOS7_NODE_VERSION` / `CENTOS7_NODE_URL`、`CLAUDE_JS_VERSION` / `CLAUDE_JS_URL` 覆盖。
-- 构建阶段需要联网；若构建机无法直连 unofficial-builds.nodejs.org / registry.npmjs.org，可先将对应包放到可访问地址并通过上述 URL 变量指定。
+- 构建默认下载 `v22.24.0` 的 glibc-217 Node；内网环境可用 `CENTOS7_NODE_VERSION` / `CENTOS7_NODE_URL` 覆盖。
+- 构建阶段需要联网；若构建机无法直连 unofficial-builds.nodejs.org，可先将对应包放到可访问地址并通过上述 URL 变量指定。
 - 添加仓库若报错，消息会在 `Select a readable local Git repository` 后附带具体原因（未找到 git 命令 / 目录不存在或无法访问 / 不是 git 仓库等），服务端日志同步记录 `repository.invalid`。
 - 排查命令：`git --version && git -C /path/to/repo rev-parse --show-toplevel`（旧版 git 用 `cd /path/to/repo && git rev-parse --show-toplevel`）。
 

@@ -41,7 +41,7 @@ if [[ -z "${TOKEN}" ]]; then
 fi
 echo "==> Access token 已获取（${#TOKEN} 位）"
 
-code="$(curl -s -o /dev/null -w '%{http_code}' "${BASE}/api/v1/agent-engine")"
+code="$(curl -s -o /dev/null -w '%{http_code}' "${BASE}/api/v1/health")"
 [[ "${code}" == "401" ]] || fail "匿名 API 应返回 401，实际 ${code}"
 
 home="$(curl -s "${BASE}/")"

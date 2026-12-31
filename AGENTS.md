@@ -67,7 +67,7 @@ pnpm docker:build:linux / pnpm docker:build:centos7   # Linux / CentOS 7 容器�
 - **Environment（资源组）**：项目内资源分组，默认 `default`（大小写不敏感、统一转小写存储）；同一诊断只可见所选资源组内已启用资源，SSH 跳板机 `via` 必须与依赖资源同组。
 - **Run / Turn / Evidence / Report**：一次诊断会话（`Run`）包含多轮追问（`Turn`）、采集证据（`Evidence`）与结构化结论（`Report`）；报告落盘前服务端执行 `grounding.ts` 证据接地校验。
 - **RunMode（会话模式）**：`incident`（故障诊断）/ `general`（常规分析）/ `data`（数据查询），差异全部定义在 `src/server/scenarios.ts`。
-- **AgentEngineId**：`codeai`（默认）或 `claude`，通过 `DiagnosticAgentPort` 适配。
+- **AgentEngineId**：固定为 `codeai`，通过 `DiagnosticAgentPort` 适配。
 
 ## 5. 通用编码约定与高频坑位
 

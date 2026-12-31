@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1
-
 # 构建阶段：装依赖、用 Node SEA 打成单文件二进制
 FROM node:22-bookworm-slim AS build
 
@@ -48,10 +46,10 @@ FROM build AS centos7-build
 
 ARG CENTOS7_NODE_VERSION=v22.24.0
 ARG CENTOS7_NODE_URL=https://unofficial-builds.nodejs.org/download/release/${CENTOS7_NODE_VERSION}/node-${CENTOS7_NODE_VERSION}-linux-x64-glibc-217.tar.gz
-ARG CLAUDE_JS_VERSION=2.1.112
-ARG CLAUDE_JS_URL=https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-${CLAUDE_JS_VERSION}.tgz
 
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
+RUN sed -i 's|http://mirrors.aliyun.com|https://mirrors.cloud.tencent.com|g' \
+      /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null; \
+    apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
     && curl -fsSL --retry 3 -o /tmp/node-glibc217.tar.gz "${CENTOS7_NODE_URL}" \
     && mkdir -p /opt/node-glibc217 \
@@ -59,17 +57,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm /tmp/node-glibc217.tar.gz \
     && /opt/node-glibc217/bin/node -e "require('node:sea')"
 
-# CentOS 7 用 JS 版 Claude Code CLI（2.1.112 起之后为 Bun 原生二进制）+ glibc-217 Node 运行
-RUN curl -fsSL --retry 3 -o /tmp/claude-js.tgz "${CLAUDE_JS_URL}" \
-    && mkdir -p /opt/claude-js \
-    && tar -xzf /tmp/claude-js.tgz -C /opt/claude-js --strip-components=1 package/cli.js \
-    && rm /tmp/claude-js.tgz \
-    && test -f /opt/claude-js/cli.js
-
 RUN CODEAI_OPS_NODE_BIN=/opt/node-glibc217/bin/node \
     CODEAI_OPS_BINARY_NAME=ops-desk-centos7-x64 \
-    CODEAI_OPS_CLAUDE_JS=/opt/claude-js/cli.js \
-    CODEAI_OPS_CLAUDE_NODE=/opt/node-glibc217/bin/node \
     pnpm build:binary
 
 FROM scratch AS centos7-export

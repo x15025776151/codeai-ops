@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import i18next from 'i18next';
-import type { AgentEngineId, RunMode } from '../../shared/contracts.js';
+import type { RunMode } from '../../shared/contracts.js';
 import type { ModelProtocol, PublicModelConfig, PublicModelSettings } from '../../shared/modelConfig.js';
-import { DEFAULT_CONTEXT_WINDOW_TOKENS, formatContextWindow, parseContextWindow, preferredProfileIdForEngine } from '../../shared/modelConfig.js';
+import { DEFAULT_CONTEXT_WINDOW_TOKENS, formatContextWindow, parseContextWindow } from '../../shared/modelConfig.js';
 import { request } from '../api.js';
 import { errorMessage } from '../errorMessage.js';
 
@@ -14,14 +14,12 @@ const EMPTY_CONFIG: PublicModelConfig = { provider: '', protocol: 'anthropic-mes
 const EMPTY_SETTINGS: PublicModelSettings = { profiles: [], activeId: '', active: EMPTY_CONFIG };
 const EMPTY_DRAFT: ModelProfileDraft = { name: '', provider: '', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: '', contextWindow: '' };
 
-/** 模型配置（多配置列表 + 当前激活）与诊断默认引擎/模式（新建会话时使用）。 */
+/** 模型配置（多配置列表 + 当前激活）与诊断默认模式（新建会话时使用）。 */
 export function useModelSettings(setError: (error: string) => void, notify: (message: string) => void) {
   const [modelSettings, setModelSettings] = useState<PublicModelSettings>(EMPTY_SETTINGS);
   const [modelDraft, setModelDraft] = useState<ModelProfileDraft>(EMPTY_DRAFT);
   const [editingProfileId, setEditingProfileId] = useState<string>();
   const [modelFormOpen, setModelFormOpen] = useState(false);
-  const [engineDefault, setEngineDefault] = useState<AgentEngineId>('codeai');
-  const [engine, setEngine] = useState<AgentEngineId>('codeai');
   const [mode, setMode] = useState<RunMode>('general');
   const [modelApiKey, setModelApiKey] = useState('');
   const [modelBusy, setModelBusy] = useState(false);
@@ -29,13 +27,7 @@ export function useModelSettings(setError: (error: string) => void, notify: (mes
 
   const refreshModelSettings = useCallback(async () => {
     try {
-      const [settings, engineInfo] = await Promise.all([
-        request<PublicModelSettings>('/api/v1/model-config'),
-        request<{ default: AgentEngineId }>('/api/v1/agent-engine'),
-      ]);
-      setModelSettings(settings);
-      setEngineDefault(engineInfo.default);
-      setEngine(current => current || engineInfo.default);
+      setModelSettings(await request<PublicModelSettings>('/api/v1/model-config'));
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   }, [setError]);
 
@@ -113,12 +105,6 @@ export function useModelSettings(setError: (error: string) => void, notify: (mes
     catch (reason) { setModelMessage({ kind: 'error', message: errorMessage(reason) }); }
     finally { setModelBusy(false); }
   }
-  /** 切换引擎时自动激活该引擎偏好协议的模型配置（有则切，无则保持现状）。 */
-  function selectEngine(next: AgentEngineId) {
-    setEngine(next);
-    const targetId = preferredProfileIdForEngine(modelSettings.profiles, modelSettings.activeId, next);
-    if (targetId) void activateModelProfile(targetId);
-  }
   async function deleteModelProfile(id: string) {
     setModelBusy(true);
     try {
@@ -133,7 +119,7 @@ export function useModelSettings(setError: (error: string) => void, notify: (mes
   return {
     modelConfig: modelSettings.active, modelProfiles: modelSettings.profiles, activeModelProfileId: modelSettings.activeId,
     modelDraft, setModelDraft, editingProfileId, modelFormOpen,
-    engineDefault, engine, setEngine: selectEngine, syncEngine: setEngine, mode, setMode,
+    mode, setMode,
     modelApiKey, setModelApiKey, modelBusy, modelMessage, setModelMessage,
     startNewModelProfile, editModelProfile, cancelModelEdit, saveModelProfile, testModelConfig, activateModelProfile, deleteModelProfile, refreshModelSettings,
   };

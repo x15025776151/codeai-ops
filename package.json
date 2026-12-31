@@ -31,7 +31,6 @@
     "eval:suggest": "node --import tsx scripts/eval-suggest.ts"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.353",
     "@codeai/agent-core": "file:vendor/codeai-agent/codeai-agent-core-0.7.0.tgz",
     "@codeai/agent-runtime": "file:vendor/codeai-agent/codeai-agent-runtime-0.7.0.tgz",
     "express": "^5.0.1",

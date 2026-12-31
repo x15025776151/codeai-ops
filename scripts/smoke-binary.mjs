@@ -59,7 +59,7 @@ const check = (condition, message) => { if (!condition) throw new Error(message)
 try {
   await waitForHealth();
 
-  const anonymousApi = await request('GET', '/api/v1/agent-engine', undefined, { auth: false });
+  const anonymousApi = await request('GET', '/api/v1/health', undefined, { auth: false });
   check(anonymousApi.status === 401, `anonymous API request should be 401 (got ${anonymousApi.status})`);
 
   const page = await request('GET', '/', undefined, { auth: false });
@@ -70,8 +70,8 @@ try {
   const asset = await request('GET', script, undefined, { auth: false });
   check(asset.status === 200 && (asset.headers.get('content-type') ?? '').includes('javascript'), `GET ${script} failed (${asset.status})`);
 
-  const engine = JSON.parse((await request('GET', '/api/v1/agent-engine')).text).data;
-  check(engine.default === 'codeai', `default engine is ${engine.default}`);
+  const health = JSON.parse((await request('GET', '/api/v1/health')).text);
+  check(health.status === 'ok', `unexpected health response: ${JSON.stringify(health)}`);
 
   const projectResponse = await request('POST', '/api/v1/projects', { name: 'smoke', repositories: [{ name: 'smoke', path: repo }] });
   check(projectResponse.status === 201, `POST /projects failed (${projectResponse.status}): ${projectResponse.text}`);

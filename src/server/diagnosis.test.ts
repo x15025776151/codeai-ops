@@ -17,9 +17,9 @@ import { configureWorktreeDir } from './repoWorktree.js';
 const report: Report = { findings: [{ cause: '数据库连接池耗尽', confidence: 'high', evidenceIds: [] }], gaps: ['待确认影响范围'], nextSteps: ['检查连接泄漏'], changeDrafts: ['调整前记录当前配置'] };
 const secrets: SecretStore = { get: async () => '', set: async () => undefined, delete: async () => undefined };
 const project: Project = { id: 'p', name: 'project', repositories: [{ id: 'repo-1', name: 'repo', path: '/repo' }], resources: [] };
-const createRun = (): Run => ({ id: 'r', projectId: 'p', engine: 'claude', symptom: '订单接口超时', createdAt: new Date().toISOString(), status: 'running', events: [], turns: [] });
+const createRun = (): Run => ({ id: 'r', projectId: 'p', engine: 'codeai', symptom: '订单接口超时', createdAt: new Date().toISOString(), status: 'running', events: [], turns: [] });
 
-test('follow-up reconstructs prior conversation, full report and evidence for either engine', async () => {
+test('follow-up reconstructs prior conversation, full report and evidence', async () => {
   const run = createRun();
   const evidenceId = 'bcba9a46-7791-4b25-939b-9c464c0d702b';
   appendEvent(run, { type: 'evidence', evidence: { id: evidenceId, at: run.createdAt, operation: 'database_status', excerpt: 'Threads_connected=100' } });

@@ -1,5 +1,4 @@
 import type express from 'express';
-import type { AgentEngineId } from '../../shared/contracts.js';
 import type { StorageSource } from '../../shared/storage.js';
 import type { DiagnosticAgentPort } from '../agent.js';
 import type { SecretStore } from '../collectors/connection.js';
@@ -26,9 +25,7 @@ export interface RouteDeps {
   runEvents: RunEventBus;
   storage: StorageState;
   rebindDataDir: (dir: string) => void;
-  defaultEngine: AgentEngineId;
   configuredAgent: () => DiagnosticAgentPort | undefined;
   codeaiAgent: () => DiagnosticAgentPort;
-  resolveClaudeCliPath?: () => Promise<string | undefined>;
   features: Required<OpsServerFeatures>;
 }

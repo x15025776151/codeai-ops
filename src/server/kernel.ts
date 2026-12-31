@@ -2,7 +2,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import express from 'express';
-import { resourceInput, type AgentEngineId, type Resource } from '../shared/contracts.js';
+import { resourceInput, type Resource } from '../shared/contracts.js';
 import type { DiagnosticAgentPort } from './agent.js';
 import type { SecretStore } from './connectors.js';
 import { publicResource } from './connectors.js';
@@ -53,8 +53,6 @@ export interface OpsKernel {
 export function createOpsKernel(options: OpsServerHostOptions = {}): OpsKernel {
   const explicitDataDir = options.dataDir || process.env.CODEAI_OPS_HOME;
   let dataDir = explicitDataDir || bootstrapDir();
-  const defaultEngine: AgentEngineId = options.defaultEngine
-    ?? (process.env.CODEAI_OPS_AGENT_ENGINE === 'claude' ? 'claude' : 'codeai');
   const storageState: StorageState = {
     source: explicitDataDir ? 'env' : 'default',
     envLocked: options.lockDataDir ?? !!explicitDataDir,
@@ -112,10 +110,8 @@ export function createOpsKernel(options: OpsServerHostOptions = {}): OpsKernel {
     controllers, activeRuns, projectLock, runEvents,
     storage: storageState,
     rebindDataDir: bindDataDir,
-    defaultEngine,
     configuredAgent: () => configuredAgent,
     codeaiAgent: () => (sharedCodeaiAgent ??= new CodeAIDiagnosticAgent(path.join(dataDir, 'agent-runtime'), modelConfig)),
-    resolveClaudeCliPath: options.resolveClaudeCliPath,
     features,
   };
 

@@ -117,7 +117,7 @@ test('import returns 409 while a diagnostic is running and accepts remapped repo
   const projects = await request<Project[]>('GET', '/api/v1/projects');
   const project = projects.data[0];
   holdAgent = true;
-  const created = await request<Run>('POST', '/api/v1/runs', { projectId: project.id, symptom: '诊断', modelConsent: true, engine: 'claude' });
+  const created = await request<Run>('POST', '/api/v1/runs', { projectId: project.id, symptom: '诊断', modelConsent: true });
   assert.equal(created.status, 202);
 
   const bundle: EnvBundle = {

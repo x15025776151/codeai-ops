@@ -16,7 +16,7 @@ const report: Report = {
   ],
 };
 const run: Run = {
-  id: 'r', projectId: 'p', symptom: '订单接口超时', engine: 'claude', mode: 'incident', createdAt: at, status: 'completed',
+  id: 'r', projectId: 'p', symptom: '订单接口超时', engine: 'codeai', mode: 'incident', createdAt: at, status: 'completed',
   events: [{
     seq: 1, at, type: 'evidence',
     evidence: { id: '11111111-1111-4111-8111-111111111111', operation: 'database_status', at, excerpt: 'Threads_connected=100' },

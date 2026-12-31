@@ -1,7 +1,7 @@
 import { FolderGit2, Plus, Search, Server, Settings2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { AgentEngineId, Run } from '../../shared/contracts.js';
+import type { Run } from '../../shared/contracts.js';
 import { formatResourceEndpoint, renderResourceIcon } from '../resourceKinds.js';
 import { filterSessions, paginateSessions, type SessionModeFilter, type SessionStatusFilter } from '../sessionFilter.js';
 import { useOpsHost } from '../host.js';
@@ -121,27 +121,6 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
           <FolderGit2 size={12} />
           {t('ops.context.manageRepositories')}
         </button>
-
-        <label className="mt-4 block text-[10px] text-slate-500 dark:text-slate-400" htmlFor="engine">
-          {t(`ops.context.engine${variant}`)}
-        </label>
-        <select
-          id="engine"
-          className={`${input} mt-1.5`}
-          disabled={!!ops.run}
-          value={ops.engine}
-          onChange={event => ops.setEngine(event.target.value as AgentEngineId)}
-        >
-          <option value="claude">{t('ops.context.engineClaude')}</option>
-          <option value="codeai">{t('ops.context.engineCodeai')}</option>
-        </select>
-        <p className={`${hint} mt-1.5`}>
-          {ops.run
-            ? t('ops.context.engineBound', { noun: t(`ops.context.engineBoundNoun${variant}`) })
-            : ops.engine === 'codeai'
-              ? t('ops.context.engineCodeaiHint')
-              : t('ops.context.engineDefault', { engine: ops.engineDefault === 'codeai' ? t('ops.context.engineCodeai') : t('ops.context.engineClaude') })}
-        </p>
 
         <label className="mt-4 block text-[10px] text-slate-500 dark:text-slate-400" htmlFor="model-config">
           {t(`ops.context.model${variant}`)}
