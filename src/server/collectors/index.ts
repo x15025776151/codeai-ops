@@ -11,12 +11,14 @@ import { dockerCollector } from './docker.js';
 import { grafanaCollector } from './grafana.js';
 import { nginxCollector } from './nginx.js';
 import { skywalkingCollector } from './skywalking.js';
+import { prometheusCollector } from './prometheus.js';
+import { kafkaCollector } from './kafka.js';
 import { httpCollector } from './http.js';
 import { resolveByIdOrName } from './resolve.js';
 import type { Collector } from './types.js';
 
 /** 已注册的只读采集器：新增诊断源只需实现 Collector 并加入此表。 */
-export const COLLECTORS: readonly Collector[] = [repoCollector, sshCollector, sqlCollector, redisCollector, runtimeCollector, kubernetesCollector, dockerCollector, httpCollector, grafanaCollector, nginxCollector, skywalkingCollector];
+export const COLLECTORS: readonly Collector[] = [repoCollector, sshCollector, sqlCollector, redisCollector, runtimeCollector, kubernetesCollector, dockerCollector, httpCollector, grafanaCollector, nginxCollector, skywalkingCollector, prometheusCollector, kafkaCollector];
 const REMOTE_COLLECTORS = COLLECTORS.filter(collector => collector.id !== 'repo');
 
 export function isRepoOperation(operation: ToolInput['operation']): boolean {

@@ -14,8 +14,10 @@ import { DockerResourceFields } from './DockerResourceFields.js';
 import { DuplicateResourcePanel } from './DuplicateResourcePanel.js';
 import { GrafanaResourceFields } from './GrafanaResourceFields.js';
 import { HttpResourceFields } from './HttpResourceFields.js';
+import { KafkaResourceFields } from './KafkaResourceFields.js';
 import { KubernetesResourceFields } from './KubernetesResourceFields.js';
 import { NginxResourceFields } from './NginxResourceFields.js';
+import { PrometheusResourceFields } from './PrometheusResourceFields.js';
 import { RedisResourceFields } from './RedisResourceFields.js';
 import { SkywalkingResourceFields } from './SkywalkingResourceFields.js';
 import { SqlRuntimeResourceFields } from './SqlRuntimeResourceFields.js';
@@ -30,7 +32,7 @@ const VALIDATION_KEYS: Record<ResourceValidationKey, string> = {
   'fingerprint-done': 'ops.environments.fetchFingerprintDone',
 };
 
-const URL_BASED_KINDS = new Set(['http', 'grafana', 'skywalking']);
+const URL_BASED_KINDS = new Set(['http', 'grafana', 'skywalking', 'prometheus']);
 
 export function EnvironmentsPage({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
@@ -57,6 +59,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
           const selectedGroup = normalizeEnvironmentName(form.resourceGroup);
           const dockerSocket = form.resourceKind === 'docker' && form.resourceDockerTransport === 'socket';
           const redisCluster = form.resourceKind === 'redis' && form.resourceRedisMode === 'cluster';
+          const isKafka = form.resourceKind === 'kafka';
           const isUrlKind = URL_BASED_KINDS.has(form.resourceKind);
           return (
             <article key={item.id} className={`${card} min-w-0 p-4`}>
@@ -278,9 +281,9 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       <p className={`${hint} mt-1`}>{t('ops.environments.environmentHelp')}</p>
                     </div>
 
-                    <input aria-label={t('ops.environments.name')} className={`${input} ${dockerSocket ? 'md:col-span-2' : ''}`} placeholder={t('ops.environments.name')} value={form.resourceName} onChange={event => form.setResourceName(event.target.value)} required />
-                    {!dockerSocket && !redisCluster && !isUrlKind && <input aria-label={t('ops.environments.host')} className={input} placeholder={t('ops.environments.host')} value={form.resourceHost} onChange={event => form.setResourceHost(event.target.value)} required />}
-                    {!dockerSocket && !isUrlKind && (
+                    <input aria-label={t('ops.environments.name')} className={`${input} ${dockerSocket || isKafka ? 'md:col-span-2' : ''}`} placeholder={t('ops.environments.name')} value={form.resourceName} onChange={event => form.setResourceName(event.target.value)} required />
+                    {!dockerSocket && !redisCluster && !isUrlKind && !isKafka && <input aria-label={t('ops.environments.host')} className={input} placeholder={t('ops.environments.host')} value={form.resourceHost} onChange={event => form.setResourceHost(event.target.value)} required />}
+                    {!dockerSocket && !isUrlKind && !isKafka && (
                       <div className={`grid gap-2.5 ${form.resourceKind === 'docker' || redisCluster ? '' : 'grid-cols-[92px_minmax(0,1fr)]'}`}>
                         {!redisCluster && <input aria-label={t('ops.environments.port')} className={input} type="number" min="1" max="65535" value={form.resourcePort} onChange={event => form.setResourcePort(Number(event.target.value))} required />}
                         {form.resourceKind !== 'kubernetes' && form.resourceKind !== 'docker' && (
@@ -303,7 +306,7 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                       </div>
                     )}
 
-                    {(form.resourceKind !== 'runtime' || form.resourceAuth !== 'none') && form.resourceKind !== 'docker' && !isUrlKind && (
+                    {(form.resourceKind !== 'runtime' || form.resourceAuth !== 'none') && form.resourceKind !== 'docker' && !isUrlKind && !isKafka && (
                       <input
                         aria-label={t('ops.environments.secret')}
                         autoComplete="new-password"
@@ -323,6 +326,8 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                     {form.resourceKind === 'grafana' && <GrafanaResourceFields form={form} />}
                     {form.resourceKind === 'nginx' && <NginxResourceFields form={form} busy={ops.busy} />}
                     {form.resourceKind === 'skywalking' && <SkywalkingResourceFields form={form} />}
+                    {form.resourceKind === 'prometheus' && <PrometheusResourceFields form={form} />}
+                    {form.resourceKind === 'kafka' && <KafkaResourceFields form={form} project={item} selectedGroup={selectedGroup} />}
                     {(form.resourceKind === 'mysql' || form.resourceKind === 'postgresql' || form.resourceKind === 'redis' || form.resourceKind === 'runtime') && (
                       <SqlRuntimeResourceFields form={form} project={item} selectedGroup={selectedGroup} />
                     )}

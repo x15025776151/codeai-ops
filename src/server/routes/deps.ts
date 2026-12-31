@@ -6,6 +6,7 @@ import type { OpsModelConfigPort, OpsServerFeatures } from '../host.js';
 import type { createProjectLock } from '../projectLock.js';
 import type { RunEventBus } from '../runEvents.js';
 import type { createStore, PersistScope } from '../store.js';
+import type { ShareStore } from '../shareStore.js';
 import type { TestEnvironmentService } from '../testEnvironment.js';
 
 export type StorageState = { source: StorageSource; envLocked: boolean };
@@ -27,5 +28,6 @@ export interface RouteDeps {
   rebindDataDir: (dir: string) => void;
   configuredAgent: () => DiagnosticAgentPort | undefined;
   codeaiAgent: () => DiagnosticAgentPort;
+  shareStore: () => ShareStore;
   features: Required<OpsServerFeatures>;
 }

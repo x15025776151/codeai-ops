@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-export type Section = 'diagnosis' | 'repositories' | 'environments' | 'transfer' | 'storage';
+export type Section = 'diagnosis' | 'topology' | 'repositories' | 'environments' | 'transfer' | 'storage';
 
 /** 页面导航状态：当前 section 与模型设置浮层的显隐。 */
 export function useNavigation() {

@@ -1,6 +1,6 @@
 import type { DiagnosticEvent, EvidenceOperation } from '../shared/contracts.js';
 
-export type TraceCategory = 'repo' | 'host' | 'database' | 'redis' | 'runtime' | 'k8s' | 'docker' | 'http' | 'nginx' | 'grafana' | 'skywalking' | 'other';
+export type TraceCategory = 'repo' | 'host' | 'database' | 'redis' | 'runtime' | 'k8s' | 'docker' | 'http' | 'nginx' | 'grafana' | 'skywalking' | 'prometheus' | 'kafka' | 'other';
 export type TraceStatus = 'running' | 'done' | 'error' | 'interrupted';
 
 export const OPERATION_META: Record<EvidenceOperation, { label: string; category: TraceCategory; short: string }> = {
@@ -49,6 +49,14 @@ export const OPERATION_META: Record<EvidenceOperation, { label: string; category
   skywalking_metrics: { label: '查询 SkyWalking 指标', category: 'skywalking', short: 'SWKM' },
   skywalking_traces: { label: '查询 SkyWalking 链路', category: 'skywalking', short: 'SWKT' },
   skywalking_trace: { label: '读取 SkyWalking 链路详情', category: 'skywalking', short: 'SWKD' },
+  skywalking_topology: { label: '查询 SkyWalking 服务拓扑', category: 'skywalking', short: 'TOPO' },
+  prometheus_status: { label: '读取 Prometheus 告警与目标', category: 'prometheus', short: 'PROM' },
+  prometheus_metrics: { label: '发现 Prometheus 指标与标签', category: 'prometheus', short: 'PROM' },
+  prometheus_query: { label: '执行 PromQL 只读查询', category: 'prometheus', short: 'PROM' },
+  kafka_status: { label: '读取 Kafka 集群与消费组概览', category: 'kafka', short: 'KFK' },
+  kafka_topic: { label: '读取 Kafka Topic 分区与配置', category: 'kafka', short: 'KFK' },
+  kafka_consumer_group: { label: '查询 Kafka 消费组 Lag', category: 'kafka', short: 'KFK' },
+  kafka_peek: { label: '抽样预览 Kafka 消息', category: 'kafka', short: 'PEEK' },
 };
 
 export function operationMeta(operation: string) {

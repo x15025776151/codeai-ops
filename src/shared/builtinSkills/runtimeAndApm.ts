@@ -76,7 +76,7 @@ Draft the Go code fix (context cancellation/timeout, closing channels/readers/ti
     id: 'builtin-apm-latency-tracing',
     name: 'apm-latency-tracing',
     description: '接口 p99/p95 延迟飙升、SLO 告警、监控指标异常、错误率升高、微服务链路变慢、慢调用追踪 / latency spike, Grafana metrics or SkyWalking tracing',
-    operations: ['grafana_status', 'grafana_read', 'grafana_query', 'skywalking_status', 'skywalking_metrics', 'skywalking_traces', 'skywalking_trace', 'log_tail', 'host_read', 'repo_search', 'repo_read'],
+    operations: ['grafana_status', 'grafana_read', 'grafana_query', 'skywalking_status', 'skywalking_topology', 'skywalking_metrics', 'skywalking_traces', 'skywalking_trace', 'log_tail', 'host_read', 'repo_search', 'repo_read'],
     modes: RUNTIME_APM_MODES,
     resources: [{ kind: 'grafana' }, { kind: 'skywalking' }],
     content: `## Goal
@@ -87,7 +87,7 @@ Quantify an endpoint latency spike, error-rate increase, or SLO breach from obse
    - Call \`grafana_status\` to list dashboards, then \`grafana_read\` on the relevant dashboard to inspect panel IDs, queries, and \`hasVariables\`.
    - Call \`grafana_query\` reusing \`dashboardUid\` + \`panelId\` for panels with \`hasVariables: false\` (only use \`datasourceUid\` + \`expr\` when the panel has template variables and \`allowedDatasources\` permits custom queries). Pass either relative (\`offsetMinutes\` + \`timeRangeMinutes\`) or absolute (\`from\` + \`to\`) time range, never both.
 2. If a SkyWalking resource is configured:
-   - Call \`skywalking_status\` to obtain service \`id\` and \`name\`.
+   - Call \`skywalking_status\` to obtain service \`id\` and \`name\`, and \`skywalking_topology\` to inspect upstream/downstream service dependencies and degraded call edges.
    - Call \`skywalking_metrics\` for relevant service/endpoint metrics (e.g. \`service_resp_time\`, \`service_sla\`, \`service_cpm\`; empty series means the OAP has no data for that metric).
    - Call \`skywalking_traces\` with \`serviceId\` for the incident window to locate slow or errored traces, then \`skywalking_trace\` on the representative \`traceId\` to inspect span durations, peers, and error tags.
 3. For any result table returned by \`grafana_query\` or \`skywalking_metrics\`, use \`analyze\` (filter/aggregate/compare against a baseline window) or \`evidence_read\` to page rows instead of repeating identical queries.
@@ -98,5 +98,49 @@ Report concrete numbers (e.g. p99 latency value vs SLO threshold, baseline vs sp
 
 ## Remediation Draft
 Draft targeted mitigations (optimize slow span/downstream call, add caching/timeout/circuit breaker, scale bottleneck service) with impact, verification (re-query Grafana/SkyWalking p99 and error rate), and rollback. Drafts only.`,
+  },
+  {
+    id: 'builtin-prometheus-metrics-alerts',
+    name: 'prometheus-metrics-alerts',
+    description: 'Prometheus 告警触发、抓取目标异常、PromQL 指标趋势、错误率与延迟分位排查 / Prometheus alerts, scrape targets and PromQL diagnostics',
+    operations: ['prometheus_status', 'prometheus_metrics', 'prometheus_query', 'log_tail', 'host_read', 'repo_search', 'repo_read'],
+    modes: RUNTIME_APM_MODES,
+    resources: [{ kind: 'prometheus' }],
+    content: `## Goal
+Investigate firing Prometheus alerts, down scrape targets, or metric regressions using bounded PromQL queries and correlate the anomaly window with logs and source code.
+
+## Workflow
+1. Call \`prometheus_status\` first to inspect active firing/pending alerts and down scrape targets grouped by job.
+2. When metric names or label values are uncertain, call \`prometheus_metrics\` with \`match\` (regex/prefix or \`{selector}\`) or \`labelName\` before writing PromQL.
+3. Call \`prometheus_query\` with bounded aggregating PromQL (\`rate\`, \`sum by\`, \`histogram_quantile\`, \`topk\`); use range queries for trend comparison (incident vs baseline window via \`offsetMinutes\` + \`timeRangeMinutes\`) and \`instant: true\` for point-in-time rankings. Use \`analyze\` or \`evidence_read\` on returned result tables instead of repeating queries.
+4. Correlate the exact spike timestamp and implicated job/instance/handler with application logs (\`log_tail\` / \`host_read\` \`grep_log <path> <pattern>\`) and code (\`repo_search\` / \`repo_read\`).
+
+## Synthesize Findings
+State the firing alert/metric values, baseline vs incident delta, affected job/instance, and root cause corroborated by logs or code.
+
+## Remediation Draft
+Draft concrete remediation steps (fix hot handler/scrape failure, adjust resource limits or alert thresholds only when justified) with impact, verification via PromQL, and rollback. Drafts only.`,
+  },
+  {
+    id: 'builtin-kafka-lag-and-poison-pill',
+    name: 'kafka-lag-and-poison-pill',
+    description: 'Kafka 消费积压、Consumer Lag 暴涨、Rebalance 卡顿、分区 ISR 异常、毒丸消息与消息格式错误排查 / Kafka lag, ISR and poison-pill message diagnostics',
+    operations: ['kafka_status', 'kafka_topic', 'kafka_consumer_group', 'kafka_peek', 'log_tail', 'host_read', 'repo_search', 'repo_read'],
+    modes: RUNTIME_APM_MODES,
+    resources: [{ kind: 'kafka' }],
+    content: `## Goal
+Diagnose Kafka consumer lag, rebalance storms, under-replicated/offline partitions, or poison-pill message failures without committing offsets or disturbing production consumers.
+
+## Workflow
+1. Call \`kafka_status\` to list brokers, topics, and consumer group states (spot \`Empty\`, \`Dead\`, or stuck \`PreparingRebalance\` groups).
+2. In parallel, call \`kafka_consumer_group\` on the affected \`groupId\` (check per-partition lag skew and \`committedOffset\`) and \`kafka_topic\` on the implicated \`topic\` (check leader, replicas, ISR, under-replicated/offline partitions, and retention/message-size configs). Use \`analyze\` or \`evidence_read\` on large partition tables.
+3. If lag is stuck on a specific partition or logs show deserialization/handler errors, call \`kafka_peek\` with \`topic\`, \`partition\`, and \`kafkaOffset\` set to the stuck \`committedOffset\` (or omit \`kafkaOffset\` to inspect the latest messages; read-only, never commits offsets) to verify payload schema, headers, or poison-pill content.
+4. Correlate with consumer error logs (\`log_tail\` / \`host_read\` \`grep_log <path> <pattern>\`) and consumer/producer code (\`repo_search\` / \`repo_read\`).
+
+## Synthesize Findings
+Report exact group state, total and per-partition lag, any under-replicated/offline partitions, and (when peeked) the offending offset/payload defect tied to consumer code.
+
+## Remediation Draft
+Draft concrete mitigations (handle/skip poison-pill via DLQ, fix deserialization/consumer throughput bottleneck, tune \`max.poll.interval.ms\`/concurrency, restore broker/ISR) with impact, verification (re-check \`kafka_consumer_group\` lag decay), and rollback. Drafts only.`,
   },
 ];

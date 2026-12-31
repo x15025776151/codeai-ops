@@ -12,6 +12,7 @@ import { createProjectLock, LockConflictError } from './projectLock.js';
 import { CodeAIDiagnosticAgent } from './codeaiAgent.js';
 import { RunEventBus } from './runEvents.js';
 import { createStore, type PersistScope } from './store.js';
+import { createShareStore } from './shareStore.js';
 import { bootstrapDir, resolveDataDir } from './storage.js';
 import { TestEnvironmentService } from './testEnvironment.js';
 import { ModelConfigService } from './modelConfig.js';
@@ -27,10 +28,13 @@ import { registerProjectSkillRoutes } from './routes/projectSkills.js';
 import { registerDataCatalogRoutes } from './routes/dataCatalog.js';
 import { registerSkillDraftRoutes } from './routes/skillDraft.js';
 import { registerRunRoutes } from './routes/runs.js';
+import { registerShareRoutes } from './routes/shares.js';
 import { registerSystemRoutes } from './routes/system.js';
+import { registerTopologyRoutes } from './routes/topology.js';
 
 export interface OpsKernel {
   router: express.Router;
+  publicRouter: express.Router;
   store: ReturnType<typeof createStore>;
   projects: ReturnType<typeof createStore>['projects'];
   runs: ReturnType<typeof createStore>['runs'];
@@ -62,6 +66,7 @@ export function createOpsKernel(options: OpsServerHostOptions = {}): OpsKernel {
     storageRoutes: options.features?.storageRoutes ?? !options.lockDataDir,
     directoryBrowserRoute: options.features?.directoryBrowserRoute ?? true,
     labRoutes: options.features?.labRoutes ?? (process.env.CODEAI_OPS_ENABLE_LAB === '1'),
+    shareRoutes: options.features?.shareRoutes ?? true,
   };
 
   let secrets: SecretStore = options.secrets ?? createSecrets(dataDir);
@@ -79,6 +84,7 @@ export function createOpsKernel(options: OpsServerHostOptions = {}): OpsKernel {
   let modelConfig: OpsModelConfigPort = options.modelConfig ?? new ModelConfigService(dataDir, secretsRef);
 
   const store = createStore({ getDataDir: () => dataDir, isTestProject: id => environment.isTestProject(id) });
+  const shareStore = createShareStore(() => dataDir);
   const { projects, runs } = store;
   const persist = store.persist;
 
@@ -100,6 +106,7 @@ export function createOpsKernel(options: OpsServerHostOptions = {}): OpsKernel {
   );
 
   const router = express.Router();
+  const publicRouter = express.Router();
   router.use(express.json({ limit: '2mb' }));
 
   const deps: RouteDeps = {
@@ -109,9 +116,10 @@ export function createOpsKernel(options: OpsServerHostOptions = {}): OpsKernel {
     modelConfig: () => modelConfig,
     controllers, activeRuns, projectLock, runEvents,
     storage: storageState,
-    rebindDataDir: bindDataDir,
+    rebindDataDir: dir => { bindDataDir(dir); void shareStore.restore(); },
     configuredAgent: () => configuredAgent,
     codeaiAgent: () => (sharedCodeaiAgent ??= new CodeAIDiagnosticAgent(path.join(dataDir, 'agent-runtime'), modelConfig)),
+    shareStore: () => shareStore,
     features,
   };
 
@@ -121,6 +129,8 @@ export function createOpsKernel(options: OpsServerHostOptions = {}): OpsKernel {
   registerProjectSkillRoutes(deps);
   registerDataCatalogRoutes(deps);
   registerSkillDraftRoutes(deps);
+  registerTopologyRoutes(deps);
+  if (features.shareRoutes) registerShareRoutes(deps, publicRouter);
   if (features.labRoutes) registerLabRoutes(deps);
   registerRunRoutes(deps);
 
@@ -147,6 +157,7 @@ export function createOpsKernel(options: OpsServerHostOptions = {}): OpsKernel {
     }
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
     await store.restore();
+    await shareStore.restore();
     await migrateDockerViaResources(projects.values(), secretsRef, persist);
     await environment.restore();
   }
@@ -177,7 +188,7 @@ export function createOpsKernel(options: OpsServerHostOptions = {}): OpsKernel {
   }
 
   return {
-    router, store, projects, runs, secrets: secretsRef, projectLock, persist,
+    router, publicRouter, store, projects, runs, secrets: secretsRef, projectLock, persist,
     dataDir: () => dataDir,
     runningCount: () => controllers.size,
     flush: store.flush,

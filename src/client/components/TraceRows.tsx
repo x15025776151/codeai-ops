@@ -17,6 +17,8 @@ export const CATEGORY_STYLE: Record<TraceCategory, string> = {
   nginx: 'border-lime-200 text-lime-600 dark:border-lime-500/30 dark:text-lime-400',
   grafana: 'border-orange-200 text-orange-600 dark:border-orange-500/30 dark:text-orange-400',
   skywalking: 'border-indigo-200 text-indigo-600 dark:border-indigo-500/30 dark:text-indigo-400',
+  prometheus: 'border-red-200 text-red-600 dark:border-red-500/30 dark:text-red-400',
+  kafka: 'border-fuchsia-200 text-fuchsia-600 dark:border-fuchsia-500/30 dark:text-fuchsia-400',
   other: 'border-slate-200 text-slate-500 dark:border-slate-700/50 dark:text-slate-400',
 };
 
@@ -32,6 +34,8 @@ export const CATEGORY_KEYS: Record<TraceCategory, string> = {
   nginx: 'categoryNginx',
   grafana: 'categoryGrafana',
   skywalking: 'categorySkywalking',
+  prometheus: 'categoryPrometheus',
+  kafka: 'categoryKafka',
   other: 'categoryOther',
 };
 
@@ -81,6 +85,14 @@ export const OPERATION_KEYS: Record<EvidenceOperation, string> = {
   skywalking_metrics: 'opSkywalkingMetrics',
   skywalking_traces: 'opSkywalkingTraces',
   skywalking_trace: 'opSkywalkingTrace',
+  skywalking_topology: 'opSkywalkingTopology',
+  prometheus_status: 'opPrometheusStatus',
+  prometheus_metrics: 'opPrometheusMetrics',
+  prometheus_query: 'opPrometheusQuery',
+  kafka_status: 'opKafkaStatus',
+  kafka_topic: 'opKafkaTopic',
+  kafka_consumer_group: 'opKafkaConsumerGroup',
+  kafka_peek: 'opKafkaPeek',
 };
 
 export const ROW = 'flex min-h-[34px] items-center gap-2.5 border-b border-slate-100 px-2.5 py-1.5 text-[11px] last:border-b-0 dark:border-slate-700/40';

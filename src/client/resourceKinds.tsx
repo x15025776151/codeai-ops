@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Activity, BarChart3, Box, CircleDot, Database, Globe, Network, Server, Share2, TerminalSquare } from 'lucide-react';
+import { Activity, BarChart3, Box, CircleDot, Database, Flame, Globe, Layers, Network, Server, Share2, TerminalSquare } from 'lucide-react';
 import type { Resource } from '../shared/contracts.js';
 
 type ResourceOf<K extends Resource['kind']> = Extract<Resource, { kind: K }>;
@@ -100,6 +100,20 @@ export const RESOURCE_KIND_UI: { [K in Resource['kind']]: ResourceKindUiSpec<K> 
     badgeClass: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400',
     icon: () => <Share2 size={13} />,
     formatEndpoint: resource => resource.baseUrl,
+  },
+  prometheus: {
+    labelKey: 'ops.environments.kindPrometheus',
+    badgeLabel: 'PROMETHEUS',
+    badgeClass: 'bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400',
+    icon: () => <Flame size={13} />,
+    formatEndpoint: resource => resource.baseUrl,
+  },
+  kafka: {
+    labelKey: 'ops.environments.kindKafka',
+    badgeLabel: 'KAFKA',
+    badgeClass: 'bg-fuchsia-50 text-fuchsia-600 dark:bg-fuchsia-500/10 dark:text-fuchsia-400',
+    icon: () => <Layers size={13} />,
+    formatEndpoint: resource => `${resource.brokers[0].host}:${resource.brokers[0].port}${resource.brokers.length > 1 ? ` +${resource.brokers.length - 1}` : ''}`,
   },
 };
 

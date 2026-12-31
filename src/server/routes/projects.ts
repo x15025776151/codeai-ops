@@ -26,6 +26,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
     const project = projects.get(req.params.id);
     if (!project || deps.environment().isTestProject(project.id)) { res.status(404).json({ error: 'Project not found' }); return; }
     await deleteProjectRecord(serviceDeps, project);
+    await deps.shareStore().revokeByProject(project.id).catch(() => undefined);
     res.status(204).end();
   });
   app.post('/v1/projects/:id/repositories', async (req, res) => {

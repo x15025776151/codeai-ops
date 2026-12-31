@@ -5,11 +5,29 @@ import { RUN_MODES, jsonSchemaOf, type Report, type RunMode } from './reportCont
 import { sqlChunkedSpecSchema } from './sqlChunked.js';
 import type { ProjectDataCatalog } from './dataCatalog.js';
 import type { InjectedMemoryRef, MemoryPolicy, ProjectMemory, RunMemoryExtractionSummary } from './memory.js';
+import {
+  DEFAULT_ENVIRONMENT,
+  HTTP_HEADER_NAME_REGEX,
+  environmentName,
+  host,
+  httpBaseUrl,
+  httpHeadersSchema,
+  name,
+  normalizeEnvironmentName,
+  port,
+} from './schemaPrimitives.js';
+import { prometheusResourceInput } from './prometheus.js';
+import { kafkaResourceInput } from './kafka.js';
 
 export * from './sqlChunked.js';
 export * from './dataCatalog.js';
 export * from './memory.js';
 export * from './memoryFreshness.js';
+export * from './prometheus.js';
+export * from './kafka.js';
+export * from './topology.js';
+export * from './share.js';
+export { DEFAULT_ENVIRONMENT, HTTP_HEADER_NAME_REGEX, environmentName, httpBaseUrl, normalizeEnvironmentName };
 
 export {
   CHANGE_DRAFT_KINDS,
@@ -28,17 +46,10 @@ export {
   type RunMode,
 } from './reportContract.js';
 
-const name = z.string().trim().min(1).max(120);
-const host = z.string().regex(/^[a-zA-Z0-9._:-]{1,253}$/);
-const port = z.number().int().min(1).max(65535);
 const logEntry = z.string().max(1024)
   .regex(/^\/[a-zA-Z0-9_./*?-]+$/)
   .refine(path => !path.split('/').includes('..'));
 const commitId = z.string().trim().regex(/^[0-9a-fA-F]{7,40}$/, '生产 commit 必须是 7–40 位十六进制 SHA');
-export const DEFAULT_ENVIRONMENT = 'default';
-/** 资源组名大小写不敏感：统一去空白并转小写后再存储与比较。 */
-export const normalizeEnvironmentName = (value: string) => value.trim().toLowerCase();
-export const environmentName = z.string().trim().min(1).max(40).transform(normalizeEnvironmentName);
 export const repositoryInput = z.object({
   name, path: z.string().min(1).max(4096), description: z.string().trim().max(500).optional(), productionCommits: z.record(environmentName, commitId).optional(),
 }).strict();
@@ -134,21 +145,6 @@ const runtimeSchema = <P extends RuntimeProviderId>(provider: P, defaultBasePath
 }).strict();
 export const HTTP_METHODS = ['GET', 'POST'] as const;
 export type HttpMethod = typeof HTTP_METHODS[number];
-/** 统一 HTTP(S) 基础地址校验：只允许 http/https 协议，且禁止在 URL 中内嵌凭据。 */
-export const httpBaseUrl = (label: string, maxLength = 2000) => z.string().trim().url().max(maxLength)
-  .refine(value => /^https?:\/\//i.test(value), `${label}必须是 http 或 https`)
-  .refine(value => { try { const url = new URL(value); return !url.username && !url.password; } catch { return false; } }, `${label}不能包含凭据`);
-/** RFC 7230 头字段名（token）允许的字符，前后端共用同一规则。 */
-export const HTTP_HEADER_NAME_REGEX = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
-const httpHeadersSchema = z.record(z.string(), z.string().max(1000))
-  .superRefine((headers, ctx) => {
-    for (const key of Object.keys(headers)) {
-      if (!HTTP_HEADER_NAME_REGEX.test(key)) {
-        ctx.addIssue({ code: 'custom', path: [key], message: `请求头名称 ${key} 不合法（只能包含字母、数字及常见头字段符号）` });
-        return;
-      }
-    }
-  });
 const httpPathPattern = z.string().trim().min(1).max(500)
   .refine(value => value.startsWith('/'), '接口路径必须以 / 开头')
   .refine(value => !/[?#\s\\]/.test(value), '接口路径不能包含 ?、#、空白或反斜杠')
@@ -229,6 +225,8 @@ export const resourceInput = z.union([
   grafanaResourceInput,
   nginxResourceInput,
   skywalkingResourceInput,
+  prometheusResourceInput,
+  kafkaResourceInput,
 ]);
 export const resourceRequest = z.object({ config: resourceInput, secret: z.string().min(1).max(8192).optional() }).strict();
 export const resourceValidationRequest = z.object({ config: resourceInput, secret: z.string().max(8192).optional(), resourceId: z.uuid().optional() }).strict();
@@ -245,7 +243,7 @@ export const runFollowupInput = z.object({
   retryTurnId: z.string().trim().min(1).max(120).optional(),
 }).strict().refine(value => value.message !== undefined || value.retryTurnId !== undefined, { message: 'Enter a follow-up message' });
 export const REDIS_READ_COMMANDS = ['SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'GET', 'MGET', 'GETRANGE', 'TYPE', 'TTL', 'PTTL', 'STRLEN', 'EXISTS', 'HGET', 'HMGET', 'HLEN', 'LLEN', 'LRANGE', 'SCARD', 'SISMEMBER', 'ZCARD', 'ZSCORE', 'ZRANGE', 'XLEN', 'XRANGE', 'SLOWLOG', 'DBSIZE', 'MEMORY'] as const;
-export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_files', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'sql_chunked_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'docker_status', 'docker_read', 'http_doc', 'http_call', 'grafana_status', 'grafana_read', 'grafana_query', 'nginx_status', 'nginx_read', 'skywalking_status', 'skywalking_metrics', 'skywalking_traces', 'skywalking_trace', 'evidence_read', 'skill_read', 'data_catalog_read', 'memory_read'] as const;
+export const TOOL_OPERATIONS = ['inventory', 'repo_list', 'repo_files', 'repo_search', 'repo_read', 'repo_diff', 'repo_log', 'repo_show', 'repo_blame', 'host_status', 'log_tail', 'journal_tail', 'host_read', 'database_status', 'database_read', 'sql_query', 'sql_chunked_query', 'redis_status', 'redis_read', 'runtime_status', 'runtime_read', 'k8s_status', 'k8s_read', 'docker_status', 'docker_read', 'http_doc', 'http_call', 'grafana_status', 'grafana_read', 'grafana_query', 'nginx_status', 'nginx_read', 'skywalking_status', 'skywalking_metrics', 'skywalking_traces', 'skywalking_trace', 'skywalking_topology', 'prometheus_status', 'prometheus_metrics', 'prometheus_query', 'kafka_status', 'kafka_topic', 'kafka_consumer_group', 'kafka_peek', 'evidence_read', 'skill_read', 'data_catalog_read', 'memory_read'] as const;
 /** 已下线的历史仓库操作：仅保留在证据枚举中以兼容旧 state.json 回放，不可作为模型工具调用。 */
 export const LEGACY_EVIDENCE_OPERATIONS = ['repo_symbols', 'repo_trace', 'repo_architecture'] as const;
 /** 证据可来自 collect 的任一操作、宿主侧分析/脚本工具或已下线历史操作（非 collect 操作不进入 toolInput 校验）。 */
@@ -327,6 +325,18 @@ export const toolInput = z.object({
   endpointName: z.string().trim().min(1).max(300).describe('For skywalking_metrics: optional endpoint name (mutually exclusive with instanceName)').optional(),
   metricName: z.string().trim().min(1).max(120).describe('For skywalking_metrics: OAP metric name such as service_resp_time').optional(),
   traceId: z.string().trim().min(1).max(120).describe('For skywalking_trace: trace id from skywalking_traces').optional(),
+  // prometheus
+  instant: z.boolean().describe('For prometheus_query: run instant query (/api/v1/query) instead of range query (/api/v1/query_range)').optional(),
+  stepSeconds: z.number().int().min(1).max(86_400).describe('For prometheus_query range query: sampling step in seconds (clamped by host to <= 200 points/series)').optional(),
+  match: z.string().trim().min(1).max(512).describe('For prometheus_metrics: metric name regex/substring filter or series selector like {job="api"}').optional(),
+  labelName: z.string().trim().regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/).max(120).describe('For prometheus_metrics: label name to list values for').optional(),
+  // kafka
+  topic: z.string().trim().min(1).max(249).describe('For kafka_topic / kafka_peek: Kafka topic name from kafka_status').optional(),
+  groupId: z.string().trim().min(1).max(255).describe('For kafka_consumer_group: Kafka consumer group id from kafka_status').optional(),
+  partition: z.number().int().min(0).max(100_000).describe('For kafka_peek: target partition index (defaults to first non-empty partition)').optional(),
+  kafkaOffset: z.string().trim().regex(/^\d{1,20}$/).describe('For kafka_peek: starting non-negative offset string; omit to peek the latest messages').optional(),
+  limit: z.number().int().min(1).max(20).describe('For kafka_peek: max messages to sample (1-20, default 5)').optional(),
+  includeInternal: z.boolean().describe('For kafka_status: include internal topics starting with __ (default false)').optional(),
   // host-local tools
   evidenceId: z.string().trim().min(1).max(120).describe('For evidence_read: evidence id returned by a previous collect or analyze call').optional(),
   offset: z.number().int().min(0).max(1_000_000).describe('For evidence_read: row offset (default 0); page size is 200').optional(),

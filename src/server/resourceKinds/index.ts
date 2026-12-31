@@ -3,9 +3,11 @@ import type { SecretStore } from '../collectors/connection.js';
 import { dockerKind } from './docker.js';
 import { grafanaKind } from './grafana.js';
 import { httpKind } from './http.js';
+import { kafkaKind } from './kafka.js';
 import { nginxKind } from './nginx.js';
 import { kubernetesKind } from './kubernetes.js';
 import { postgresqlKind, mysqlKind } from './sql.js';
+import { prometheusKind } from './prometheus.js';
 import { redisKind } from './redis.js';
 import { runtimeKind } from './runtime.js';
 import { skywalkingKind } from './skywalking.js';
@@ -25,6 +27,8 @@ export const RESOURCE_KINDS: { [K in Resource['kind']]: ResourceKindModule<K> } 
   grafana: grafanaKind,
   nginx: nginxKind,
   skywalking: skywalkingKind,
+  prometheus: prometheusKind,
+  kafka: kafkaKind,
 };
 
 export function resourceKind<K extends Resource['kind']>(kind: K): ResourceKindModule<K> {

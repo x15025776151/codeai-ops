@@ -110,5 +110,5 @@ test('every resource kind is covered by a lab scenario or explicitly listed as u
   const covered = new Set(Object.values(raw).flatMap(item => item.evidence.map(requirement => requirement.split(':')[0])).filter(source => source !== 'repo'));
   const { RESOURCE_KINDS } = await import('./resourceKinds/index.js');
   const uncovered = Object.keys(RESOURCE_KINDS).filter(kind => !covered.has(kind)).sort();
-  assert.deepEqual(uncovered, ['skywalking'], '新增资源类型必须补场景或显式登记在未覆盖清单');
+  assert.deepEqual(uncovered, ['kafka', 'prometheus', 'skywalking'], '新增资源类型必须补场景或显式登记在未覆盖清单');
 });

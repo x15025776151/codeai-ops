@@ -48,7 +48,7 @@ function extractSubcommands(content: string, operation: string): string[] {
 }
 
 test('builtin skills have unique ids and names, preserve legacy names, and valid field lengths', () => {
-  assert.equal(BUILTIN_SKILLS.length, 14);
+  assert.equal(BUILTIN_SKILLS.length, 16);
   const ids = BUILTIN_SKILLS.map(skill => skill.id);
   const names = BUILTIN_SKILLS.map(skill => skill.name);
   assert.equal(new Set(ids).size, ids.length);

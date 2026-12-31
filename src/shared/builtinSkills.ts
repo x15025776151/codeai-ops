@@ -6,7 +6,7 @@ import type { BuiltinSkill } from './builtinSkills/types.js';
 
 export type { BuiltinSkill, BuiltinSkillResourceMatch } from './builtinSkills/types.js';
 
-/** 内置通用排查手册汇总（覆盖全部 11 类只读资源、常见故障场景与大表数据统计）。 */
+/** 内置通用排查手册汇总（覆盖全部 13 类只读资源、常见故障场景与大表数据统计）。 */
 export const BUILTIN_SKILLS: BuiltinSkill[] = [
   ...APP_AND_DB_SKILLS,
   ...DATA_QUERY_SKILLS,

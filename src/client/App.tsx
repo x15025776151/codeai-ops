@@ -8,14 +8,28 @@ import { DiagnosisWorkspace } from './components/DiagnosisWorkspace.js';
 import { EnvironmentsPage } from './components/EnvironmentsPage.js';
 import { ModelSettingsPage } from './components/ModelSettingsPage.js';
 import { RepositoriesPage } from './components/RepositoriesPage.js';
+import { SharedRunPage } from './components/SharedRunPage.js';
 import { StoragePage } from './components/StoragePage.js';
+import { TopologyPage } from './components/TopologyPage.js';
 import { TransferPage } from './components/TransferPage.js';
 import { WorkspaceHeader } from './components/WorkspaceHeader.js';
 import { readLanguage, setLanguage, type Language } from './i18n.js';
 import { useOpsApp } from './useOpsApp.js';
 import { useTheme } from './useTheme.js';
 
+function matchPublicShareToken(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const match = /^\/share\/([A-Za-z0-9_-]{16,128})\/?$/.exec(window.location.pathname);
+  return match?.[1];
+}
+
 export function App() {
+  const shareToken = matchPublicShareToken();
+  if (shareToken) return <SharedRunPage token={shareToken} />;
+  return <AuthenticatedApp />;
+}
+
+function AuthenticatedApp() {
   const [auth, setAuth] = useState<'checking' | 'required' | 'ok' | 'reauth'>(() => readToken() ? 'checking' : 'required');
 
   useEffect(() => {
@@ -65,15 +79,26 @@ function Workspace() {
     : ops.activeMode === 'incident' ? t('ops.header.incidentEyebrow') : ops.activeMode === 'data' ? t('ops.header.dataEyebrow') : t('ops.header.generalEyebrow');
   const title = ops.showModelSettings
     ? t('ops.header.modelSettingsTitle')
-    : ops.section === 'repositories'
-      ? t('ops.header.repositoriesTitle')
-      : ops.section === 'environments'
-        ? t('ops.header.environmentsTitle')
-        : ops.section === 'transfer'
-          ? t('ops.header.transferTitle')
-          : ops.section === 'storage'
-            ? t('ops.header.storageTitle')
-            : ops.activeMode === 'incident' ? t('ops.header.incidentTitle') : ops.activeMode === 'data' ? t('ops.header.dataTitle') : t('ops.header.generalTitle');
+    : ops.section === 'topology'
+      ? t('ops.header.topologyTitle')
+      : ops.section === 'repositories'
+        ? t('ops.header.repositoriesTitle')
+        : ops.section === 'environments'
+          ? t('ops.header.environmentsTitle')
+          : ops.section === 'transfer'
+            ? t('ops.header.transferTitle')
+            : ops.section === 'storage'
+              ? t('ops.header.storageTitle')
+              : ops.activeMode === 'incident' ? t('ops.header.incidentTitle') : ops.activeMode === 'data' ? t('ops.header.dataTitle') : t('ops.header.generalTitle');
+
+  const diagnoseFromTopology = (symptom: string, environment: string) => {
+    ops.newConversation();
+    ops.setMode('incident');
+    ops.setEnvironment(environment);
+    ops.setSymptom(symptom);
+    ops.setShowModelSettings(false);
+    ops.setSection('diagnosis');
+  };
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-800 selection:bg-blue-100 selection:text-blue-900 dark:bg-obsidian-950 dark:text-slate-200 dark:selection:bg-blue-500/30 dark:selection:text-slate-100">
@@ -128,15 +153,17 @@ function Workspace() {
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
             {ops.showModelSettings
               ? <ModelSettingsPage ops={ops} />
-              : ops.section === 'repositories'
-                ? <RepositoriesPage ops={ops} />
-                : ops.section === 'environments'
-                  ? <EnvironmentsPage ops={ops} />
-                  : ops.section === 'transfer'
-                    ? <TransferPage ops={ops} />
-                    : ops.section === 'storage'
-                      ? <StoragePage />
-                      : <DiagnosisWorkspace ops={ops} />}
+              : ops.section === 'topology'
+                ? <TopologyPage ops={ops} onOpenEnvironments={() => ops.setSection('environments')} onDiagnose={diagnoseFromTopology} />
+                : ops.section === 'repositories'
+                  ? <RepositoriesPage ops={ops} />
+                  : ops.section === 'environments'
+                    ? <EnvironmentsPage ops={ops} />
+                    : ops.section === 'transfer'
+                      ? <TransferPage ops={ops} />
+                      : ops.section === 'storage'
+                        ? <StoragePage />
+                        : <DiagnosisWorkspace ops={ops} />}
           </div>
         </div>
       </div>

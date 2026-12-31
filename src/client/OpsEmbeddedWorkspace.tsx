@@ -1,9 +1,10 @@
 import { useEffect, type ReactNode } from 'react';
-import { ArrowLeftRight, ArrowUpRight, FolderGit2, Loader2, Server, Stethoscope, X } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpRight, FolderGit2, GitFork, Loader2, Server, Stethoscope, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { DiagnosisWorkspace } from './components/DiagnosisWorkspace.js';
 import { EnvironmentsPage } from './components/EnvironmentsPage.js';
 import { RepositoriesPage } from './components/RepositoriesPage.js';
+import { TopologyPage } from './components/TopologyPage.js';
 import { TransferPage } from './components/TransferPage.js';
 import { configureOpsApi, OpsHostProvider, type OpsClientHost } from './host.js';
 import type { Section } from './hooks/useNavigation.js';
@@ -30,6 +31,7 @@ export interface OpsEmbeddedWorkspaceProps {
 
 const NAV_TABS: Array<{ id: OpsEmbeddedSection; icon: typeof Stethoscope; labelKey: string }> = [
   { id: 'diagnosis', icon: Stethoscope, labelKey: 'ops.nav.diagnosis' },
+  { id: 'topology', icon: GitFork, labelKey: 'ops.nav.topology' },
   { id: 'repositories', icon: FolderGit2, labelKey: 'ops.nav.repositories' },
   { id: 'environments', icon: Server, labelKey: 'ops.nav.environments' },
   { id: 'transfer', icon: ArrowLeftRight, labelKey: 'ops.nav.transfer' },
@@ -92,6 +94,14 @@ function EmbeddedBody({
   const jumpToRunning = (id: string) => {
     selectSection('diagnosis');
     ops.jumpToRunningSession(id);
+  };
+
+  const diagnoseFromTopology = (symptom: string, environment: string) => {
+    ops.newConversation();
+    ops.setMode('incident');
+    ops.setEnvironment(environment);
+    ops.setSymptom(symptom);
+    selectSection('diagnosis');
   };
 
   return (
@@ -160,13 +170,15 @@ function EmbeddedBody({
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        {activeSection === 'repositories'
-          ? <RepositoriesPage ops={ops} />
-          : activeSection === 'environments'
-            ? <EnvironmentsPage ops={ops} />
-            : activeSection === 'transfer'
-              ? <TransferPage ops={ops} />
-              : <DiagnosisWorkspace ops={ops} />}
+        {activeSection === 'topology'
+          ? <TopologyPage ops={ops} onOpenEnvironments={() => selectSection('environments')} onDiagnose={diagnoseFromTopology} />
+          : activeSection === 'repositories'
+            ? <RepositoriesPage ops={ops} />
+            : activeSection === 'environments'
+              ? <EnvironmentsPage ops={ops} />
+              : activeSection === 'transfer'
+                ? <TransferPage ops={ops} />
+                : <DiagnosisWorkspace ops={ops} />}
       </div>
     </div>
   );

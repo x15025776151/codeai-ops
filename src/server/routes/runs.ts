@@ -48,6 +48,7 @@ export function registerRunRoutes(deps: RouteDeps) {
         ...(evaluation ? { evaluationId: run.id } : {}),
       });
     } catch (error) { runs.set(run.id, run); if (evaluation) evaluations.set(run.id, evaluation); throw error; }
+    await deps.shareStore().revokeByRun(run.id).catch(() => undefined);
     res.status(204).end();
   });
   app.post('/v1/runs', async (req, res) => {

@@ -5,7 +5,7 @@ import type { RuntimeProviderId } from './runtime.js';
 export { DOCKER_DEFAULT_SOCKET_PATH };
 
 /** 环境管理表单支持的资源类型顺序。 */
-export const RESOURCE_KINDS = ['ssh', 'mysql', 'postgresql', 'redis', 'runtime', 'kubernetes', 'docker', 'http', 'nginx', 'grafana', 'skywalking'] as const satisfies readonly Resource['kind'][];
+export const RESOURCE_KINDS = ['ssh', 'mysql', 'postgresql', 'redis', 'runtime', 'kubernetes', 'docker', 'http', 'nginx', 'grafana', 'skywalking', 'prometheus', 'kafka'] as const satisfies readonly Resource['kind'][];
 export const SQL_RESOURCE_KINDS: readonly Resource['kind'][] = ['mysql', 'postgresql'];
 export const isSqlResource = (resource: Pick<Resource, 'kind'>) => SQL_RESOURCE_KINDS.includes(resource.kind);
 
@@ -24,6 +24,9 @@ export const RESOURCE_DEFAULT_PORTS: Record<Resource['kind'], number> = {
   grafana: 3000,
   /** skywalking 用 baseUrl 连接 OAP，表单不显示端口输入；此值只为满足类型完整性。 */
   skywalking: 12800,
+  /** prometheus 用 baseUrl 连接，表单不显示端口输入；此值只为满足类型完整性。 */
+  prometheus: 9090,
+  kafka: 9092,
 };
 
 /** 资源表单的初始默认值（重置表单与首次渲染共用）。 */

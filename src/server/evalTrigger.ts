@@ -84,8 +84,18 @@ export const EVAL_TRIGGER_RULES: EvalTriggerRule[] = [
   },
   {
     id: 'collector-skywalking', kind: 'unit',
-    patterns: ['src/server/collectors/skywalking.ts', 'src/server/resourceKinds/skywalking.ts'],
-    reason: 'SkyWalking 采集变更（无 lab 夹具，执行单测验证）',
+    patterns: ['src/server/collectors/skywalking.ts', 'src/server/resourceKinds/skywalking.ts', 'src/server/skywalkingClient.ts'],
+    reason: 'SkyWalking 采集与拓扑变更（无 lab 夹具，执行单测验证）',
+  },
+  {
+    id: 'collector-prometheus', kind: 'unit',
+    patterns: ['src/server/collectors/prometheus.ts', 'src/server/resourceKinds/prometheus.ts', 'src/server/prometheusClient.ts'],
+    reason: 'Prometheus 采集变更（无 lab 夹具，执行单测验证）',
+  },
+  {
+    id: 'collector-kafka', kind: 'unit',
+    patterns: ['src/server/collectors/kafka.ts', 'src/server/resourceKinds/kafka.ts', 'src/server/kafkaClient.ts'],
+    reason: 'Kafka 采集变更（无 lab 夹具，执行单测验证）',
   },
   {
     id: 'lab-fixture', kind: 'lab', scenarios: '*',

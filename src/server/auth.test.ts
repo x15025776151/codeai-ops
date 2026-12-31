@@ -40,7 +40,7 @@ test('auth helpers generate high-entropy tokens and compare bearer headers', () 
 });
 
 test('all API routes reject missing or wrong tokens and accept the valid one', async () => {
-  for (const route of ['/api/v1/health', '/api/v1/projects', '/api/v1/auth/verify', '/api/v1/runs/missing/export.md', '/api/v1/runs/missing/events']) {
+  for (const route of ['/api/v1/health', '/api/v1/projects', '/api/v1/auth/verify', '/api/v1/runs/missing/export.md', '/api/v1/runs/missing/events', '/api/v1/runs/missing/shares']) {
     const anonymous = await fetch(`${url}${route}`);
     assert.equal(anonymous.status, 401, `anonymous ${route}`);
     assert.equal(anonymous.headers.get('www-authenticate'), 'Bearer');
@@ -53,8 +53,15 @@ test('all API routes reject missing or wrong tokens and accept the valid one', a
   assert.equal(health.status, 200);
 });
 
-test('static app shell stays public so the login gate can render', async () => {
+test('static app shell and share entry stay public while public share API stays isolated', async () => {
   const page = await fetch(`${url}/`);
   assert.equal(page.status, 200);
   assert.ok((await page.text()).includes('<div id="root">'));
+
+  const sharePage = await fetch(`${url}/share/sample-public-token-123456`);
+  assert.equal(sharePage.status, 200);
+  assert.ok((await sharePage.text()).includes('<div id="root">'));
+
+  const missingShare = await fetch(`${url}/api/public/shares/missing-token-123456`);
+  assert.equal(missingShare.status, 404);
 });

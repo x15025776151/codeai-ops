@@ -1,15 +1,17 @@
-import { ChevronDown, Download, Loader2, Play, Sparkles, Square } from 'lucide-react';
+import { ChevronDown, Download, Link2, Loader2, Play, Sparkles, Square } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RUN_MODES, type ConversationTurn, type DiagnosticEvent, type SkillRecommendation } from '../../shared/contracts.js';
 import { request } from '../api.js';
 import { CollectionTrace } from '../CollectionTrace.js';
+import { useOpsHost } from '../host.js';
 import { modeName, modeVariant } from '../modeCopy.js';
 import { CONTEXT_WINDOW_TOKENS, contextUsage, currentTruncation, formatTokens } from '../trace.js';
 import { ContextSidebar } from './ContextSidebar.js';
 import { CopyButton } from './CopyButton.js';
 import { OnboardingChecklist } from './OnboardingChecklist.js';
 import { RunMemoryBar } from './RunMemoryBar.js';
+import { ShareRunDialog } from './ShareRunDialog.js';
 import { SkillDraftDialog } from './SkillDraftDialog.js';
 import { StarterPrompts } from './StarterPrompts.js';
 import { TurnReportCard } from './TurnReportCard.js';
@@ -21,6 +23,7 @@ const envSelect =
 
 export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
+  const host = useOpsHost();
   const variant = modeVariant(ops.activeMode);
   const modeLabel = modeName(ops.activeMode);
   const running = ops.run?.status === 'running';
@@ -50,6 +53,7 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
   turns.forEach((turn, index) => { if (turn.report) lastReportTurnIndex = index; });
 
   const [skillDraftOpen, setSkillDraftOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [skillRecommendation, setSkillRecommendation] = useState<SkillRecommendation>();
   const [locateRequest, setLocateRequest] = useState<{ evidenceId: string; nonce: number }>();
   const symptomRef = useRef<HTMLTextAreaElement>(null);
@@ -258,6 +262,16 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
                       <Download size={11} />
                       {t('ops.diagnosis.exportMarkdown')}
                     </button>
+                    {!running && !host.disableShare && (
+                      <button
+                        type="button"
+                        onClick={() => setShareOpen(true)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[10px] text-slate-500 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700/50 dark:text-slate-400 dark:hover:border-blue-500/40 dark:hover:text-blue-400"
+                      >
+                        <Link2 size={11} />
+                        {t('ops.share.button')}
+                      </button>
+                    )}
                   </>
                 )}
                 {ops.run?.status === 'completed' && (
@@ -344,6 +358,14 @@ export function DiagnosisWorkspace({ ops }: { ops: OpsState }) {
           runId={ops.run.id}
           onClose={() => setSkillDraftOpen(false)}
           onSaved={() => { setSkillDraftOpen(false); ops.notify(t('ops.toast.skillSaved')); void ops.refresh(); }}
+        />
+      )}
+      {shareOpen && ops.run && (
+        <ShareRunDialog
+          runId={ops.run.id}
+          defaultTitle={ops.run.symptom}
+          onClose={() => setShareOpen(false)}
+          onNotify={ops.notify}
         />
       )}
     </div>

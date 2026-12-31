@@ -19,7 +19,7 @@ const nginxRes: Resource = { ...baseResource, kind: 'nginx', host: '127.0.0.1', 
 
 test('catalog lists all builtin skills without content when unfiltered', () => {
   const catalog = skillCatalog({});
-  assert.equal(catalog.length, 14);
+  assert.equal(catalog.length, 16);
   for (const item of catalog) {
     assert.equal(item.source, 'builtin');
     assert.equal('content' in item, false);
@@ -29,7 +29,7 @@ test('catalog lists all builtin skills without content when unfiltered', () => {
 test('project skill with the same name overrides the builtin entry in catalog and reads', () => {
   const skill = projectSkill({});
   const catalog = skillCatalog({ skills: [skill] });
-  assert.equal(catalog.length, 14);
+  assert.equal(catalog.length, 16);
   const overridden = catalog.find(item => item.name === 'mysql-slow-query');
   assert.deepEqual(overridden, { id: skill.id, name: 'mysql-slow-query', description: 'proj desc', source: 'project' });
   assert.match(readProjectSkill({ skills: [skill] }, 'mysql-slow-query'), /proj body/);

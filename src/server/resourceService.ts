@@ -31,6 +31,7 @@ function endpointFingerprint(resource: Resource): string {
   if ('baseUrl' in resource) fields.baseUrl = resource.baseUrl.replace(/\/+$/, '').toLowerCase();
   if ('via' in resource) fields.via = resource.via ?? null;
   if ('seeds' in resource) fields.seeds = resource.seeds.map(seed => `${seed.host}:${seed.port}`).sort();
+  if ('brokers' in resource) fields.brokers = resource.brokers.map(broker => `${broker.host}:${broker.port}`).sort();
   if ('ssh' in resource && resource.ssh) fields.ssh = `${resource.ssh.host}:${resource.ssh.port}:${resource.ssh.username}`;
   return JSON.stringify(fields);
 }

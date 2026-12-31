@@ -12,7 +12,7 @@ const args = new Set(process.argv.slice(2));
 const QUICK = args.has('--quick');
 const REPORT = args.has('--report');
 
-const DRIVERS = new Set(['ssh2', 'pg', 'mysql2', 'mysql2/promise', 'ioredis']);
+const DRIVERS = new Set(['ssh2', 'pg', 'mysql2', 'mysql2/promise', 'ioredis', 'kafkajs']);
 const SERVER_ONLY_PKGS = new Set(['express', ...DRIVERS]);
 const TOP_ORCHESTRATORS = ['src/server/store.ts', 'src/server/runEvents.ts', 'src/server/projectLock.ts', 'src/server/main.ts', 'src/server/kernel.ts', 'src/server/diagnosis.ts'];
 const ASSEMBLY_ROOTS = new Set(['src/server/main.ts', 'src/server/kernel.ts']);

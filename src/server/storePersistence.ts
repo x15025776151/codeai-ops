@@ -97,11 +97,13 @@ export async function backupStateData(dir: string): Promise<void> {
   }
   const hasProjects = await pathExists(path.join(dir, PROJECTS_DIR));
   const hasEvaluations = await pathExists(path.join(dir, EVALUATIONS_DIR));
-  if (!hasProjects && !hasEvaluations) return;
+  const hasShares = await pathExists(path.join(dir, 'shares'));
+  if (!hasProjects && !hasEvaluations && !hasShares) return;
   const backupDir = path.join(dir, `state-backup-${stamp}`);
   await mkdir(backupDir, { recursive: true, mode: 0o700 });
   if (hasProjects) await cp(path.join(dir, PROJECTS_DIR), path.join(backupDir, PROJECTS_DIR), { recursive: true });
   if (hasEvaluations) await cp(path.join(dir, EVALUATIONS_DIR), path.join(backupDir, EVALUATIONS_DIR), { recursive: true });
+  if (hasShares) await cp(path.join(dir, 'shares'), path.join(backupDir, 'shares'), { recursive: true });
 }
 
 export async function archiveLegacyStateFile(dir: string): Promise<void> {

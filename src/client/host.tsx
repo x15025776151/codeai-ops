@@ -33,6 +33,10 @@ export interface OpsClientHost {
   renderEnvironmentActions?: (props: OpsEnvironmentActionsProps) => ReactNode;
   /** 点击模型状态入口时的回调（嵌入态打开宿主模型设置/切换器）。 */
   onOpenModelSettings?: () => void;
+  /** 可选自定义只读分享链接 URL 构造（嵌入宿主按需提供公开分享地址）。 */
+  buildShareUrl?: (token: string) => string;
+  /** 可选禁用分享按钮（例如宿主未挂载 publicRouter 时）。 */
+  disableShare?: boolean;
 }
 
 interface OpsApiRuntimeConfig {

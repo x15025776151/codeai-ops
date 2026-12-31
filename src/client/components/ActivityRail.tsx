@@ -1,9 +1,8 @@
-import { Activity, ArrowLeftRight, FolderGit2, HardDrive, Languages, Moon, Server, Settings2, Stethoscope, Sun } from 'lucide-react';
+import { Activity, ArrowLeftRight, FolderGit2, GitFork, HardDrive, Languages, Moon, Server, Settings2, Stethoscope, Sun } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { Section } from '../hooks/useNavigation.js';
 import type { Theme } from '../useTheme.js';
-
-type Section = 'diagnosis' | 'repositories' | 'environments' | 'transfer' | 'storage';
 
 function Tooltip({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -55,6 +54,7 @@ export function ActivityRail({ section, showModelSettings, modelSettingsOpen, th
         <Activity size={18} />
       </div>
       {item(!showModelSettings && section === 'diagnosis', <Stethoscope size={18} />, t('ops.nav.diagnosis'), () => { modelSettingsOpen(false); onSection('diagnosis'); })}
+      {item(!showModelSettings && section === 'topology', <GitFork size={18} />, t('ops.nav.topology'), () => { modelSettingsOpen(false); onSection('topology'); })}
       {item(!showModelSettings && section === 'repositories', <FolderGit2 size={18} />, t('ops.nav.repositories'), () => { modelSettingsOpen(false); onSection('repositories'); })}
       {item(!showModelSettings && section === 'environments', <Server size={18} />, t('ops.nav.environments'), () => { modelSettingsOpen(false); onSection('environments'); })}
       {item(!showModelSettings && section === 'transfer', <ArrowLeftRight size={18} />, t('ops.nav.transfer'), () => { modelSettingsOpen(false); onSection('transfer'); })}

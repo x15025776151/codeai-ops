@@ -23,6 +23,8 @@ const fixtures: Resource[] = [
   { ...base, kind: 'grafana', baseUrl: 'https://grafana.example.com', auth: 'bearer', allowedDashboards: [], allowedDatasources: [] },
   { ...base, kind: 'nginx', host: '127.0.0.1', port: 22, username: 'ops', fingerprint: `SHA256:${'a'.repeat(43)}`, stubStatusPort: 8090, stubStatusPath: '/stub_status', logFiles: ['/var/log/nginx/error.log'], nginxBinary: 'nginx' },
   { ...base, kind: 'skywalking', baseUrl: 'http://oap.example.com:12800', auth: 'none' },
+  { ...base, kind: 'prometheus', baseUrl: 'http://prom.example.com:9090', auth: 'none' },
+  { ...base, kind: 'kafka', brokers: [{ host: '10.0.0.10', port: 9092 }], auth: 'none', tls: false, allowPeek: true },
 ];
 
 type UnionNode = { options?: UnionNode[]; shape?: { kind?: { value?: string } } };
@@ -71,6 +73,8 @@ test('analyze tool contract is exported from zod and covers filter, aggregate an
   // sql / grafana 产出结果表，必须在模型可见的工具描述里说明可被 analyze 复用
   assert.match(COLLECTORS.find(collector => collector.id === 'sql')!.describeTool(), /evidence_read paging and analyze/);
   assert.match(COLLECTORS.find(collector => collector.id === 'grafana')!.describeTool(), /analyze tool/);
+  assert.match(COLLECTORS.find(collector => collector.id === 'prometheus')!.describeTool(), /analyze tool/);
+  assert.match(COLLECTORS.find(collector => collector.id === 'kafka')!.describeTool(), /evidence_read and analyze/);
 });
 
 test('script tool contract is exported from zod and excluded from collect TOOL_OPERATIONS', () => {
@@ -93,7 +97,7 @@ test('collectors have unique ids and descriptions', () => {
 test('remote collector routing covers each resource kind', () => {
   const expected: Array<[Resource['kind'], (typeof TOOL_OPERATIONS)[number]]> = [
     ['ssh', 'host_status'], ['mysql', 'database_status'], ['postgresql', 'database_status'],
-    ['redis', 'redis_status'], ['runtime', 'runtime_status'], ['kubernetes', 'k8s_status'], ['docker', 'docker_status'], ['http', 'http_doc'], ['grafana', 'grafana_status'], ['nginx', 'nginx_status'], ['skywalking', 'skywalking_status'],
+    ['redis', 'redis_status'], ['runtime', 'runtime_status'], ['kubernetes', 'k8s_status'], ['docker', 'docker_status'], ['http', 'http_doc'], ['grafana', 'grafana_status'], ['nginx', 'nginx_status'], ['skywalking', 'skywalking_status'], ['prometheus', 'prometheus_status'], ['kafka', 'kafka_status'],
   ];
   for (const [kind, operation] of expected) {
     const fixture = fixtures.find(resource => resource.kind === kind)!;

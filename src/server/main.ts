@@ -21,6 +21,7 @@ const app = express();
 
 app.disable('x-powered-by');
 let apiToken: string | false = createApiToken();
+app.use('/api/public', kernel.publicRouter);
 app.use('/api', (req, res, next) => {
   if (apiToken === false || isAuthorized(req.headers.authorization, apiToken)) { next(); return; }
   res.setHeader('WWW-Authenticate', 'Bearer');
@@ -33,10 +34,12 @@ const ASSET_MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
 };
-app.get('/', async (_req, res) => {
+const sendAppShell = async (_req: express.Request, res: express.Response) => {
   const page = await assetBuffer('web/index.html');
   res.type('html').send(page ? page.toString('utf8') : html);
-});
+};
+app.get('/', sendAppShell);
+app.get('/share/:token', sendAppShell);
 app.get('/assets/:name', async (req, res) => {
   if (!/^[A-Za-z0-9._-]+$/.test(req.params.name)) { res.status(404).end(); return; }
   const file = await assetBuffer(`web/assets/${req.params.name}`);

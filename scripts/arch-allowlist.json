@@ -4,6 +4,7 @@
     "@codeai/agent-runtime",
     "express",
     "ioredis",
+    "kafkajs",
     "mysql2",
     "pg",
     "ssh2",

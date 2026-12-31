@@ -36,6 +36,7 @@ export interface OpsServerFeatures {
   storageRoutes?: boolean;
   directoryBrowserRoute?: boolean;
   labRoutes?: boolean;
+  shareRoutes?: boolean;
 }
 
 export interface OpsServerHostOptions {
