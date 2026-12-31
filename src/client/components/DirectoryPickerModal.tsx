@@ -3,10 +3,24 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DirectoryListing } from '../../shared/directoryBrowser.js';
 import { request } from '../api.js';
+import { useOpsHost } from '../host.js';
 import { btnPrimary, btnSecondary, card, hint } from '../styles.js';
 
 /** 网页内浏览服务器本机目录并选择，避免依赖服务端原生对话框（Windows/LAN 下不可见）。 */
 export function DirectoryPickerModal({ title, initialPath, onSelect, onClose }: {
+  title: string;
+  initialPath?: string;
+  onSelect: (dir: string) => void;
+  onClose: () => void;
+}) {
+  const host = useOpsHost();
+  if (host.renderDirectoryPicker) {
+    return <>{host.renderDirectoryPicker({ title, initialPath, onSelect, onClose })}</>;
+  }
+  return <BuiltinDirectoryPickerModal title={title} initialPath={initialPath} onSelect={onSelect} onClose={onClose} />;
+}
+
+function BuiltinDirectoryPickerModal({ title, initialPath, onSelect, onClose }: {
   title: string;
   initialPath?: string;
   onSelect: (dir: string) => void;

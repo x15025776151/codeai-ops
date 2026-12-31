@@ -7,7 +7,7 @@ import { useModelSettings } from './hooks/useModelSettings.js';
 import { useNavigation } from './hooks/useNavigation.js';
 import { useProjectsState } from './hooks/useProjectsState.js';
 import { useToast } from './hooks/useToast.js';
-import i18n from './i18n.js';
+import i18next from 'i18next';
 import { consentScopeKey } from './modelConsent.js';
 
 export const SESSION_PAGE_SIZE = 5;
@@ -16,7 +16,7 @@ export const SESSION_PAGE_SIZE = 5;
  * 诊断台状态组合入口：按域拆分（模型设置、项目/仓库、诊断会话、资源表单、导航），
  * 在此组合并派生跨域数据，保持 OpsState 形状供页面组件使用。
  */
-export function useOpsApp() {
+export function useOpsApp(options?: { onNotify?: (message: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setErrorState] = useState('');
   /** 错误提示 8s 后自动消失；新错误重置计时，避免多个报错在顶部长期堆积。 */
@@ -32,9 +32,13 @@ export function useOpsApp() {
   }, []);
   useEffect(() => () => { if (errorTimer.current) clearTimeout(errorTimer.current); }, []);
   const toast = useToast();
+  const notify = useCallback((message: string) => {
+    if (options?.onNotify) options.onNotify(message);
+    else toast.notify(message);
+  }, [options?.onNotify, toast.notify]);
   const nav = useNavigation();
-  const model = useModelSettings(setError, toast.notify);
-  const proj = useProjectsState({ setBusy, setError, notify: toast.notify });
+  const model = useModelSettings(setError, notify);
+  const proj = useProjectsState({ setBusy, setError, notify });
   const project = proj.projects.find(item => item.id === proj.selected);
   const consentScope = consentScopeKey(model.activeModelProfileId, model.modelConfig);
   const diagnosis = useDiagnosisRun({
@@ -59,14 +63,14 @@ export function useOpsApp() {
       await request(`/api/v1/projects/${projectId}`, { method: 'DELETE' });
       if (proj.selected === projectId) { proj.setSelected(''); diagnosis.clearRun(); }
       await Promise.all([proj.refresh(), diagnosis.refreshSessions()]);
-      toast.notify(i18n.t('ops.toast.projectRemoved'));
+      notify(i18next.t('ops.toast.projectRemoved'));
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   }
 
   async function removeSessionWithNotice(id: string) {
     await diagnosis.removeSession(id);
-    toast.notify(i18n.t('ops.toast.sessionRemoved'));
+    notify(i18next.t('ops.toast.sessionRemoved'));
   }
 
   function jumpToRunningSession(id: string) {
@@ -91,7 +95,7 @@ export function useOpsApp() {
     saveProjectSkill: proj.saveProjectSkill, deleteProjectSkill: proj.deleteProjectSkill,
     symptom: diagnosis.symptom, setSymptom: diagnosis.setSymptom, modelConsent: diagnosis.modelConsent, setModelConsent: diagnosis.setModelConsent,
     events: diagnosis.events, setEvents: diagnosis.setEvents, run: diagnosis.run, setRun: diagnosis.setRun,
-    busy: busy || anyRunActive, error, clearError, notice: toast.notice, notify: toast.notify, clearNotice: toast.clearNotice,
+    busy: busy || anyRunActive, error, clearError, notice: toast.notice, notify, clearNotice: toast.clearNotice,
     runningSessions, jumpToRunningSession,
     followup: diagnosis.followup, setFollowup: diagnosis.setFollowup,
     sessions: diagnosis.sessions, showModelSettings: nav.showModelSettings, setShowModelSettings: nav.setShowModelSettings,
@@ -112,7 +116,7 @@ export function useOpsApp() {
     removeRepository: proj.removeRepository, updateRepository: proj.updateRepository, toggleRepository: proj.toggleRepository, toggleResource: proj.toggleResource, cancel: diagnosis.cancel,
     sendFollowup: diagnosis.sendFollowup, retryTurn: diagnosis.retryTurn, openConversation: diagnosis.openConversation, newConversation: diagnosis.newConversation,
     starting: diagnosis.starting, submitting: diagnosis.submitting,
-    removeSession: removeSessionWithNotice, saveModelProfile: model.saveModelProfile, testModelConfig: model.testModelConfig, exportMarkdown: diagnosis.exportMarkdown, fetchMarkdownReport: diagnosis.fetchMarkdownReport,
+    removeSession: removeSessionWithNotice, saveModelProfile: model.saveModelProfile, testModelConfig: model.testModelConfig, refreshModelSettings: model.refreshModelSettings, exportMarkdown: diagnosis.exportMarkdown, fetchMarkdownReport: diagnosis.fetchMarkdownReport,
   };
 }
 

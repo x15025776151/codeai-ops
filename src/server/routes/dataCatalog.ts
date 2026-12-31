@@ -29,13 +29,13 @@ export function registerDataCatalogRoutes(deps: RouteDeps) {
     return project && !deps.environment().isTestProject(project.id) ? project : undefined;
   };
 
-  app.get('/api/v1/projects/:id/data-catalog', (req, res) => {
+  app.get('/v1/projects/:id/data-catalog', (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     res.json({ data: project.dataCatalog ?? emptyDataCatalog() });
   });
 
-  app.put('/api/v1/projects/:id/data-catalog', async (req, res) => {
+  app.put('/v1/projects/:id/data-catalog', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     const parsed = projectDataCatalogInputSchema.safeParse(req.body);
@@ -59,7 +59,7 @@ export function registerDataCatalogRoutes(deps: RouteDeps) {
     });
   });
 
-  app.post('/api/v1/projects/:id/data-catalog/templates', async (req, res) => {
+  app.post('/v1/projects/:id/data-catalog/templates', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     const parsed = dataQueryTemplateInputSchema.safeParse(req.body);
@@ -91,7 +91,7 @@ export function registerDataCatalogRoutes(deps: RouteDeps) {
     });
   });
 
-  app.delete('/api/v1/projects/:id/data-catalog/templates/:templateId', async (req, res) => {
+  app.delete('/v1/projects/:id/data-catalog/templates/:templateId', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     await projectLock.run(project.id, async () => {
@@ -114,7 +114,7 @@ export function registerDataCatalogRoutes(deps: RouteDeps) {
     });
   });
 
-  app.post('/api/v1/projects/:id/data-catalog/import-schema', async (req, res) => {
+  app.post('/v1/projects/:id/data-catalog/import-schema', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     const parsed = schemaImportRequestSchema.safeParse(req.body);

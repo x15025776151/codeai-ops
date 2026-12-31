@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { type Project, type ProjectSkill, type Resource } from '../../shared/contracts.js';
 import { request } from '../api.js';
 import { errorMessage } from '../errorMessage.js';
-import i18n from '../i18n.js';
+import i18next from 'i18next';
 import { readLastProject, rememberProject, resolveInitialProject } from '../lastProject.js';
 
 /** 项目列表、当前选中项目、代码仓表单与仓库/资源开关。 */
@@ -40,7 +40,7 @@ export function useProjectsState({ setBusy, setError, notify }: { setBusy: (busy
         projectId = created.id;
       }
       await refresh(); setSelected(projectId); setName(''); setPath(''); setDescription(''); setProjectName(''); setTargetProject('');
-      notify(i18n.t('ops.toast.repositoryAdded'));
+      notify(i18next.t('ops.toast.repositoryAdded'));
       return true;
     }
     catch (reason) { setError(errorMessage(reason)); return false; } finally { setBusy(false); }
@@ -58,7 +58,7 @@ export function useProjectsState({ setBusy, setError, notify }: { setBusy: (busy
     try {
       const resource = await request<Resource>(`/api/v1/projects/${projectId}/resources/${resourceId}/duplicate`, { method: 'POST', body: JSON.stringify({ environment }) });
       await refresh(); setDuplicatingResource(undefined);
-      notify(i18n.t('ops.toast.resourceDuplicated'));
+      notify(i18next.t('ops.toast.resourceDuplicated'));
       return resource;
     } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   }
@@ -75,7 +75,7 @@ export function useProjectsState({ setBusy, setError, notify }: { setBusy: (busy
     try {
       await request(`/api/v1/projects/${repoEditor.projectId}/repositories/${repoEditor.repoId}`, { method: 'PATCH', body: JSON.stringify({ description: repoEditor.description.trim(), productionCommits: repoEditor.productionCommits }) });
       await refresh(); setRepoEditor(undefined);
-      notify(i18n.t('ops.toast.repositorySaved'));
+      notify(i18next.t('ops.toast.repositorySaved'));
     } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   }
   async function updateProjectKnowledge(projectId: string, knowledge: string) {
@@ -83,7 +83,7 @@ export function useProjectsState({ setBusy, setError, notify }: { setBusy: (busy
     try {
       await request(`/api/v1/projects/${projectId}/knowledge`, { method: 'PATCH', body: JSON.stringify({ knowledge: knowledge.trim() }) });
       await refresh();
-      notify(i18n.t('ops.toast.knowledgeSaved'));
+      notify(i18next.t('ops.toast.knowledgeSaved'));
       return true;
     } catch (reason) { setError(errorMessage(reason)); return false; } finally { setBusy(false); }
   }
@@ -97,7 +97,7 @@ export function useProjectsState({ setBusy, setError, notify }: { setBusy: (busy
         await request<ProjectSkill>(`/api/v1/projects/${projectId}/skills`, { method: 'POST', body: JSON.stringify(payload) });
       }
       await refresh();
-      notify(i18n.t('ops.toast.skillSaved'));
+      notify(i18next.t('ops.toast.skillSaved'));
       return true;
     } catch (reason) { setError(errorMessage(reason)); return false; } finally { setBusy(false); }
   }
@@ -106,7 +106,7 @@ export function useProjectsState({ setBusy, setError, notify }: { setBusy: (busy
     try {
       await request(`/api/v1/projects/${projectId}/skills/${skillId}`, { method: 'DELETE' });
       await refresh();
-      notify(i18n.t('ops.toast.skillRemoved'));
+      notify(i18next.t('ops.toast.skillRemoved'));
     } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   }
   async function toggleRepository(projectId: string, repoId: string, enabled: boolean) {

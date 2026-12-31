@@ -6,7 +6,6 @@ import { ANALYZE_TOOL_NAME, SCRIPT_TOOL_NAME, TOOL_NAME, analyzeInput, scriptInp
 import { toolDescription } from './collectors/index.js';
 import { describeAnalyzeTool } from './analysis.js';
 import { describeScriptTool } from './scriptTool.js';
-import type { ModelConfigService } from './modelConfig.js';
 import { assetBuffer, isSeaMode } from './assets.js';
 import { ensureExtractedClaudeCli, ensureExtractedClaudeJsCli } from './claudeRuntime.js';
 
@@ -73,7 +72,12 @@ async function configuredClaudeEnv(): Promise<Record<string, string>> {
   }
   return result;
 }
-export function claudeAgent(cwd: string, modelConfig?: ModelConfigService, dataDir?: string): DiagnosticAgentPort {
+export function claudeAgent(
+  cwd: string,
+  modelConfig?: { runtimeEnv(profileId?: string): Promise<Record<string, string>> },
+  dataDir?: string,
+  resolveClaudeCliPath?: () => Promise<string | undefined>,
+): DiagnosticAgentPort {
   return {
     engine: 'claude',
     async run(options) {
@@ -90,7 +94,7 @@ export function claudeAgent(cwd: string, modelConfig?: ModelConfigService, dataD
           ...(analyze ? [tool('analyze', describeAnalyzeTool(), analyzeInput.shape, async input => ({ content: [{ type: 'text', text: await analyze(input) }] }))] : []),
           ...(script ? [tool('script', describeScriptTool(), scriptInput.shape, async input => ({ content: [{ type: 'text', text: await script(input) }] }))] : []),
         ] });
-        const cliPath = dataDir ? await ensureClaudeCli(dataDir) : undefined;
+        const cliPath = (await resolveClaudeCliPath?.()) ?? (dataDir ? await ensureClaudeCli(dataDir) : undefined);
         const allowedTools = [TOOL_NAME, ...(analyze ? [ANALYZE_TOOL_NAME] : []), ...(script ? [SCRIPT_TOOL_NAME] : [])];
         for await (const event of query({ prompt, options: {
           cwd: workingDirectory, abortController, tools: [], allowedTools, settingSources: [], strictMcpConfig: true,

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { AgentEngineId, Run } from '../../shared/contracts.js';
 import { formatResourceEndpoint, renderResourceIcon } from '../resourceKinds.js';
 import { filterSessions, paginateSessions, type SessionModeFilter, type SessionStatusFilter } from '../sessionFilter.js';
+import { useOpsHost } from '../host.js';
 import { SESSION_PAGE_SIZE, type OpsState } from '../useOpsApp.js';
 import { modeName, modeVariant } from '../modeCopy.js';
 import { formatTokens } from '../trace.js';
@@ -15,6 +16,7 @@ const STATUS_OPTIONS: readonly SessionStatusFilter[] = ['all', 'running', 'compl
 
 export function ContextSidebar({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
+  const host = useOpsHost();
   const variant = modeVariant(ops.activeMode);
   const running = ops.run?.status === 'running';
   const [query, setQuery] = useState('');
@@ -161,7 +163,14 @@ export function ContextSidebar({ ops }: { ops: OpsState }) {
             : t('ops.context.modelNone')}
         </p>
         {!ops.modelProfiles.length && (
-          <button type="button" className={`${btnSecondary} mt-2 w-full`} onClick={() => ops.setShowModelSettings(true)}>
+          <button
+            type="button"
+            className={`${btnSecondary} mt-2 w-full`}
+            onClick={() => {
+              if (host.onOpenModelSettings) host.onOpenModelSettings();
+              else ops.setShowModelSettings(true);
+            }}
+          >
             <Settings2 size={12} />
             {t('ops.onboarding.stepModelCta')}
           </button>

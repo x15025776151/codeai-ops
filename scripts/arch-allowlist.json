@@ -12,6 +12,7 @@
   ],
   "budgets": {
     "src/server/main.ts": 220,
+    "src/server/kernel.ts": 220,
     "src/server/routes/*.ts": 250,
     "src/server/resourceKinds/*.ts": 80,
     "src/server/collectors/*.ts": 350,

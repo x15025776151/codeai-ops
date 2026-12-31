@@ -184,6 +184,7 @@ const en = {
       remove: 'Remove',
       select: 'Select',
       browse: 'Browse…',
+      useCurrentWorkspace: 'Current workspace',
       delete: 'Delete',
       previous: 'Previous',
       next: 'Next',

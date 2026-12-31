@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useOpsHost } from '../host.js';
 import type { OpsState } from '../useOpsApp.js';
 import { btnPrimary, btnSecondary, card, eyebrow, input, label } from '../styles.js';
 import { DirectoryPickerModal } from './DirectoryPickerModal.js';
@@ -8,6 +9,7 @@ import { ProjectCard } from './ProjectCard.js';
 
 export function RepositoriesPage({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
+  const host = useOpsHost();
   const [showPicker, setShowPicker] = useState(false);
   const [addFormOpen, setAddFormOpen] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
@@ -75,6 +77,16 @@ export function RepositoriesPage({ ops }: { ops: OpsState }) {
             <span className={label}>{t('ops.repositories.path')}</span>
             <div className="flex gap-2">
               <input className={input} placeholder={t('ops.repositories.pathPlaceholder')} value={ops.path} onChange={event => ops.setPath(event.target.value)} required />
+              {host.activeProjectPath && (
+                <button
+                  type="button"
+                  className={`${btnSecondary} shrink-0`}
+                  title={host.activeProjectPath}
+                  onClick={() => ops.applyRepositoryDirectorySelected(host.activeProjectPath!)}
+                >
+                  {t('ops.common.useCurrentWorkspace', { defaultValue: '当前工作区' })}
+                </button>
+              )}
               <button type="button" className={`${btnSecondary} shrink-0`} onClick={() => setShowPicker(true)}>{t('ops.common.browse')}</button>
             </div>
           </label>

@@ -5,14 +5,14 @@ import type { RouteDeps } from './deps.js';
 /** 排查手册沉淀：从已完成诊断生成手册草稿（只读计算，不落库；保存走项目手册 POST），以及确定性沉淀推荐。 */
 export function registerSkillDraftRoutes(deps: RouteDeps) {
   const { app, store } = deps;
-  app.get('/api/v1/runs/:id/skill-recommendation', (req, res) => {
+  app.get('/v1/runs/:id/skill-recommendation', (req, res) => {
     const run = store.runs.get(req.params.id);
     if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
     const project = store.projects.get(run.projectId);
     if (!project || deps.environment().isTestProject(project.id)) { res.status(404).json({ error: 'Project not found' }); return; }
     res.json({ data: recommendSkill(run, project) });
   });
-  app.post('/api/v1/runs/:id/skill-draft', async (req, res) => {
+  app.post('/v1/runs/:id/skill-draft', async (req, res) => {
     const run = store.runs.get(req.params.id);
     if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
     const project = store.projects.get(run.projectId);

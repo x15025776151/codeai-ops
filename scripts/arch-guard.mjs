@@ -14,7 +14,8 @@ const REPORT = args.has('--report');
 
 const DRIVERS = new Set(['ssh2', 'pg', 'mysql2', 'mysql2/promise', 'ioredis']);
 const SERVER_ONLY_PKGS = new Set(['express', ...DRIVERS]);
-const TOP_ORCHESTRATORS = ['src/server/store.ts', 'src/server/runEvents.ts', 'src/server/projectLock.ts', 'src/server/main.ts', 'src/server/diagnosis.ts'];
+const TOP_ORCHESTRATORS = ['src/server/store.ts', 'src/server/runEvents.ts', 'src/server/projectLock.ts', 'src/server/main.ts', 'src/server/kernel.ts', 'src/server/diagnosis.ts'];
+const ASSEMBLY_ROOTS = new Set(['src/server/main.ts', 'src/server/kernel.ts']);
 
 async function collectFiles(dir) {
   const out = [];
@@ -100,7 +101,7 @@ function ruleViolations(relFile, imp, resolved) {
     if (isIn(relFile, 'src/server/collectors/')) {
       if (resolved && (isIn(resolved, 'src/server/routes/') || TOP_ORCHESTRATORS.includes(resolved))) report('R8', `collectors 不得依赖 routes 或顶层编排模块：${specifier}`);
     }
-    if (/^src\/server\/[^/]+\.ts$/.test(relFile) && relFile !== 'src/server/main.ts' && !isTestFile(relFile)) {
+    if (/^src\/server\/[^/]+\.ts$/.test(relFile) && !ASSEMBLY_ROOTS.has(relFile) && !isTestFile(relFile)) {
       if (resolved && isIn(resolved, 'src/server/routes/')) report('R9', `顶层服务模块不得依赖 routes：${specifier}`);
       if (resolved && isIn(resolved, 'src/server/collectors/') && resolved !== 'src/server/collectors/index.ts' && resolved !== 'src/server/collectors/connection.ts') {
         report('R9', `顶层服务模块只能经 collectors/index.ts 或 collectors/connection.ts 访问采集器：${specifier}`);

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DEFAULT_ENVIRONMENT, normalizeEnvironmentName, resourceInput, type Project, type Repository, type Resource, type Run } from '../shared/contracts.js';
 import { ENV_BUNDLE_FORMAT, ENV_BUNDLE_VERSION, MODEL_SECRET_ID, envBundleSchema, type EnvBundle, type EnvImportResult, type EnvImportSummary } from '../shared/envTransfer.js';
 import type { SecretStore } from './connectors.js';
-import type { ModelConfigService } from './modelConfig.js';
+import type { OpsModelConfigPort } from './host.js';
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, type ModelProtocol } from '../shared/modelConfig.js';
 import { repoRoot, resolveCommit } from './repository.js';
 import { normalizeResource } from './resourceKinds/index.js';
@@ -57,7 +57,7 @@ function parseBundle(raw: unknown): ValidatedBundle {
 export async function buildEnvBundle(options: {
   projects: Project[];
   secrets: SecretStore;
-  modelConfig: Pick<ModelConfigService, 'read'>;
+  modelConfig: Pick<OpsModelConfigPort, 'read'>;
   includeModelConfig: boolean;
   includeSecrets: boolean;
   passphrase?: string;

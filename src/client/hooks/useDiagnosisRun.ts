@@ -10,10 +10,10 @@ import {
   type RunMode,
   type RunSummary,
 } from '../../shared/contracts.js';
+import i18next from 'i18next';
 import { request } from '../api.js';
-import { authHeaders, requireReauth } from '../auth.js';
+import { opsApiUrl, opsRequestHeaders, triggerOpsUnauthorized } from '../host.js';
 import { errorMessage } from '../errorMessage.js';
-import i18n, { readLanguage } from '../i18n.js';
 import { readModelConsent, writeModelConsent } from '../modelConsent.js';
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -87,14 +87,14 @@ export function useDiagnosisRun({ selected, project, engine, mode, consentScope,
     const consume = async () => {
       while (!controller.signal.aborted) {
         try {
-          const response = await fetch(`/api/v1/runs/${run.id}/events?after=${lastEvent}`, { headers: { Accept: 'text/event-stream', ...authHeaders() }, signal: controller.signal });
-          if (response.status === 401) { requireReauth(); return; }
+          const response = await fetch(opsApiUrl(`/api/v1/runs/${run.id}/events?after=${lastEvent}`), { headers: { Accept: 'text/event-stream', ...opsRequestHeaders() }, signal: controller.signal });
+          if (response.status === 401) { triggerOpsUnauthorized(); return; }
           if (response.status >= 400 && response.status < 500) {
             const detail = (await response.json().catch(() => ({})) as { error?: string }).error;
-            setError(detail || i18n.t('ops.diagnosis.streamFailed'));
+            setError(detail || i18next.t('ops.diagnosis.streamFailed'));
             return;
           }
-          if (!response.ok || !response.body) throw new Error(i18n.t('ops.diagnosis.streamFailed'));
+          if (!response.ok || !response.body) throw new Error(i18next.t('ops.diagnosis.streamFailed'));
           backoffMs = 1000;
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
@@ -210,9 +210,10 @@ export function useDiagnosisRun({ selected, project, engine, mode, consentScope,
   async function fetchMarkdownReport(): Promise<string | undefined> {
     if (!run) return undefined;
     try {
-      const response = await fetch(`/api/v1/runs/${run.id}/export.md`, { headers: { ...authHeaders(), 'Accept-Language': readLanguage() } });
-      if (response.status === 401) { requireReauth(); return undefined; }
-      if (!response.ok) throw new Error(i18n.t('ops.diagnosis.exportFailed', { status: response.status }));
+      const lang = i18next.language?.startsWith('en') ? 'en' : 'zh';
+      const response = await fetch(opsApiUrl(`/api/v1/runs/${run.id}/export.md`), { headers: { ...opsRequestHeaders(), 'Accept-Language': lang } });
+      if (response.status === 401) { triggerOpsUnauthorized(); return undefined; }
+      if (!response.ok) throw new Error(i18next.t('ops.diagnosis.exportFailed', { status: response.status }));
       return await response.text();
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); return undefined; }
   }

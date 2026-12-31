@@ -5,6 +5,7 @@ import { normalizeEnvironmentName, projectEnvironmentNames } from '../../shared/
 import { DOCKER_DEFAULT_SOCKET_PATH, RESOURCE_DEFAULT_PORTS, RESOURCE_KINDS } from '../../shared/resourceKinds.js';
 import { request } from '../api.js';
 import { useResourceHealth } from '../hooks/useResourceHealth.js';
+import { useOpsHost } from '../host.js';
 import { RESOURCE_KIND_UI, formatResourceEndpoint } from '../resourceKinds.js';
 import type { OpsState } from '../useOpsApp.js';
 import { useResourceForm, type ResourceValidationKey, type ResourceValidationStatus } from '../useResourceForm.js';
@@ -33,6 +34,7 @@ const URL_BASED_KINDS = new Set(['http', 'grafana', 'skywalking']);
 
 export function EnvironmentsPage({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
+  const host = useOpsHost();
   const form = useResourceForm({ projects: ops.projects, request, refresh: ops.refresh, setBusy: ops.setBusy, setError: ops.setError });
   const health = useResourceHealth(ops.setError);
   const validationText = (status: ResourceValidationStatus) => {
@@ -218,15 +220,18 @@ export function EnvironmentsPage({ ops }: { ops: OpsState }) {
                 )}
               </div>
 
-              <button
-                type="button"
-                disabled={ops.busy}
-                aria-expanded={formOpen}
-                className="mt-3 flex w-full items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700/50 dark:bg-obsidian-900 dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:text-blue-400"
-                onClick={() => { form.resetResourceForm(); form.setEnvironmentFormProject(formOpen ? '' : item.id); }}
-              >
-                <span className="flex items-center gap-1.5"><Plus size={13} />{formOpen ? t('ops.environments.collapseForm') : t('ops.environments.addResource')}</span>
-              </button>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={ops.busy}
+                  aria-expanded={formOpen}
+                  className="flex min-w-0 flex-1 items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700/50 dark:bg-obsidian-900 dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:text-blue-400"
+                  onClick={() => { form.resetResourceForm(); form.setEnvironmentFormProject(formOpen ? '' : item.id); }}
+                >
+                  <span className="flex items-center gap-1.5"><Plus size={13} />{formOpen ? t('ops.environments.collapseForm') : t('ops.environments.addResource')}</span>
+                </button>
+                {host.renderEnvironmentActions?.({ project: item, busy: ops.busy, refresh: ops.refresh })}
+              </div>
 
               {formOpen && (
                 <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700/40 dark:bg-obsidian-900">

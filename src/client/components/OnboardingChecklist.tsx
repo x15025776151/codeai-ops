@@ -1,11 +1,13 @@
 import { ArrowUpRight, CheckCircle2, Circle, FolderGit2, Server, Settings2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useOpsHost } from '../host.js';
 import type { OpsState } from '../useOpsApp.js';
 import { card, eyebrow } from '../styles.js';
 
 /** 诊断工作台三步就绪检查条：模型配置 → 添加代码仓 → 验证环境资源（推荐项），全部就绪后自动隐藏。 */
 export function OnboardingChecklist({ ops }: { ops: OpsState }) {
   const { t } = useTranslation();
+  const host = useOpsHost();
   const modelReady = ops.modelConfig.keyConfigured && Boolean(ops.modelConfig.model.trim());
   const repoReady = ops.projects.length > 0;
   const envReady = ops.environmentResources.length > 0;
@@ -22,7 +24,10 @@ export function OnboardingChecklist({ ops }: { ops: OpsState }) {
       title: t('ops.onboarding.stepModelTitle'),
       body: modelReady ? t('ops.onboarding.stepModelDone', { model: ops.modelConfig.model }) : t('ops.onboarding.stepModelBody'),
       cta: t('ops.onboarding.stepModelCta'),
-      onClick: () => ops.setShowModelSettings(true),
+      onClick: () => {
+        if (host.onOpenModelSettings) host.onOpenModelSettings();
+        else ops.setShowModelSettings(true);
+      },
     },
     {
       key: 'repo',

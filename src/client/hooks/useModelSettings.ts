@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import i18next from 'i18next';
 import type { AgentEngineId, RunMode } from '../../shared/contracts.js';
 import type { ModelProtocol, PublicModelConfig, PublicModelSettings } from '../../shared/modelConfig.js';
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, formatContextWindow, parseContextWindow, preferredProfileIdForEngine } from '../../shared/modelConfig.js';
 import { request } from '../api.js';
 import { errorMessage } from '../errorMessage.js';
-import i18n from '../i18n.js';
 
 export type ModelProfileDraft = { name: string; provider: string; protocol: ModelProtocol; baseUrl: string; model: string; contextWindow: string };
 export type ModelMessageKey = 'saving' | 'saved' | 'testing' | 'removed' | 'contextWindowInvalid';
@@ -27,19 +27,19 @@ export function useModelSettings(setError: (error: string) => void, notify: (mes
   const [modelBusy, setModelBusy] = useState(false);
   const [modelMessage, setModelMessage] = useState<ModelMessage>(null);
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        const [settings, engineInfo] = await Promise.all([
-          request<PublicModelSettings>('/api/v1/model-config'),
-          request<{ default: AgentEngineId }>('/api/v1/agent-engine'),
-        ]);
-        setModelSettings(settings);
-        setEngineDefault(engineInfo.default);
-        setEngine(engineInfo.default);
-      } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    })();
-  }, []);
+  const refreshModelSettings = useCallback(async () => {
+    try {
+      const [settings, engineInfo] = await Promise.all([
+        request<PublicModelSettings>('/api/v1/model-config'),
+        request<{ default: AgentEngineId }>('/api/v1/agent-engine'),
+      ]);
+      setModelSettings(settings);
+      setEngineDefault(engineInfo.default);
+      setEngine(current => current || engineInfo.default);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+  }, [setError]);
+
+  useEffect(() => { void refreshModelSettings(); }, [refreshModelSettings]);
 
   function resetDraft() {
     setModelDraft(EMPTY_DRAFT);
@@ -79,7 +79,7 @@ export function useModelSettings(setError: (error: string) => void, notify: (mes
         ? await request<PublicModelSettings>(`/api/v1/model-config/profiles/${editingProfileId}`, { method: 'PUT', body })
         : await request<PublicModelSettings>('/api/v1/model-config/profiles', { method: 'POST', body });
       setModelSettings(saved); resetDraft(); setModelFormOpen(false); setModelMessage({ kind: 'status', key: 'saved' });
-      notify(i18n.t('ops.toast.modelSaved'));
+      notify(i18next.t('ops.toast.modelSaved'));
     } catch (reason) { setModelMessage({ kind: 'error', message: errorMessage(reason) }); }
     finally { setModelBusy(false); }
   }
@@ -108,7 +108,7 @@ export function useModelSettings(setError: (error: string) => void, notify: (mes
       const updated = await request<PublicModelSettings>(`/api/v1/model-config/profiles/${id}/activate`, { method: 'POST' });
       setModelSettings(updated);
       const activeProfile = updated.profiles.find(profile => profile.id === updated.activeId);
-      if (activeProfile) notify(i18n.t('ops.toast.modelActivated', { name: activeProfile.name }));
+      if (activeProfile) notify(i18next.t('ops.toast.modelActivated', { name: activeProfile.name }));
     }
     catch (reason) { setModelMessage({ kind: 'error', message: errorMessage(reason) }); }
     finally { setModelBusy(false); }
@@ -125,7 +125,7 @@ export function useModelSettings(setError: (error: string) => void, notify: (mes
       setModelSettings(await request<PublicModelSettings>(`/api/v1/model-config/profiles/${id}`, { method: 'DELETE' }));
       if (editingProfileId === id) { resetDraft(); setModelFormOpen(false); }
       setModelMessage({ kind: 'status', key: 'removed' });
-      notify(i18n.t('ops.toast.modelRemoved'));
+      notify(i18next.t('ops.toast.modelRemoved'));
     } catch (reason) { setModelMessage({ kind: 'error', message: errorMessage(reason) }); }
     finally { setModelBusy(false); }
   }
@@ -135,6 +135,6 @@ export function useModelSettings(setError: (error: string) => void, notify: (mes
     modelDraft, setModelDraft, editingProfileId, modelFormOpen,
     engineDefault, engine, setEngine: selectEngine, syncEngine: setEngine, mode, setMode,
     modelApiKey, setModelApiKey, modelBusy, modelMessage, setModelMessage,
-    startNewModelProfile, editModelProfile, cancelModelEdit, saveModelProfile, testModelConfig, activateModelProfile, deleteModelProfile,
+    startNewModelProfile, editModelProfile, cancelModelEdit, saveModelProfile, testModelConfig, activateModelProfile, deleteModelProfile, refreshModelSettings,
   };
 }

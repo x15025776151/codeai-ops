@@ -5,7 +5,7 @@ import { diagnose } from './diagnosis.js';
 import { judgeEvaluation } from './evalJudge.js';
 import { applyJudgeOutcome, expectsJudge } from './evaluation.js';
 import { log } from './log.js';
-import type { ModelConfigService } from './modelConfig.js';
+import type { OpsModelConfigPort } from './host.js';
 import { DomainError } from './projectService.js';
 import { excerpt } from './redaction.js';
 import { leanEvent, type RunEventBus } from './runEvents.js';
@@ -40,13 +40,14 @@ export interface RunLaunchDeps {
   secrets: SecretStore;
   dataDir: () => string;
   environment: () => TestEnvironmentService;
-  modelConfig: () => ModelConfigService;
+  modelConfig: () => OpsModelConfigPort;
   controllers: Map<string, AbortController>;
   activeRuns: Set<Promise<void>>;
   runEvents: RunEventBus;
   evaluations: Map<string, Run>;
   configuredAgent: () => DiagnosticAgentPort | undefined;
   codeaiAgent: () => DiagnosticAgentPort;
+  resolveClaudeCliPath?: () => Promise<string | undefined>;
 }
 
 export async function checkModelAvailability(deps: Pick<RunLaunchDeps, 'configuredAgent' | 'modelConfig'>, engine: AgentEngineId): Promise<string | undefined> {
@@ -67,7 +68,12 @@ export function launchDiagnosisRun(deps: RunLaunchDeps, run: Run, project: Proje
   const agent = deps.configuredAgent() ?? (
     run.engine === 'codeai'
       ? deps.codeaiAgent()
-      : claudeAgent(project.repositories.find(isRepositoryEnabled)?.path ?? project.repositories[0]?.path ?? process.cwd(), deps.modelConfig(), deps.dataDir())
+      : claudeAgent(
+          project.repositories.find(isRepositoryEnabled)?.path ?? project.repositories[0]?.path ?? process.cwd(),
+          deps.modelConfig(),
+          deps.dataDir(),
+          deps.resolveClaudeCliPath,
+        )
   );
   let lastEvidencePersist = 0;
   const task = diagnose(run, project, agent, secrets, controller.signal, event => {

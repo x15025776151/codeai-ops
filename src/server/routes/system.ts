@@ -20,87 +20,93 @@ const APP_VERSION = (() => {
 export function registerSystemRoutes(deps: RouteDeps) {
   const { app, store, persist, secrets } = deps;
 
-  app.get('/api/v1/health', (_req, res) => res.json({ status: 'ok', version: APP_VERSION }));
-  app.get('/api/v1/auth/verify', (_req, res) => res.json({ data: { ok: true } }));
-  app.get('/api/v1/fs/directories', async (req, res) => {
-    let input: ReturnType<typeof directoryQueryInput.parse>;
-    try { input = directoryQueryInput.parse({ path: typeof req.query.path === 'string' ? req.query.path : undefined }); }
-    catch { res.status(400).json({ error: '目录路径无效' }); return; }
-    try { res.json({ data: await listDirectory(input.path) }); }
-    catch (error) { res.status(400).json({ error: `无法读取目录：${error instanceof Error ? error.message : String(error)}` }); }
-  });
-  app.get('/api/v1/storage', (_req, res) => {
-    res.json({
-      data: {
-        dataDir: deps.dataDir(),
-        defaultDir: bootstrapDir(),
-        source: deps.storage.source,
-        envLocked: deps.storage.envLocked,
-      },
+  app.get('/v1/health', (_req, res) => res.json({ status: 'ok', version: APP_VERSION }));
+  app.get('/v1/auth/verify', (_req, res) => res.json({ data: { ok: true } }));
+  if (deps.features.directoryBrowserRoute) {
+    app.get('/v1/fs/directories', async (req, res) => {
+      let input: ReturnType<typeof directoryQueryInput.parse>;
+      try { input = directoryQueryInput.parse({ path: typeof req.query.path === 'string' ? req.query.path : undefined }); }
+      catch { res.status(400).json({ error: '目录路径无效' }); return; }
+      try { res.json({ data: await listDirectory(input.path) }); }
+      catch (error) { res.status(400).json({ error: `无法读取目录：${error instanceof Error ? error.message : String(error)}` }); }
     });
-  });
-  app.post('/api/v1/storage/migrate', async (req, res) => {
-    if (deps.storage.envLocked) { res.status(409).json({ error: '当前数据目录由环境变量 CODEAI_OPS_HOME 指定，无法在页面更改' }); return; }
-    let input: ReturnType<typeof storageMigrateInput.parse>;
-    try { input = storageMigrateInput.parse(req.body ?? {}); }
-    catch { res.status(400).json({ error: '请填写有效的目标目录' }); return; }
-    await deps.projectLock.runGlobal(async () => {
-      if ((await deps.environment().status()).running) {
-        res.status(409).json({ error: '有诊断、环境修改或测试环境正在运行，请完成后重试' }); return;
-      }
-      const previousDir = deps.dataDir();
-      let target: string;
-      try { target = await validateTarget(previousDir, input.targetDir); }
-      catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : '目标目录不可用' }); return; }
-      await store.flush();
-      let migratedFiles: number;
-      try { migratedFiles = await copyAndVerify(previousDir, target); }
-      catch (error) { res.status(500).json({ error: error instanceof Error ? error.message : '数据迁移失败' }); return; }
-      try {
-        deps.rebindDataDir(target);
-        await persist();
-        await writeLocationPointer(bootstrapDir(), target);
-      } catch (error) {
-        deps.rebindDataDir(previousDir);
-        await persist().catch(() => undefined);
-        res.status(500).json({ error: `切换数据目录失败：${error instanceof Error ? error.message : String(error)}` });
-        return;
-      }
-      deps.storage.source = target === path.resolve(bootstrapDir()) ? 'default' : 'pointer';
-      res.json({ data: { dataDir: target, previousDir, keptOldCopy: true, migratedFiles } });
-    }, '有诊断、环境修改或测试环境正在运行，请完成后重试');
-  });
+  }
+  if (deps.features.storageRoutes) {
+    app.get('/v1/storage', (_req, res) => {
+      res.json({
+        data: {
+          dataDir: deps.dataDir(),
+          defaultDir: bootstrapDir(),
+          source: deps.storage.source,
+          envLocked: deps.storage.envLocked,
+        },
+      });
+    });
+    app.post('/v1/storage/migrate', async (req, res) => {
+      if (deps.storage.envLocked) { res.status(409).json({ error: '当前数据目录由环境变量 CODEAI_OPS_HOME 指定，无法在页面更改' }); return; }
+      let input: ReturnType<typeof storageMigrateInput.parse>;
+      try { input = storageMigrateInput.parse(req.body ?? {}); }
+      catch { res.status(400).json({ error: '请填写有效的目标目录' }); return; }
+      await deps.projectLock.runGlobal(async () => {
+        if ((await deps.environment().status()).running) {
+          res.status(409).json({ error: '有诊断、环境修改或测试环境正在运行，请完成后重试' }); return;
+        }
+        const previousDir = deps.dataDir();
+        let target: string;
+        try { target = await validateTarget(previousDir, input.targetDir); }
+        catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : '目标目录不可用' }); return; }
+        await store.flush();
+        let migratedFiles: number;
+        try { migratedFiles = await copyAndVerify(previousDir, target); }
+        catch (error) { res.status(500).json({ error: error instanceof Error ? error.message : '数据迁移失败' }); return; }
+        try {
+          deps.rebindDataDir(target);
+          await persist();
+          await writeLocationPointer(bootstrapDir(), target);
+        } catch (error) {
+          deps.rebindDataDir(previousDir);
+          await persist().catch(() => undefined);
+          res.status(500).json({ error: `切换数据目录失败：${error instanceof Error ? error.message : String(error)}` });
+          return;
+        }
+        deps.storage.source = target === path.resolve(bootstrapDir()) ? 'default' : 'pointer';
+        res.json({ data: { dataDir: target, previousDir, keptOldCopy: true, migratedFiles } });
+      }, '有诊断、环境修改或测试环境正在运行，请完成后重试');
+    });
+  }
 
-  app.get('/api/v1/model-config', async (_req, res) => res.json({ data: await deps.modelConfig().settings() }));
-  app.get('/api/v1/agent-engine', (_req, res) => res.json({ data: { default: deps.defaultEngine, engines: AGENT_ENGINES } }));
-  app.post('/api/v1/model-config/profiles', async (req, res) => {
-    try {
-      const input = modelProfileInput.parse(req.body);
-      res.status(201).json({ data: await deps.modelConfig().create(input) });
-    } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid model configuration' }); }
-  });
-  app.put('/api/v1/model-config/profiles/:id', async (req, res) => {
-    try {
-      const input = modelProfileInput.parse(req.body);
-      res.json({ data: await deps.modelConfig().update(req.params.id, input) });
-    } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid model configuration' }); }
-  });
-  app.post('/api/v1/model-config/profiles/:id/activate', async (req, res) => {
+  app.get('/v1/model-config', async (_req, res) => res.json({ data: await deps.modelConfig().settings() }));
+  app.post('/v1/model-config/profiles/:id/activate', async (req, res) => {
     try { res.json({ data: await deps.modelConfig().activate(req.params.id) }); }
     catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid model configuration' }); }
   });
-  app.delete('/api/v1/model-config/profiles/:id', async (req, res) => {
-    try { res.json({ data: await deps.modelConfig().remove(req.params.id) }); }
-    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid model configuration' }); }
-  });
-  app.post('/api/v1/model-config/test', async (req, res) => {
-    try {
-      const input = modelTestInput.parse(req.body ?? {});
-      res.json({ data: await deps.modelConfig().test(input) });
-    } catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : 'Model connection test failed' }); }
-  });
+  app.get('/v1/agent-engine', (_req, res) => res.json({ data: { default: deps.defaultEngine, engines: AGENT_ENGINES } }));
+  if (deps.features.modelConfigRoutes) {
+    app.post('/v1/model-config/profiles', async (req, res) => {
+      try {
+        const input = modelProfileInput.parse(req.body);
+        res.status(201).json({ data: await deps.modelConfig().create(input) });
+      } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid model configuration' }); }
+    });
+    app.put('/v1/model-config/profiles/:id', async (req, res) => {
+      try {
+        const input = modelProfileInput.parse(req.body);
+        res.json({ data: await deps.modelConfig().update(req.params.id, input) });
+      } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid model configuration' }); }
+    });
+    app.delete('/v1/model-config/profiles/:id', async (req, res) => {
+      try { res.json({ data: await deps.modelConfig().remove(req.params.id) }); }
+      catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid model configuration' }); }
+    });
+    app.post('/v1/model-config/test', async (req, res) => {
+      try {
+        const input = modelTestInput.parse(req.body ?? {});
+        res.json({ data: await deps.modelConfig().test(input) });
+      } catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : 'Model connection test failed' }); }
+    });
+  }
 
-  app.post('/api/v1/env/export', async (req, res) => {
+  app.post('/v1/env/export', async (req, res) => {
     try {
       const input = envExportInput.parse(req.body ?? {});
       const exportable = [...store.projects.values()].filter(project => !deps.environment().isTestProject(project.id));
@@ -119,14 +125,14 @@ export function registerSystemRoutes(deps: RouteDeps) {
       res.json({ data: bundle });
     } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : '环境导出失败' }); }
   });
-  app.post('/api/v1/env/import/validate', async (req, res) => {
+  app.post('/v1/env/import/validate', async (req, res) => {
     try {
       const input = envImportValidateInput.parse(req.body ?? {});
       const { summary } = await analyzeEnvBundle(input.bundle, input.passphrase);
       res.json({ data: summary });
     } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : '环境文件校验失败' }); }
   });
-  app.post('/api/v1/env/import', async (req, res) => {
+  app.post('/v1/env/import', async (req, res) => {
     await deps.projectLock.runGlobal(async () => {
       try {
         const input = envImportInput.parse(req.body ?? {});

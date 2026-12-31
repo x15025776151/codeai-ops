@@ -1,4 +1,4 @@
-import { AnthropicMessagesProvider, OpenAIChatProvider } from '@codeai/agent-core';
+import { AnthropicMessagesProvider, OpenAIChatProvider, type ModelProvider } from '@codeai/agent-core';
 import { AgentHost, createDefaultHostDeps, type AgentEventMap, type ModelProviderResolver } from '@codeai/agent-runtime';
 import type { AgentRunOptions, DiagnosticAgentPort } from './agent.js';
 import type { ModelProtocol } from '../shared/modelConfig.js';
@@ -35,25 +35,26 @@ function modelIdleTimeoutMs(): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-/** 「模型设置」页的最小依赖面，`ModelConfigService` 结构上满足它。 */
+/** 「模型设置」页的最小依赖面，`ModelConfigService` 与宿主桥接器结构上均满足它。 */
 export interface OpsModelSettings {
-  resolveModel(): Promise<{ protocol: ModelProtocol; baseUrl: string; model: string; apiKey: string; contextWindow?: number }>;
+  resolveModel(): Promise<{ protocol: ModelProtocol; baseUrl: string; model: string; apiKey: string; contextWindow?: number; provider?: ModelProvider }>;
 }
 
 /** 「模型设置」页 → 内核 ModelRef。CodeAI 引擎与 Claude 引擎因此共用同一份模型配置。 */
 export function opsModelResolver(settings: OpsModelSettings): ModelProviderResolver {
   return {
     async resolve() {
-      const { protocol, baseUrl, model, apiKey, contextWindow } = await settings.resolveModel();
-      // OpenAI Chat 网关由内核适配器做 Anthropic ↔ Chat 双向转换；思考字段不发送（C1）。
-      const provider = protocol === 'openai-chat'
+      const { protocol, baseUrl, model, apiKey, contextWindow, provider: provided } = await settings.resolveModel();
+      // 宿主已预装配 provider（如复用 webcc 代理、防挂起与思考保护）时直接使用；
+      // 独立模式下按协议构造默认适配器（OpenAI Chat 思考字段不发送 C1）。
+      const provider = provided ?? (protocol === 'openai-chat'
         ? new OpenAIChatProvider({ baseUrl, apiKey, thinkingStyle: 'none' })
         // 判定与 CodeAI 产品侧（agentEngine/codeai/modelResolver.ts）一致：官方端点用 x-api-key 并保留 adaptive；
         // 第三方 Anthropic 兼容网关用 Bearer，且不发 adaptive（网关普遍拒绝，开思考会 400）。
         : (() => {
             const official = /^https:\/\/api\.anthropic\.com(?:[/:]|$)/i.test(baseUrl);
             return new AnthropicMessagesProvider({ baseUrl, apiKey, bearerAuth: !official, noAdaptiveThinking: !official });
-          })();
+          })());
       return {
         ref: {
           provider, model, contextWindow: contextWindow ?? CONTEXT_WINDOW_TOKENS, maxOutputTokens: MAX_OUTPUT_TOKENS,

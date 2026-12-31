@@ -41,13 +41,13 @@ export function registerProjectMemoryRoutes(deps: RouteDeps) {
     throw error;
   };
 
-  app.get('/api/v1/projects/:id/memories', (req, res) => {
+  app.get('/v1/projects/:id/memories', (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     res.json({ data: { memories: project.memories ?? [] } });
   });
 
-  app.post('/api/v1/projects/:id/memories', async (req, res) => {
+  app.post('/v1/projects/:id/memories', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     const parsed = projectMemoryInput.safeParse(req.body);
@@ -58,7 +58,7 @@ export function registerProjectMemoryRoutes(deps: RouteDeps) {
     } catch (error) { handleError(res, error); }
   });
 
-  app.post('/api/v1/projects/:id/memories/approve-all', async (req, res) => {
+  app.post('/v1/projects/:id/memories/approve-all', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     const parsed = approveAllInput.safeParse(req.body ?? {});
@@ -69,7 +69,7 @@ export function registerProjectMemoryRoutes(deps: RouteDeps) {
     } catch (error) { handleError(res, error); }
   });
 
-  app.post('/api/v1/projects/:id/memories/audit', async (req, res) => {
+  app.post('/v1/projects/:id/memories/audit', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     try {
@@ -85,7 +85,7 @@ export function registerProjectMemoryRoutes(deps: RouteDeps) {
     }
   });
 
-  app.patch('/api/v1/projects/:id/memories/:memoryId', async (req, res) => {
+  app.patch('/v1/projects/:id/memories/:memoryId', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     const parsed = projectMemoryPatchInput.safeParse(req.body);
@@ -96,7 +96,7 @@ export function registerProjectMemoryRoutes(deps: RouteDeps) {
     } catch (error) { handleError(res, error); }
   });
 
-  app.post('/api/v1/projects/:id/memories/:memoryId/verify', async (req, res) => {
+  app.post('/v1/projects/:id/memories/:memoryId/verify', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     try {
@@ -105,7 +105,7 @@ export function registerProjectMemoryRoutes(deps: RouteDeps) {
     } catch (error) { handleError(res, error); }
   });
 
-  app.delete('/api/v1/projects/:id/memories/:memoryId', async (req, res) => {
+  app.delete('/v1/projects/:id/memories/:memoryId', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     try {
@@ -114,7 +114,7 @@ export function registerProjectMemoryRoutes(deps: RouteDeps) {
     } catch (error) { handleError(res, error); }
   });
 
-  app.post('/api/v1/projects/:id/memories/:memoryId/approve', async (req, res) => {
+  app.post('/v1/projects/:id/memories/:memoryId/approve', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     const parsed = memoryApproveInput.safeParse(req.body ?? {});
@@ -125,7 +125,7 @@ export function registerProjectMemoryRoutes(deps: RouteDeps) {
     } catch (error) { handleError(res, error); }
   });
 
-  app.post('/api/v1/projects/:id/memories/:memoryId/reject', async (req, res) => {
+  app.post('/v1/projects/:id/memories/:memoryId/reject', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     try {
@@ -134,7 +134,7 @@ export function registerProjectMemoryRoutes(deps: RouteDeps) {
     } catch (error) { handleError(res, error); }
   });
 
-  app.get('/api/v1/runs/:id/memory-extraction', (req, res) => {
+  app.get('/v1/runs/:id/memory-extraction', (req, res) => {
     const run = runs.get(req.params.id);
     if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
     const project = findProject(run.projectId);
@@ -142,7 +142,7 @@ export function registerProjectMemoryRoutes(deps: RouteDeps) {
     res.json({ data: buildRunMemoryView(run, project, { isTestProject: deps.environment().isTestProject(project.id) }) });
   });
 
-  app.post('/api/v1/runs/:id/memory-extract', async (req, res) => {
+  app.post('/v1/runs/:id/memory-extract', async (req, res) => {
     const run = runs.get(req.params.id);
     if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
     const project = findProject(run.projectId);

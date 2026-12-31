@@ -13,13 +13,13 @@ export function registerProjectSkillRoutes(deps: RouteDeps) {
     return project && !deps.environment().isTestProject(project.id) ? project : undefined;
   };
 
-  app.get('/api/v1/projects/:id/skills', (req, res) => {
+  app.get('/v1/projects/:id/skills', (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     res.json({ data: project.skills ?? [] });
   });
 
-  app.post('/api/v1/projects/:id/skills', async (req, res) => {
+  app.post('/v1/projects/:id/skills', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     let input: ReturnType<typeof projectSkillInput.parse>;
@@ -35,7 +35,7 @@ export function registerProjectSkillRoutes(deps: RouteDeps) {
     });
   });
 
-  app.put('/api/v1/projects/:id/skills/:skillId', async (req, res) => {
+  app.put('/v1/projects/:id/skills/:skillId', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     let input: ReturnType<typeof projectSkillInput.parse>;
@@ -52,7 +52,7 @@ export function registerProjectSkillRoutes(deps: RouteDeps) {
     });
   });
 
-  app.delete('/api/v1/projects/:id/skills/:skillId', async (req, res) => {
+  app.delete('/v1/projects/:id/skills/:skillId', async (req, res) => {
     const project = findProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     await projectLock.run(project.id, async () => {

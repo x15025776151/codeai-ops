@@ -16,16 +16,17 @@ export function registerRunRoutes(deps: RouteDeps) {
     persist, secrets: deps.secrets, dataDir: deps.dataDir, environment: deps.environment,
     modelConfig: deps.modelConfig, controllers, activeRuns: deps.activeRuns, runEvents,
     evaluations, configuredAgent: deps.configuredAgent, codeaiAgent: deps.codeaiAgent,
+    resolveClaudeCliPath: deps.resolveClaudeCliPath,
   };
 
-  app.get('/api/v1/runs', (_req, res) => res.json({ data: [...runs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100).map(runSummary) }));
-  app.get('/api/v1/runs/:id', (req, res) => {
+  app.get('/v1/runs', (_req, res) => res.json({ data: [...runs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100).map(runSummary) }));
+  app.get('/v1/runs/:id', (req, res) => {
     const run = runs.get(req.params.id);
     if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
     restoreConversation(run);
     res.json({ data: leanRun(run) });
   });
-  app.get('/api/v1/runs/:id/export.md', (req, res) => {
+  app.get('/v1/runs/:id/export.md', (req, res) => {
     const run = runs.get(req.params.id);
     if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
     restoreConversation(run);
@@ -33,7 +34,7 @@ export function registerRunRoutes(deps: RouteDeps) {
     res.setHeader('Content-Disposition', `attachment; filename="run-${run.id}.md"`);
     res.send(runToMarkdown(run, /^en/i.test(req.headers['accept-language'] ?? '') ? 'en' : 'zh'));
   });
-  app.delete('/api/v1/runs/:id', async (req, res) => {
+  app.delete('/v1/runs/:id', async (req, res) => {
     const run = runs.get(req.params.id);
     if (!run || deps.environment().isTestProject(run.projectId)) { res.status(404).json({ error: 'Run not found' }); return; }
     if (run.status === 'running' || controllers.has(run.id)) { res.status(409).json({ error: '诊断正在进行，无法删除' }); return; }
@@ -43,7 +44,7 @@ export function registerRunRoutes(deps: RouteDeps) {
     try { await persist(); } catch (error) { runs.set(run.id, run); if (evaluation) evaluations.set(run.id, evaluation); throw error; }
     res.status(204).end();
   });
-  app.post('/api/v1/runs', async (req, res) => {
+  app.post('/v1/runs', async (req, res) => {
     const parsed = runInput.safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ error: 'Invalid symptom or model-consent acknowledgement' }); return; }
     const input = parsed.data;
@@ -81,7 +82,7 @@ export function registerRunRoutes(deps: RouteDeps) {
       if (!launched) { controllers.delete(run.id); runs.delete(run.id); }
     }
   });
-  app.post('/api/v1/runs/:id/followups', async (req, res) => {
+  app.post('/v1/runs/:id/followups', async (req, res) => {
     const run = runs.get(req.params.id);
     if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
     if (run.status === 'running' || controllers.has(run.id)) { res.status(409).json({ error: 'Wait for the current diagnostic turn to finish' }); return; }
@@ -121,13 +122,13 @@ export function registerRunRoutes(deps: RouteDeps) {
       }
     }
   });
-  app.post('/api/v1/runs/:id/cancel', (req, res) => {
+  app.post('/v1/runs/:id/cancel', (req, res) => {
     const controller = controllers.get(req.params.id);
     if (!controller) { res.status(409).json({ error: 'Run is not active' }); return; }
     controller.abort();
     res.status(202).json({ data: { cancelled: true } });
   });
-  app.get('/api/v1/runs/:id/events', (req, res) => {
+  app.get('/v1/runs/:id/events', (req, res) => {
     const run = runs.get(req.params.id);
     if (!run) { res.status(404).json({ error: 'Run not found' }); return; }
     res.status(200).set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });

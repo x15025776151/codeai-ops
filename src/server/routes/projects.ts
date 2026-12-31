@@ -14,21 +14,21 @@ export function registerProjectRoutes(deps: RouteDeps) {
   const { projects, runs, evaluations } = store;
   const serviceDeps: ProjectServiceDeps = { projects, runs, evaluations, secrets, projectLock, persist };
 
-  app.get('/api/v1/projects', (_req, res) => res.json({ data: [...projects.values()].filter(project => !deps.environment().isTestProject(project.id)).map(publicProject) }));
-  app.post('/api/v1/projects', async (req, res) => {
+  app.get('/v1/projects', (_req, res) => res.json({ data: [...projects.values()].filter(project => !deps.environment().isTestProject(project.id)).map(publicProject) }));
+  app.post('/v1/projects', async (req, res) => {
     let input: ReturnType<typeof projectInput.parse>;
     try { input = projectInput.parse(req.body); }
     catch { res.status(400).json({ error: '请填写仓库名称、有效的仓库目录，生产 commit 须为 7–40 位十六进制 SHA' }); return; }
     const project = await createProjectRecord(serviceDeps, input);
     res.status(201).json({ data: publicProject(project) });
   });
-  app.delete('/api/v1/projects/:id', async (req, res) => {
+  app.delete('/v1/projects/:id', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project || deps.environment().isTestProject(project.id)) { res.status(404).json({ error: 'Project not found' }); return; }
     await deleteProjectRecord(serviceDeps, project);
     res.status(204).end();
   });
-  app.post('/api/v1/projects/:id/repositories', async (req, res) => {
+  app.post('/v1/projects/:id/repositories', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project || deps.environment().isTestProject(project.id)) { res.status(404).json({ error: 'Project not found' }); return; }
     let input: ReturnType<typeof repositoryInput.parse>;
@@ -37,7 +37,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
     const repository = await addProjectRepository(serviceDeps, project, input);
     res.status(201).json({ data: repository });
   });
-  app.patch('/api/v1/projects/:id/repositories/:repoId', async (req, res) => {
+  app.patch('/v1/projects/:id/repositories/:repoId', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project || deps.environment().isTestProject(project.id)) { res.status(404).json({ error: 'Repository not found' }); return; }
     let input: ReturnType<typeof repositoryUpdateInput.parse>;
@@ -46,7 +46,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
     const next = await updateProjectRepository(serviceDeps, project, req.params.repoId, input);
     res.json({ data: next });
   });
-  app.patch('/api/v1/projects/:id/knowledge', async (req, res) => {
+  app.patch('/v1/projects/:id/knowledge', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project || deps.environment().isTestProject(project.id)) { res.status(404).json({ error: 'Project not found' }); return; }
     let input: ReturnType<typeof projectKnowledgeInput.parse>;
@@ -55,13 +55,13 @@ export function registerProjectRoutes(deps: RouteDeps) {
     await updateProjectKnowledge(serviceDeps, project, input.knowledge);
     res.json({ data: publicProject(project) });
   });
-  app.delete('/api/v1/projects/:id/repositories/:repoId', async (req, res) => {
+  app.delete('/v1/projects/:id/repositories/:repoId', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project || deps.environment().isTestProject(project.id)) { res.status(404).json({ error: 'Repository not found' }); return; }
     await removeProjectRepository(serviceDeps, project, req.params.repoId);
     res.status(204).end();
   });
-  app.post('/api/v1/projects/:id/resources/validate', async (req, res) => {
+  app.post('/v1/projects/:id/resources/validate', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     try {
@@ -73,7 +73,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
       res.status(422).json({ error: readableError(error, 'Resource connection validation failed') });
     }
   });
-  app.post('/api/v1/projects/:id/resources/check', async (req, res) => {
+  app.post('/v1/projects/:id/resources/check', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     if (deps.environment().isTestProject(project.id)) { res.status(403).json({ error: '测试环境请通过验证工具管理' }); return; }
@@ -82,7 +82,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
     const results = await checkProjectResources(project, parsed.data.environment, secrets);
     res.json({ data: results });
   });
-  app.post('/api/v1/projects/:id/resources/:resourceId/check', async (req, res) => {
+  app.post('/v1/projects/:id/resources/:resourceId/check', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     if (deps.environment().isTestProject(project.id)) { res.status(403).json({ error: '测试环境请通过验证工具管理' }); return; }
@@ -91,7 +91,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
     const result = await checkSavedResource(project, resource, secrets, AbortSignal.timeout(12_000));
     res.json({ data: result });
   });
-  app.post('/api/v1/ssh/fingerprint', async (req, res) => {
+  app.post('/v1/ssh/fingerprint', async (req, res) => {
     const parsed = sshFingerprintInput.safeParse({ host: typeof req.body?.host === 'string' ? req.body.host.trim() : req.body?.host, port: req.body?.port === undefined || req.body?.port === '' ? 22 : Number(req.body.port) });
     if (!parsed.success) { res.status(400).json({ error: '请输入有效的 SSH 主机名和端口' }); return; }
     try {
@@ -99,7 +99,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
       res.json({ data: { fingerprint } });
     } catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : '读取 SSH 主机指纹失败' }); }
   });
-  app.post('/api/v1/projects/:id/resources', async (req, res) => {
+  app.post('/v1/projects/:id/resources', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     if (deps.environment().isTestProject(project.id)) { res.status(403).json({ error: '测试环境请通过验证工具管理' }); return; }
@@ -114,7 +114,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
       }
     });
   });
-  app.put('/api/v1/projects/:id/resources/:resourceId', async (req, res) => {
+  app.put('/v1/projects/:id/resources/:resourceId', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     if (deps.environment().isTestProject(project.id)) { res.status(403).json({ error: '测试环境请通过验证工具管理' }); return; }
@@ -131,7 +131,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
       }
     });
   });
-  app.post('/api/v1/projects/:id/resources/:resourceId/duplicate', async (req, res) => {
+  app.post('/v1/projects/:id/resources/:resourceId/duplicate', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     if (deps.environment().isTestProject(project.id)) { res.status(403).json({ error: '测试环境请通过验证工具管理' }); return; }
@@ -147,7 +147,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
       } catch (error) { res.status(422).json({ error: error instanceof Error ? error.message : '复制后的连接验证或保存失败' }); }
     });
   });
-  app.patch('/api/v1/projects/:id/resources/:resourceId', async (req, res) => {
+  app.patch('/v1/projects/:id/resources/:resourceId', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project || deps.environment().isTestProject(project.id)) { res.status(404).json({ error: 'Project not found' }); return; }
     let input: ReturnType<typeof resourceToggleInput.parse>;
@@ -156,7 +156,7 @@ export function registerProjectRoutes(deps: RouteDeps) {
     const resource = await toggleProjectResource(serviceDeps, project, req.params.resourceId, input.enabled);
     res.json({ data: publicResource(resource) });
   });
-  app.delete('/api/v1/projects/:id/resources/:resourceId', async (req, res) => {
+  app.delete('/v1/projects/:id/resources/:resourceId', async (req, res) => {
     const project = projects.get(req.params.id);
     if (!project) { res.status(404).json({ error: 'Project not found' }); return; }
     if (deps.environment().isTestProject(project.id)) { res.status(403).json({ error: '测试环境请通过验证工具管理' }); return; }
