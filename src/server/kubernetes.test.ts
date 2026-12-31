@@ -723,6 +723,38 @@ test('grepfilelogs greps whitelisted container log files with a literal pattern 
   assert.equal(requested, false);
 });
 
+test('filelogs and grepfilelogs support compressed archives and archive::member paths over kube-apiserver exec', async () => {
+  const commands: string[][] = [];
+  await withExecServer((req, socket) => {
+    const cmd = new URL(req.url ?? '', 'http://placeholder').searchParams.getAll('command');
+    commands.push(cmd);
+    const archiveMarker = /__OPS_ARCHIVE_[a-f0-9]+__/.exec(cmd[2] ?? '')?.[0] ?? '__OPS_ARCHIVE__';
+    socket.write(channelFrame(1, `${archiveMarker}\n/var/log/app/logs.tar.gz::app.log\n/var/log/app/logs.tar.gz::err.log\n`));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    const conn = connection(server, { api: 'apiserver' });
+    const listing = JSON.parse(await readKubernetes(conn, 'filelogs web-0 app /var/log/app/logs.tar.gz', 'shop', [], ['/var/log/app']));
+    assert.equal(listing.kind, 'archive');
+    assert.deepEqual(listing.files, ['/var/log/app/logs.tar.gz::app.log', '/var/log/app/logs.tar.gz::err.log']);
+    assert.match(listing.note, /archive::member/);
+    assert.deepEqual(commands[0].slice(3), ['sh', '/var/log/app/logs.tar.gz']);
+  });
+  await withExecServer((req, socket) => {
+    const cmd = new URL(req.url ?? '', 'http://placeholder').searchParams.getAll('command');
+    commands.push(cmd);
+    socket.write(channelFrame(1, '7:ERROR timeout\n'));
+    socket.write(wsFrame(8, Buffer.from([0x03, 0xe8])));
+    socket.end();
+  }, async server => {
+    const conn = connection(server, { api: 'apiserver' });
+    const output = JSON.parse(await readKubernetes(conn, 'grepfilelogs web-0 app /var/log/app/logs.tar.gz::err.log timeout', 'shop', [], ['/var/log/app']));
+    assert.equal(output.kind, 'grep');
+    assert.equal(output.matchedLines, 1);
+    assert.deepEqual(commands[1].slice(3), ['sh', '/var/log/app/logs.tar.gz', 'timeout', 'err.log']);
+  });
+});
+
 test('greplogs fetches recent pod logs, filters literal matches and keeps the last 50', async () => {
   const urls: string[] = [];
   const manyLines = Array.from({ length: 6000 }, (_, index) => index % 100 === 0 ? `line ${index} ERROR ACL` : `line ${index} ok`).join('\n') + '\n';

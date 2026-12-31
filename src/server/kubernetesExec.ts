@@ -4,7 +4,8 @@ import https from 'node:https';
 import type { Duplex } from 'node:stream';
 import type { K8sApiType } from '../shared/kubernetes.js';
 import {
-  containerLogScript, createListMarker, EXEC_OUTPUT_LIMIT, LIST_MARKER, resolveContainerLogPath, validateGrepPattern,
+  containerLogScript, createArchiveMarker, createListMarker, EXEC_OUTPUT_LIMIT, LIST_MARKER,
+  parseContainerListOutput, resolveContainerLogPath, validateGrepPattern,
   type ContainerLogResult, type ContainerLogTarget,
 } from './containerLogScript.js';
 
@@ -129,13 +130,20 @@ export function readContainerLogFile(
   conn.signal.throwIfAborted();
 
   const marker = createListMarker();
+  const archiveMarker = createArchiveMarker();
+  const script = containerLogScript(resolved.entry, resolved.listing, mode, marker, {
+    format: resolved.format,
+    hasMember: resolved.member !== undefined,
+    archiveMarker,
+  });
   const query = new URLSearchParams();
   query.append('command', '/bin/sh');
   query.append('command', '-c');
-  query.append('command', containerLogScript(resolved.entry, resolved.listing, mode, marker));
+  query.append('command', script);
   query.append('command', 'sh');
   query.append('command', resolved.scriptPath);
   if (pattern !== undefined) query.append('command', pattern);
+  if (resolved.member !== undefined) query.append('command', resolved.member);
   query.set('container', target.container);
   query.set('stdout', 'true');
   query.set('stderr', 'true');
@@ -179,9 +187,9 @@ export function readContainerLogFile(
         return;
       }
       if (!stdout && stderr) { fail(new Error(stderr.trim())); return; }
-      if (stdout.startsWith(`${marker}\n`) || stdout.trim() === marker) {
-        const files = stdout.slice(stdout.indexOf(marker) + marker.length).split('\n').map(line => line.trim()).filter(Boolean);
-        finish(() => resolve({ kind: 'files', files }));
+      const listed = parseContainerListOutput(stdout, marker, archiveMarker);
+      if (listed) {
+        finish(() => resolve({ kind: 'files', files: listed.files, source: listed.source }));
         return;
       }
       finish(() => resolve({ kind: 'log', text: stderr ? `${stdout}${stderr}` : stdout, truncated }));

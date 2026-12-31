@@ -6,8 +6,8 @@ export const DOCKER_READ_ACTIONS = [
   { name: 'top', args: '<container>', summary: 'processes running inside the container (up to 50 rows)' },
   { name: 'events', args: '[window]', summary: 'recent container events within a window such as 30m or 1h (default 1h, max 24h), newest 80' },
   { name: 'images', args: '', summary: 'local images: repository tags, id, size, created (up to 100)' },
-  { name: 'filelogs', args: '<container> <path>', summary: 'read a log file inside a container via constrained exec (literal read-only command; path must match the configured logFiles allowlist; a directory path, or a glob path reduced to its directory, lists files there)' },
-  { name: 'grepfilelogs', args: '<container> <path> <pattern...>', summary: 'grep a log file inside a container via constrained exec (literal, case-insensitive, max 50 matches; directory or glob path lists files first; path must match the configured logFiles allowlist)' },
+  { name: 'filelogs', args: '<container> <path>', summary: 'read a log file inside a container via constrained exec (literal read-only command; path or <archive>::<member> must match the configured logFiles allowlist; supports compressed logs .gz/.zip/.tar.gz/.tgz/.bz2/.xz; directories and multi-file archives list entries first)' },
+  { name: 'grepfilelogs', args: '<container> <path> <pattern...>', summary: 'grep a log file inside a container via constrained exec (literal, case-insensitive, max 50 matches; supports compressed logs .gz/.zip/.tar.gz/.tgz/.bz2/.xz; directories and multi-file archives list entries first; path or <archive>::<member> must match the configured logFiles allowlist)' },
   { name: 'greplogs', args: '<container> <pattern...>', summary: 'fetch up to 5000 recent stdout/stderr log lines and return the last 50 lines containing the literal pattern (case-insensitive)' },
 ] as const satisfies readonly { readonly name: string; readonly args: string; readonly summary: string }[];
 

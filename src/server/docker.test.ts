@@ -480,6 +480,50 @@ test('grepfilelogs greps container log files and rejects invalid patterns before
   });
 });
 
+test('filelogs and grepfilelogs handle compressed archives and archive::member paths via exec argv', async () => {
+  const execBodies: Array<{ Cmd?: string[] }> = [];
+  let mode: 'archive-list' | 'member-grep' = 'archive-list';
+  await withServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://docker');
+    const json = (value: unknown, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+    if (req.method === 'GET' && url.pathname === '/containers/web-1/json') return json(WEB_INSPECT);
+    if (req.method === 'POST' && url.pathname === `/containers/${WEB_ID}/exec`) {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => { execBodies.push(JSON.parse(body) as { Cmd?: string[] }); json({ Id: 'exec-zip' }); });
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/exec/exec-zip/start') {
+      req.resume();
+      res.writeHead(200, { 'content-type': 'application/vnd.docker.raw-stream' });
+      const script = execBodies[execBodies.length - 1]?.Cmd?.[2] ?? '';
+      const archiveMarker = /__OPS_ARCHIVE_[a-f0-9]+__/.exec(script)?.[0] ?? '__OPS_ARCHIVE__';
+      res.end(frame(1, mode === 'archive-list'
+        ? `${archiveMarker}\n/var/log/vllm/bundle.zip::a.log\n/var/log/vllm/bundle.zip::b.log\n`
+        : '4:ERROR OOM\n'));
+      return;
+    }
+    json({ message: 'No such container' }, 404);
+  }, async server => {
+    const conn = connection(server);
+    const allow = ['/var/log/vllm'];
+    const listing = JSON.parse(await readDocker(conn, 'filelogs web-1 /var/log/vllm/bundle.zip', ['web-1'], allow));
+    assert.equal(listing.kind, 'archive');
+    assert.deepEqual(listing.files, ['/var/log/vllm/bundle.zip::a.log', '/var/log/vllm/bundle.zip::b.log']);
+    assert.match(listing.note, /archive::member/);
+    assert.deepEqual(execBodies[0].Cmd?.slice(3), ['sh', '/var/log/vllm/bundle.zip']);
+
+    mode = 'member-grep';
+    const grepOut = JSON.parse(await readDocker(conn, 'grepfilelogs web-1 /var/log/vllm/bundle.zip::b.log OOM', ['web-1'], allow));
+    assert.equal(grepOut.kind, 'grep');
+    assert.equal(grepOut.matchedLines, 1);
+    assert.deepEqual(execBodies[1].Cmd?.slice(3), ['sh', '/var/log/vllm/bundle.zip', 'OOM', 'b.log']);
+
+    await assert.rejects(readDocker(conn, 'filelogs web-1 /var/log/vllm/vllm.log::a.log', ['web-1'], allow), /Archive member syntax "::" is only supported/);
+    await assert.rejects(readDocker(conn, 'filelogs web-1 /var/log/vllm/bundle.zip::../secret', ['web-1'], allow), /Invalid archive member path/);
+  });
+});
+
 test('greplogs filters container stdout/stderr and enforces arguments and scope', async () => {
   const requests: string[] = [];
   await withServer((req, res) => dockerFixtures(req, res, requests), async server => {

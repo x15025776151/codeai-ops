@@ -1,4 +1,13 @@
-import { containerLogScript, createListMarker, resolveContainerLogPath, validateGrepPattern, EXEC_OUTPUT_LIMIT, type ContainerLogResult } from './containerLogScript.js';
+import {
+  containerLogScript,
+  createArchiveMarker,
+  createListMarker,
+  parseContainerListOutput,
+  resolveContainerLogPath,
+  validateGrepPattern,
+  EXEC_OUTPUT_LIMIT,
+  type ContainerLogResult,
+} from './containerLogScript.js';
 import { DockerHttpError, dockerRequest, JSON_LIMIT, TRUNCATED_MARKER, type DockerConnection } from './dockerHttp.js';
 
 const EXEC_START_LIMIT = 256 * 1024;
@@ -35,7 +44,17 @@ export async function readDockerContainerLogFile(conn: DockerConnection, target:
   const pattern = mode === 'grep' ? validateGrepPattern(target.pattern ?? '') : undefined;
   const resolved = resolveContainerLogPath(allowedEntries, target.path);
   const marker = createListMarker();
-  const cmd = ['/bin/sh', '-c', containerLogScript(resolved.entry, resolved.listing, mode, marker), 'sh', resolved.scriptPath, ...(pattern !== undefined ? [pattern] : [])];
+  const archiveMarker = createArchiveMarker();
+  const script = containerLogScript(resolved.entry, resolved.listing, mode, marker, {
+    format: resolved.format,
+    hasMember: resolved.member !== undefined,
+    archiveMarker,
+  });
+  const cmd = [
+    '/bin/sh', '-c', script, 'sh', resolved.scriptPath,
+    ...(pattern !== undefined ? [pattern] : []),
+    ...(resolved.member !== undefined ? [resolved.member] : []),
+  ];
   const created = await dockerRequest(conn, {
     method: 'POST',
     pathSuffix: `/containers/${encodeURIComponent(target.containerId)}/exec`,
@@ -72,10 +91,8 @@ export async function readDockerContainerLogFile(conn: DockerConnection, target:
   const raw = started.truncated ? started.body.subarray(0, started.body.length - TRUNCATED_MARKER.length) : started.body;
   const { stdout, stderr } = demuxDockerLogStream(raw, false);
   if (!stdout && stderr) throw new Error(stderr.trim().slice(0, 1000));
-  if (stdout.startsWith(`${marker}\n`) || stdout.trim() === marker) {
-    const files = stdout.slice(stdout.indexOf(marker) + marker.length).split('\n').map(line => line.trim()).filter(Boolean);
-    return { kind: 'files', files };
-  }
+  const listed = parseContainerListOutput(stdout, marker, archiveMarker);
+  if (listed) return { kind: 'files', files: listed.files, source: listed.source };
   const truncated = started.truncated || stdout.length > EXEC_OUTPUT_LIMIT;
   const text = `${stdout.slice(-EXEC_OUTPUT_LIMIT)}${stderr ? `\n[STDERR]\n${stderr.slice(-2048)}` : ''}`;
   return { kind: 'log', text, truncated };

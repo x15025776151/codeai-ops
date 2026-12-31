@@ -34,7 +34,7 @@ export const EVAL_TRIGGER_RULES: EvalTriggerRule[] = [
   },
   {
     id: 'collector-ssh', kind: 'lab', scenarios: '*',
-    patterns: ['src/server/collectors/ssh.ts', 'src/server/collectors/connection.ts', 'src/server/logGuard.ts'],
+    patterns: ['src/server/collectors/ssh.ts', 'src/server/collectors/connection.ts', 'src/server/logGuard.ts', 'src/server/logArchive.ts'],
     reason: 'SSH 采集是所有场景的必备证据来源',
   },
   {
@@ -69,17 +69,17 @@ export const EVAL_TRIGGER_RULES: EvalTriggerRule[] = [
   },
   {
     id: 'collector-k8s', kind: 'lab', scenarios: ['k8s-pod-crashloop'],
-    patterns: ['src/server/collectors/kubernetes.ts', 'src/server/kubernetesClient.ts', 'src/server/kubernetesExec.ts'],
+    patterns: ['src/server/collectors/kubernetes.ts', 'src/server/kubernetesClient.ts', 'src/server/kubernetesExec.ts', 'src/server/containerLogScript.ts', 'src/server/logArchive.ts'],
     reason: 'Kubernetes 采集变更（Kubernetes 场景）',
   },
   {
     id: 'collector-docker', kind: 'lab', scenarios: ['docker-container-oom'],
-    patterns: ['src/server/collectors/docker.ts', 'src/server/dockerClient.ts', 'src/server/dockerConnection.ts', 'src/server/dockerHttp.ts', 'src/server/dockerExec.ts'],
+    patterns: ['src/server/collectors/docker.ts', 'src/server/dockerClient.ts', 'src/server/dockerConnection.ts', 'src/server/dockerHttp.ts', 'src/server/dockerExec.ts', 'src/server/containerLogScript.ts', 'src/server/logArchive.ts'],
     reason: 'Docker 采集变更（Docker 场景）',
   },
   {
     id: 'collector-nginx', kind: 'lab', scenarios: ['nginx-502'],
-    patterns: ['src/server/collectors/nginx.ts', 'src/server/nginxConnection.ts', 'src/server/logGuard.ts'],
+    patterns: ['src/server/collectors/nginx.ts', 'src/server/nginxConnection.ts', 'src/server/logGuard.ts', 'src/server/logArchive.ts'],
     reason: 'nginx 采集变更（nginx 场景）',
   },
   {

@@ -1,6 +1,45 @@
 const GLOB = /[*?]/;
 export const CONCRETE_LOG_PATH = /^\/[A-Za-z0-9_./-]+$/;
 export const SAFE_GLOB_ENTRY = /^\/[A-Za-z0-9_./*?-]+$/;
+export const ARCHIVE_MEMBER_SEPARATOR = '::';
+export const ARCHIVE_MEMBER_PATH = /^(?:\.\/)?[A-Za-z0-9_.][A-Za-z0-9_./:@+-]*$/;
+const ARCHIVE_MEMBER_MAX_LEN = 512;
+
+export type ParsedLogTarget = { filePath: string; member?: string };
+
+export function validateArchiveMember(member: string): string {
+  if (!member || member.length > ARCHIVE_MEMBER_MAX_LEN) {
+    throw new Error(`Invalid archive member path: ${member}`);
+  }
+  if (
+    !ARCHIVE_MEMBER_PATH.test(member)
+    || member.startsWith('/')
+    || member.endsWith('/')
+    || member.startsWith('-')
+    || member.includes('//')
+    || member.includes(ARCHIVE_MEMBER_SEPARATOR)
+  ) {
+    throw new Error(`Invalid archive member path: ${member}`);
+  }
+  const stripped = member.startsWith('./') ? member.slice(2) : member;
+  const segments = stripped.split('/');
+  if (!stripped || segments.some(segment => !segment || segment === '.' || segment === '..')) {
+    throw new Error(`Invalid archive member path: ${member}`);
+  }
+  return member;
+}
+
+/** 拆分普通日志路径或 `<归档路径>::<成员路径>`；不校验白名单，仅做语法与成员安全校验。 */
+export function parseLogTarget(candidate: string): ParsedLogTarget {
+  const index = candidate.indexOf(ARCHIVE_MEMBER_SEPARATOR);
+  if (index === -1) return { filePath: candidate };
+  const filePath = candidate.slice(0, index);
+  const member = candidate.slice(index + ARCHIVE_MEMBER_SEPARATOR.length);
+  if (!filePath || member.includes(ARCHIVE_MEMBER_SEPARATOR)) {
+    throw new Error(`Invalid log path: ${candidate}`);
+  }
+  return { filePath, member: validateArchiveMember(member) };
+}
 
 export function shellQuote(value: string) {
   if (/[\x00-\x1f'\\]/.test(value)) throw new Error('Invalid argument characters');

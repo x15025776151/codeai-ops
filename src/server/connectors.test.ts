@@ -137,6 +137,20 @@ test('grep_log uses a literal pattern and tail_log reuses log restrictions', () 
   assert.match(empty, /No log entries configured/);
 });
 
+test('ssh log_tail and grep_log support compressed logs and archive::member syntax while rejecting unsafe members', () => {
+  const gzTail = command('log_tail', '/var/log/nginx/access.log.1.gz');
+  assert.match(gzTail, /readlink -f/);
+  assert.match(gzTail, /gzip -dc/);
+  const zipMember = command('host_read', 'grep_log /var/log/nginx/bundle.zip::sub/error.log 502');
+  assert.match(zipMember, /'sub\/error\.log'/);
+  assert.match(zipMember, /unzip -p/);
+  assert.throws(() => command('log_tail', '/var/log/nginx/access.log::a.log'), /Archive member syntax "::" is only supported/);
+  assert.throws(() => command('log_tail', '/var/log/nginx/access.log.gz::a.log'), /Archive member syntax "::" is only supported/);
+  assert.throws(() => command('log_tail', '/var/log/nginx/bundle.zip::../etc/passwd'), /Invalid archive member path/);
+  assert.throws(() => command('log_tail', '/var/log/nginx/bundle.zip::*.log'), /Invalid archive member path/);
+  assert.throws(() => command('log_tail', '/etc/secret.zip::a.log'), /Log path not allowed/);
+});
+
 test('collectionTimeoutMs grants dedicated wall-clock budget to sql_chunked_query', () => {
   const prevSql = process.env.CODEAI_OPS_SQL_TIMEOUT_MS;
   const prevChunked = process.env.CODEAI_OPS_SQL_CHUNKED_TIMEOUT_MS;

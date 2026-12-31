@@ -595,15 +595,20 @@ export async function readKubernetes(conn: K8sConnection, argument: string | und
       const logPath = args[2];
       const result = await readContainerLogFile(conn, { pod, container, path: logPath }, logFiles, conn.signal);
       if (result.kind === 'files') {
+        const isArchive = result.source === 'archive';
         return JSON.stringify({
-          kind: 'directory',
+          kind: isArchive ? 'archive' : 'directory',
           pod,
           container,
           path: logPath,
           files: result.files,
           note: result.files.length
-            ? `"${logPath}" is a directory; call filelogs again with one of the concrete file paths in files`
-            : 'no regular files matched in this directory; check the logFiles allowlist of the kubernetes resource',
+            ? (isArchive
+              ? `"${logPath}" is an archive containing multiple files; call filelogs again with one of the archive::member paths in files`
+              : `"${logPath}" is a directory; call filelogs again with one of the concrete file paths in files`)
+            : (isArchive
+              ? 'archive contains no regular files'
+              : 'no regular files matched in this directory; check the logFiles allowlist of the kubernetes resource'),
         });
       }
       return summarizeLogs(result.text, { kind: 'log', pod, container, path: logPath }, result.truncated || result.text.length > LOG_OUTPUT_LIMIT);
@@ -617,15 +622,20 @@ export async function readKubernetes(conn: K8sConnection, argument: string | und
       const pattern = validateGrepPattern(args.slice(3).join(' '));
       const result = await readContainerLogFile(conn, { pod, container, path: logPath }, logFiles, conn.signal, { mode: 'grep', pattern });
       if (result.kind === 'files') {
+        const isArchive = result.source === 'archive';
         return JSON.stringify({
-          kind: 'directory',
+          kind: isArchive ? 'archive' : 'directory',
           pod,
           container,
           path: logPath,
           files: result.files,
           note: result.files.length
-            ? `"${logPath}" is a directory; call grepfilelogs again with one of the concrete file paths in files`
-            : 'no regular files matched in this directory; check the logFiles allowlist of the kubernetes resource',
+            ? (isArchive
+              ? `"${logPath}" is an archive containing multiple files; call grepfilelogs again with one of the archive::member paths in files`
+              : `"${logPath}" is a directory; call grepfilelogs again with one of the concrete file paths in files`)
+            : (isArchive
+              ? 'archive contains no regular files'
+              : 'no regular files matched in this directory; check the logFiles allowlist of the kubernetes resource'),
         });
       }
       const matchedLines = result.text ? result.text.split('\n').filter(Boolean).length : 0;

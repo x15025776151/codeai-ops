@@ -41,3 +41,14 @@ test('unknown recipes and non-nginx operations are rejected', () => {
   assert.throws(() => buildNginxCommand(nginx, 'nginx_read', ''), /nginx_read requires a recipe/);
   assert.throws(() => buildNginxCommand(nginx, 'host_read', 'processes'), /nginx_status and nginx_read only/);
 });
+
+test('nginx grep supports rotated compressed logs and archive::member paths', () => {
+  const withDir = { ...nginx, logFiles: ['/var/log/nginx'] };
+  const gz = buildNginxCommand(withDir, 'nginx_read', 'grep_access /var/log/nginx/access.log.1.gz 502');
+  assert.match(gz, /gzip -dc/);
+  const zip = buildNginxCommand(withDir, 'nginx_read', 'grep_error /var/log/nginx/rotated.zip::error.log timeout');
+  assert.match(zip, /'error\.log'/);
+  assert.match(zip, /unzip -p/);
+  assert.throws(() => buildNginxCommand(withDir, 'nginx_read', 'grep_error /var/log/nginx/error.log::a timeout'), /Archive member syntax "::" is only supported/);
+  assert.throws(() => buildNginxCommand(withDir, 'nginx_read', 'grep_error /var/log/nginx/rotated.zip::../x timeout'), /Invalid archive member path/);
+});

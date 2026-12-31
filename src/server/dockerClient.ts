@@ -362,11 +362,16 @@ export async function readDocker(conn: DockerConnection, argument: string | unde
       const resolved = await resolveContainer(conn, args[0], scope);
       const result = await readDockerContainerLogFile(conn, { containerId: resolved.id, containerName: resolved.name, path: args[1] }, logFiles);
       if (result.kind === 'files') {
+        const isArchive = result.source === 'archive';
         return JSON.stringify({
-          kind: 'directory', container: resolved.name, path: args[1], files: result.files,
+          kind: isArchive ? 'archive' : 'directory', container: resolved.name, path: args[1], files: result.files,
           note: result.files.length
-            ? 'call filelogs again with one of the concrete file paths in files'
-            : 'no regular files matched; check the logFiles allowlist of the docker resource',
+            ? (isArchive
+              ? `"${args[1]}" is an archive containing multiple files; call filelogs again with one of the archive::member paths in files`
+              : 'call filelogs again with one of the concrete file paths in files')
+            : (isArchive
+              ? 'archive contains no regular files'
+              : 'no regular files matched; check the logFiles allowlist of the docker resource'),
         });
       }
       return JSON.stringify({ kind: 'log', container: resolved.name, path: args[1], truncated: result.truncated, log: result.text });
@@ -379,11 +384,16 @@ export async function readDocker(conn: DockerConnection, argument: string | unde
       const resolved = await resolveContainer(conn, args[0], scope);
       const result = await readDockerContainerLogFile(conn, { containerId: resolved.id, containerName: resolved.name, path: args[1], mode: 'grep', pattern }, logFiles);
       if (result.kind === 'files') {
+        const isArchive = result.source === 'archive';
         return JSON.stringify({
-          kind: 'directory', container: resolved.name, path: args[1], files: result.files,
+          kind: isArchive ? 'archive' : 'directory', container: resolved.name, path: args[1], files: result.files,
           note: result.files.length
-            ? 'call grepfilelogs again with one of the concrete file paths in files'
-            : 'no regular files matched; check the logFiles allowlist of the docker resource',
+            ? (isArchive
+              ? `"${args[1]}" is an archive containing multiple files; call grepfilelogs again with one of the archive::member paths in files`
+              : 'call grepfilelogs again with one of the concrete file paths in files')
+            : (isArchive
+              ? 'archive contains no regular files'
+              : 'no regular files matched; check the logFiles allowlist of the docker resource'),
         });
       }
       const matchedLines = result.text ? result.text.split('\n').filter(Boolean).length : 0;

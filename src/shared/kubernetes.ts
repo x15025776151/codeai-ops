@@ -13,8 +13,8 @@ export const K8S_READ_ACTIONS = [
   { name: 'deployments', args: '', summary: 'deployments: desired/ready/available replicas, images, conditions' },
   { name: 'nodes', args: '', summary: 'node readiness, pressure conditions, taints, capacity' },
   { name: 'metrics', args: '[pod]', summary: 'pod CPU/memory usage from metrics-server' },
-  { name: 'filelogs', args: '<pod> <container> <path>', summary: 'read a log file inside a pod container via constrained exec (kube-apiserver connection only; path must match the configured logFiles allowlist; a directory path, or a glob path reduced to its directory, lists files there)' },
-  { name: 'grepfilelogs', args: '<pod> <container> <path> <pattern...>', summary: 'grep a log file inside a pod container via constrained exec (literal, case-insensitive, max 50 matches; directory or glob path lists files first; kube-apiserver connection only; path must match the configured logFiles allowlist)' },
+  { name: 'filelogs', args: '<pod> <container> <path>', summary: 'read a log file inside a pod container via constrained exec (kube-apiserver connection only; path or <archive>::<member> must match the configured logFiles allowlist; supports compressed logs .gz/.zip/.tar.gz/.tgz/.bz2/.xz; directories and multi-file archives list entries first)' },
+  { name: 'grepfilelogs', args: '<pod> <container> <path> <pattern...>', summary: 'grep a log file inside a pod container via constrained exec (literal, case-insensitive, max 50 matches; supports compressed logs .gz/.zip/.tar.gz/.tgz/.bz2/.xz; directories and multi-file archives list entries first; kube-apiserver connection only; path or <archive>::<member> must match the configured logFiles allowlist)' },
   { name: 'greplogs', args: '<pod> <container> <current|previous> <pattern...>', summary: 'fetch up to 5000 recent pod log lines and return the last 50 lines containing the literal pattern (case-insensitive)' },
 ] as const satisfies readonly K8sReadAction[];
 
