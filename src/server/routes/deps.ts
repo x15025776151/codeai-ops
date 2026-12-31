@@ -5,7 +5,7 @@ import type { SecretStore } from '../collectors/connection.js';
 import type { OpsModelConfigPort, OpsServerFeatures } from '../host.js';
 import type { createProjectLock } from '../projectLock.js';
 import type { RunEventBus } from '../runEvents.js';
-import type { createStore } from '../store.js';
+import type { createStore, PersistScope } from '../store.js';
 import type { TestEnvironmentService } from '../testEnvironment.js';
 
 export type StorageState = { source: StorageSource; envLocked: boolean };
@@ -14,7 +14,7 @@ export type StorageState = { source: StorageSource; envLocked: boolean };
 export interface RouteDeps {
   app: express.IRouter;
   store: ReturnType<typeof createStore>;
-  persist: () => Promise<void>;
+  persist: (scope?: PersistScope) => Promise<void>;
   secrets: SecretStore;
   dataDir: () => string;
   environment: () => TestEnvironmentService;

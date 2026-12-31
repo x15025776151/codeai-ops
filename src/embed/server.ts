@@ -9,3 +9,4 @@ export type { DiagnosticAgentPort, AgentRunOptions, AgentCallbacks } from '../se
 export { readSshHostFingerprint, type SecretStore } from '../server/connectors.js';
 export type { StoredModelProfile } from '../server/modelConfig.js';
 export { bootstrapDir, copyAndVerify } from '../server/storage.js';
+export { hasPersistedOpsState } from '../server/storePersistence.js';

@@ -9,9 +9,10 @@ import type { OpsModelConfigPort } from './host.js';
 import { DomainError } from './projectService.js';
 import { excerpt } from './redaction.js';
 import { leanEvent, type RunEventBus } from './runEvents.js';
+import type { PersistScope } from './store.js';
 import type { TestEnvironmentService } from './testEnvironment.js';
 
-/** 采集中证据的落盘节流窗口：既保证中途重启可回放，又避免每个事件都写 state.json。 */
+/** 采集中证据的落盘节流窗口：既保证中途重启可回放，又避免每个事件都写盘。 */
 const EVIDENCE_PERSIST_INTERVAL_MS = 2000;
 
 export function leanRun(run: Run): Run {
@@ -36,7 +37,7 @@ export function resolveFollowupMessage(run: Run, input: { message?: string; retr
 }
 
 export interface RunLaunchDeps {
-  persist: () => Promise<void>;
+  persist: (scope?: PersistScope) => Promise<void>;
   secrets: SecretStore;
   environment: () => TestEnvironmentService;
   modelConfig: () => OpsModelConfigPort;
@@ -65,12 +66,13 @@ export function launchDiagnosisRun(deps: RunLaunchDeps, run: Run, project: Proje
   };
   const agent = deps.configuredAgent() ?? deps.codeaiAgent();
   let lastEvidencePersist = 0;
+  const runScope: PersistScope = { kind: 'run', projectId: run.projectId, runId: run.id };
   const task = diagnose(run, project, agent, secrets, controller.signal, event => {
     runEvents.publish(run, event);
-    if (event.type === 'turn') void persist().catch(() => undefined);
+    if (event.type === 'turn') void persist(runScope).catch(() => undefined);
     else if (event.type === 'evidence' && Date.now() - lastEvidencePersist >= EVIDENCE_PERSIST_INTERVAL_MS) {
       lastEvidencePersist = Date.now();
-      void persist().catch(() => undefined);
+      void persist(runScope).catch(() => undefined);
     }
   }, userMessage, followup).then(async status => {
     if (status === 'completed' && run.scenarioId) {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -110,6 +110,18 @@ test('readLocationPointer ignores corrupt pointers and resolveDataDir honours CO
   } finally { delete process.env.CODEAI_OPS_HOME; }
 });
 
+async function readProjectNames(dataDir: string): Promise<string[]> {
+  const projectsDir = path.join(dataDir, 'projects');
+  const entries = await readdir(projectsDir, { withFileTypes: true }).catch(() => []);
+  const names: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const raw = JSON.parse(await readFile(path.join(projectsDir, entry.name, 'project.json'), 'utf8')) as { project: { name: string } };
+    names.push(raw.project.name);
+  }
+  return names.sort();
+}
+
 test('migrating copies data, skips worktrees cache, switches the active directory and keeps the old copy', async () => {
   const target = path.join(root, 'migrated');
   const created = await call<Project>('POST', '/api/v1/projects', { name: 'before-migration', repositories: [{ name: 'repo', path: repo }] });
@@ -117,7 +129,7 @@ test('migrating copies data, skips worktrees cache, switches the active director
   // 预置顶层 worktrees 缓存目录，迁移时应跳过避免在新数据目录制造失效的 git worktree 孤立残留
   await mkdir(path.join(defaultDir, 'worktrees', 'repo-hash', 'deadbeef'), { recursive: true });
   await writeFile(path.join(defaultDir, 'worktrees', 'repo-hash', 'deadbeef', 'cached.txt'), 'stale');
-  const oldState = await readFile(path.join(defaultDir, 'state.json'), 'utf8');
+  const oldNames = await readProjectNames(defaultDir);
 
   const migrated = await call<StorageMigrationResult>('POST', '/api/v1/storage/migrate', { targetDir: target });
   assert.equal(migrated.status, 200, migrated.error);
@@ -126,9 +138,8 @@ test('migrating copies data, skips worktrees cache, switches the active director
   assert.equal(migrated.data?.keptOldCopy, true);
   assert.ok((migrated.data?.migratedFiles ?? 0) >= 1);
 
-  const newState = JSON.parse(await readFile(path.join(target, 'state.json'), 'utf8')) as { projects: Array<{ name: string }> };
-  assert.deepEqual(newState.projects.map(project => project.name), ['before-migration']);
-  assert.equal(await readFile(path.join(defaultDir, 'state.json'), 'utf8'), oldState);
+  assert.deepEqual(await readProjectNames(target), ['before-migration']);
+  assert.deepEqual(await readProjectNames(defaultDir), oldNames);
   assert.equal(await readLocationPointer(defaultDir), target);
   await assert.rejects(readFile(path.join(target, 'location.json'), 'utf8'));
   await assert.rejects(readFile(path.join(target, 'worktrees', 'repo-hash', 'deadbeef', 'cached.txt'), 'utf8'));
@@ -139,9 +150,8 @@ test('migrating copies data, skips worktrees cache, switches the active director
 
   const second = await call<Project>('POST', '/api/v1/projects', { name: 'after-migration', repositories: [{ name: 'repo', path: repo }] });
   assert.equal(second.status, 201);
-  const updated = JSON.parse(await readFile(path.join(target, 'state.json'), 'utf8')) as { projects: Array<{ name: string }> };
-  assert.deepEqual(updated.projects.map(project => project.name).sort(), ['after-migration', 'before-migration']);
-  assert.equal(await readFile(path.join(defaultDir, 'state.json'), 'utf8'), oldState);
+  assert.deepEqual(await readProjectNames(target), ['after-migration', 'before-migration']);
+  assert.deepEqual(await readProjectNames(defaultDir), oldNames);
 });
 
 test('migrate rejects invalid targets with 400', async () => {

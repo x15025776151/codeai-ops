@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -176,17 +176,23 @@ test('P1 persistence: store keeps newest 100 evaluations, throws on corrupt stat
     const project: Project = { id: 'p1', name: 'proj', repositories: [{ id: 'r1', name: 'repo', path: '/nonexistent/repo-dir' }], resources: [] };
     store.projects.set(project.id, project);
     for (let i = 0; i < 105; i++) {
-      store.evaluations.set(`e-${i}`, { id: `e-${i}`, projectId: 'p1', symptom: `s-${i}`, engine: 'codeai', createdAt: '2026-01-01T00:00:00.000Z', status: 'completed', events: [] });
+      const id = `e-${String(i).padStart(3, '0')}`;
+      const ts = new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString();
+      store.evaluations.set(id, { id, projectId: 'p1', symptom: `s-${i}`, engine: 'codeai', createdAt: ts, status: 'completed', events: [] });
     }
     await store.persist();
-    const raw = JSON.parse(await readFile(path.join(dir, 'state.json'), 'utf8')) as { evaluations: Run[] };
-    assert.equal(raw.evaluations.length, 100);
-    assert.equal(raw.evaluations[0].id, 'e-5');
-    assert.equal(raw.evaluations[99].id, 'e-104');
+    const evalFiles = (await readdir(path.join(dir, 'evaluations'))).sort();
+    assert.equal(evalFiles.length, 100);
+    assert.equal(evalFiles[0], 'e-005.json');
+    assert.equal(evalFiles[99], 'e-104.json');
 
     const restored = createStore({ getDataDir: () => dir, isTestProject: () => false });
     await restored.restore();
     assert.equal(restored.projects.has('p1'), true, 'unreachable repository must not wipe the project');
+
+    await writeFile(path.join(dir, 'projects', 'p1', 'project.json'), '{corrupt json');
+    const brokenShard = createStore({ getDataDir: () => dir, isTestProject: () => false });
+    await assert.rejects(() => brokenShard.restore());
 
     await writeFile(path.join(dir, 'state.json'), '{corrupt json');
     const broken = createStore({ getDataDir: () => dir, isTestProject: () => false });

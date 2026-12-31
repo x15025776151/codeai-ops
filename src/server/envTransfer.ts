@@ -1,6 +1,4 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync } from 'node:crypto';
-import { copyFile } from 'node:fs/promises';
-import path from 'node:path';
 import { DEFAULT_ENVIRONMENT, normalizeEnvironmentName, resourceInput, type Project, type Repository, type Resource, type Run } from '../shared/contracts.js';
 import { ENV_BUNDLE_FORMAT, ENV_BUNDLE_VERSION, MODEL_SECRET_ID, envBundleSchema, type EnvBundle, type EnvImportResult, type EnvImportSummary } from '../shared/envTransfer.js';
 import type { SecretStore } from './connectors.js';
@@ -9,6 +7,7 @@ import { DEFAULT_CONTEXT_WINDOW_TOKENS, type ModelProtocol } from '../shared/mod
 import { repoRoot, resolveCommit } from './repository.js';
 import { normalizeResource } from './resourceKinds/index.js';
 import { convertRawDockerViaResources } from './resourceMigration.js';
+import { backupStateData } from './storePersistence.js';
 
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
@@ -234,8 +233,8 @@ export async function applyEnvBundle(options: {
     nextRuns = new Map([...existing.runs].filter(([, run]) => importedProjectIds.has(run.projectId)));
     nextEvaluations = new Map([...existing.evaluations].filter(([, run]) => importedProjectIds.has(run.projectId)));
     try {
-      await copyFile(path.join(options.dataDir, 'state.json'), path.join(options.dataDir, `state.json.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`));
-    } catch { /* first run: no state file to back up */ }
+      await backupStateData(options.dataDir);
+    } catch { /* first run: no state data to back up */ }
   } else {
     nextProjects = new Map(existing.projects);
     for (const project of imported) {

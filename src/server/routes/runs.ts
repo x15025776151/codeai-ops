@@ -40,7 +40,14 @@ export function registerRunRoutes(deps: RouteDeps) {
     runs.delete(run.id);
     const evaluation = evaluations.get(run.id);
     evaluations.delete(run.id);
-    try { await persist(); } catch (error) { runs.set(run.id, run); if (evaluation) evaluations.set(run.id, evaluation); throw error; }
+    try {
+      await persist({
+        kind: 'deleteRun',
+        projectId: run.projectId,
+        runId: run.id,
+        ...(evaluation ? { evaluationId: run.id } : {}),
+      });
+    } catch (error) { runs.set(run.id, run); if (evaluation) evaluations.set(run.id, evaluation); throw error; }
     res.status(204).end();
   });
   app.post('/v1/runs', async (req, res) => {
@@ -102,7 +109,7 @@ export function registerRunRoutes(deps: RouteDeps) {
       const message = resolveFollowupMessage(run, parsed.data);
       run.status = 'running';
       const event = appendEvent(run, { type: 'state', status: 'running' });
-      await persist();
+      await persist({ kind: 'run', projectId: run.projectId, runId: run.id });
       runEvents.broadcast(run, event);
       launched = true;
       res.status(202).json({ data: leanRun(run) });

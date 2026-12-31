@@ -11,7 +11,7 @@ import { log } from './log.js';
 import { createProjectLock, LockConflictError } from './projectLock.js';
 import { CodeAIDiagnosticAgent } from './codeaiAgent.js';
 import { RunEventBus } from './runEvents.js';
-import { createStore } from './store.js';
+import { createStore, type PersistScope } from './store.js';
 import { bootstrapDir, resolveDataDir } from './storage.js';
 import { TestEnvironmentService } from './testEnvironment.js';
 import { ModelConfigService } from './modelConfig.js';
@@ -36,7 +36,7 @@ export interface OpsKernel {
   runs: ReturnType<typeof createStore>['runs'];
   secrets: SecretStore;
   projectLock: ReturnType<typeof createProjectLock>;
-  persist: () => Promise<void>;
+  persist: (scope?: PersistScope) => Promise<void>;
   dataDir: () => string;
   runningCount: () => number;
   flush: () => Promise<void>;

@@ -304,8 +304,10 @@ test('diagnostic session can be deleted once finished but not while running', as
   const list = (await (await fetch(`${url}/api/v1/runs`)).json() as { data: Array<Record<string, unknown>> }).data;
   assert.ok(list.every(item => item.id !== run.id));
   assert.ok(list.every(item => !('events' in item) && typeof item.eventCount === 'number' && typeof item.usage === 'object'));
-  const state = JSON.parse(await readFile(path.join(root, 'data/state.json'), 'utf8')) as { version?: number };
-  assert.equal(state.version, 5);
+  const runFile = path.join(root, 'data/projects', project.id, 'runs', `${run.id}.json`);
+  await assert.rejects(readFile(runFile, 'utf8'));
+  const savedProject = JSON.parse(await readFile(path.join(root, 'data/projects', project.id, 'project.json'), 'utf8')) as { version?: number };
+  assert.equal(savedProject.version, 6);
 });
 
 test('evidence collected during a turn is persisted before the turn finishes so a restart can replay it', async () => {
@@ -316,12 +318,13 @@ test('evidence collected during a turn is persisted before the turn finishes so 
   const created = await fetch(`${url}/api/v1/runs`, { method: 'POST', headers, body: JSON.stringify({ projectId: project.id, symptom: '证据落盘测试', modelConsent: true }) });
   assert.equal(created.status, 202);
   const run = (await created.json() as { data: Run }).data;
-  // 采集→落盘是异步的，轮询 state.json 直到出现本轮证据或超时
+  // 采集→落盘是异步的，轮询单条会话分片文件直到出现本轮证据或超时
   let persisted = false;
+  const runFile = path.join(root, 'data/projects', project.id, 'runs', `${run.id}.json`);
   for (let attempt = 0; attempt < 100 && !persisted; attempt++) {
     await new Promise(resolve => setTimeout(resolve, 20));
-    const state = JSON.parse(await readFile(path.join(root, 'data/state.json'), 'utf8').catch(() => '{"runs":[]}')) as { runs?: Run[] };
-    persisted = !!state.runs?.find(item => item.id === run.id)?.events.some(event => event.type === 'evidence');
+    const saved = JSON.parse(await readFile(runFile, 'utf8').catch(() => '{}')) as { run?: Run };
+    persisted = !!saved.run?.events.some(event => event.type === 'evidence');
   }
   holdAgent = false; collectThenHold = false; releaseAgent?.();
   assert.ok(persisted, 'evidence was not persisted while the turn was still running');

@@ -130,6 +130,8 @@ test('applyEnvBundle replace clears other projects, deletes stale secrets and ba
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'ops-env-replace-'));
   try {
     await writeFile(path.join(dataDir, 'state.json'), '{}');
+    await mkdir(path.join(dataDir, 'projects', 'old'), { recursive: true });
+    await writeFile(path.join(dataDir, 'projects', 'old', 'project.json'), '{}');
     const existing = {
       projects: new Map([['old', project('old', { resources: [runtimeResource('old-res')] })]]),
       runs: new Map([['run-old', run('run-old', 'old')]]),
@@ -158,6 +160,7 @@ test('applyEnvBundle replace clears other projects, deletes stale secrets and ba
     assert.equal(saved.length, 1);
     assert.equal(saved[0].apiKey, 'model-key');
     assert.ok((await readdir(dataDir)).some(file => file.startsWith('state.json.bak-')));
+    assert.ok((await readdir(dataDir)).some(file => file.startsWith('state-backup-')));
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
 
