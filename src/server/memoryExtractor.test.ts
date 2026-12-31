@@ -156,3 +156,88 @@ test('parseAndSanitizeExtractedOps tolerates verbose LLM output and gracefully t
   assert.equal(ops[0].tags.length, 6);
   assert.ok((ops[0].reason?.length ?? 0) <= 160);
 });
+
+test('buildExtractionDigest does not duplicate injected memories inside existingMemories', () => {
+  const injected: ProjectMemory = {
+    id: 'mem-existing', category: 'pitfall', title: 'pay_logs 全表扫描超时',
+    content: '查询 pay_logs 必须按 created_at 走 sql_chunked_query', status: 'active',
+    source: 'manual', reviewed: true, pinned: false, tags: ['pay_logs'], hitCount: 1,
+    createdAt: '2026-09-01T00:00:00.000Z', updatedAt: '2026-09-01T00:00:00.000Z', verifiedAt: '2026-09-01T00:00:00.000Z',
+  };
+  const other: ProjectMemory = {
+    id: 'mem-other', category: 'fact', title: '其他记忆',
+    content: '另一条有效记忆', status: 'active',
+    source: 'manual', reviewed: true, pinned: false, tags: [], hitCount: 0,
+    createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z', verifiedAt: '2026-12-01T00:00:00.000Z',
+  };
+  const digest = buildExtractionDigest(makeCompletedRun(), makeProject([injected, other]));
+  assert.equal(digest.split('"mem-existing"').length - 1, 1);
+  assert.match(digest, /"mem-other"/);
+});
+
+test('extractRunMemories parses <think> + invalid escapes + trailing commas in a single call without retry', async () => {
+  let calls = 0;
+  const ops = await extractRunMemories({
+    run: makeCompletedRun(),
+    project: makeProject(),
+    complete: async () => {
+      calls++;
+      return '<think>草稿 {"operations":[]}</think>\n{\n  "operations": [{\n    "action": "add",\n    "confidence": "high",\n    "category": "pitfall",\n    "title": "正则过滤日志",\n    "content": "匹配 \\d+ 超时日志走 sql_chunked_query",\n    "tags": ["mysql",],\n  },]\n}';
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(ops.length, 1);
+  assert.match(ops[0].content, /\\d\+/);
+});
+
+test('extractRunMemories performs one repair retry on unparseable output and succeeds', async () => {
+  let calls = 0;
+  let repairPrompt = '';
+  const ops = await extractRunMemories({
+    run: makeCompletedRun(),
+    project: makeProject(),
+    complete: async (_system, user) => {
+      calls++;
+      if (calls === 1) return '{"operations":[{"action":"add","title":"带 "未转义引号" 的标题","content":"truncated';
+      repairPrompt = user;
+      return JSON.stringify({
+        operations: [{ action: 'add', confidence: 'high', category: 'pitfall', title: '修复后的标题', content: '修复后的内容', tags: ['mysql'] }],
+      });
+    },
+  });
+  assert.equal(calls, 2);
+  assert.match(repairPrompt, /模型未返回合法的 JSON 结构/);
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].title, '修复后的标题');
+});
+
+test('extractRunMemories surfaces an accurate Chinese error when repair retry also fails', async () => {
+  let calls = 0;
+  await assert.rejects(
+    extractRunMemories({
+      run: makeCompletedRun(),
+      project: makeProject(),
+      complete: async () => { calls++; return '{"operations": broken'; },
+    }),
+    error => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /模型未返回合法的 JSON 结构/);
+      assert.doesNotMatch(error.message, /报告不是合法的 JSON/);
+      return true;
+    },
+  );
+  assert.equal(calls, 2);
+});
+
+test('extractRunMemories does not retry when complete throws a timeout or network error', async () => {
+  let calls = 0;
+  await assert.rejects(
+    extractRunMemories({
+      run: makeCompletedRun(),
+      project: makeProject(),
+      complete: async () => { calls++; throw new Error('模型请求超时（超过 120s）'); },
+    }),
+    /模型请求超时/,
+  );
+  assert.equal(calls, 1);
+});

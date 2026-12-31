@@ -5,7 +5,7 @@ import {
   assessMemoryFreshness,
   type Project,
 } from '../shared/contracts.js';
-import { parseAndSanitizeExtractedOps, type ExtractedMemoryOp, type MemoryComplete } from './memoryExtractor.js';
+import { completeAndParseMemoryOps, type ExtractedMemoryOp, type MemoryComplete } from './memoryExtractor.js';
 import { excerpt } from './redaction.js';
 
 const MAX_AUDIT_OPS = 5;
@@ -62,7 +62,7 @@ export function buildMemoryAuditPrompt(
     '4. When merging two overlapping memories A and B, emit "update" on the better/higher-hit memory A with the consolidated content and "supersede" (content="") on B to archive the duplicate.',
     '5. Flag memories marked stale/resource_removed, referencing resources/environments no longer configured, or completely duplicated by project knowledge.',
     `6. Keep title <= ${MEMORY_TITLE_MAX} chars and content <= ${MEMORY_CONTENT_MAX} chars. Write in the same language as the existing memories.`,
-    'Reply with one JSON object only: {"operations":[{"action":"update|supersede","targetMemoryId":"existing-id","confidence":"high|medium","category":"pitfall|shortcut|fact|preference","title":"...","content":"...","environment":"*|env","modes":["..."],"resourceKinds":["..."],"tags":["..."],"reason":"why merging/updating/archiving"}]}.',
+    'Reply with one strictly valid raw JSON object only (no markdown code fences, no commentary outside JSON; properly escape all quotes and backslashes inside strings): {"operations":[{"action":"update|supersede","targetMemoryId":"existing-id","confidence":"high|medium","category":"pitfall|shortcut|fact|preference","title":"...","content":"...","environment":"*|env","modes":["..."],"resourceKinds":["..."],"tags":["..."],"reason":"why merging/updating/archiving"}]}.',
   ].join('\n');
 
   const user = [
@@ -84,9 +84,13 @@ export async function auditProjectMemories(input: {
   const activeCount = (input.project.memories ?? []).filter(item => item.status === 'active').length;
   if (!activeCount) return [];
   const { system, user } = buildMemoryAuditPrompt(input.project, input.nowMs);
-  const raw = await input.complete(system, user);
-  return parseAndSanitizeExtractedOps(raw, input.project.memories ?? [], {
+  return completeAndParseMemoryOps({
+    complete: input.complete,
+    system,
+    user,
+    existingMemories: input.project.memories ?? [],
     maxOps: MAX_AUDIT_OPS,
     allowedActions: ['update', 'supersede'],
+    logContext: { kind: 'audit', projectName: input.project.name },
   });
 }

@@ -49,3 +49,21 @@ test('auditProjectMemories rejects fabricated add ops and keeps valid update/sup
   assert.deepEqual(ops.map(op => op.action), ['update', 'supersede']);
   assert.deepEqual(ops.map(op => op.targetMemoryId), ['m1', 'm2']);
 });
+
+test('auditProjectMemories retries once to repair malformed JSON output', async () => {
+  let calls = 0;
+  const project = makeProject();
+  const ops = await auditProjectMemories({
+    project,
+    complete: async () => {
+      calls++;
+      if (calls === 1) return '{"operations":[{"action":"supersede","targetMemoryId":"m2"';
+      return JSON.stringify({
+        operations: [{ action: 'supersede', targetMemoryId: 'm2', confidence: 'high', category: 'pitfall', title: '归档失效条目', content: '', reason: '关联资源已删除' }],
+      });
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].targetMemoryId, 'm2');
+});

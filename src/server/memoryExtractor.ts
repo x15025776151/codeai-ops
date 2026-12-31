@@ -21,6 +21,7 @@ import {
   type Run,
   type RunMode,
 } from '../shared/contracts.js';
+import { log } from './log.js';
 import { lexicalJaccard } from './memory.js';
 import { excerpt, redact } from './redaction.js';
 import { parseReportJson } from './reportJson.js';
@@ -44,9 +45,11 @@ export type ExtractedMemoryOp = {
 
 const MAX_EXTRACTED_OPS = 4;
 const MAX_EXISTING_IN_PROMPT = 40;
+const MAX_RESOURCES_IN_DIGEST = 40;
 const MAX_TOOL_CALLS_IN_DIGEST = 50;
 const MAX_PITFALL_PAIRS = 8;
 const DEDUP_JACCARD_THRESHOLD = 0.75;
+const REPAIR_INPUT_MAX_CHARS = 12_000;
 
 /** 对模型原始输出做容错解析（避免模型轻微超长或输出 null/多余字段导致整次提炼失败），后续统一经 sanitizeText 按契约上限安全裁剪。 */
 const rawOpSchema = z.object({
@@ -194,7 +197,7 @@ export function buildExtractionDigest(run: Run, project: Pick<Project, 'name' | 
     });
 
   const existingMemories = activeMemories
-    .filter(item => !item.environment || item.environment === '*' || normalizeEnvironmentName(item.environment) === env)
+    .filter(item => !injectedIds.has(item.id) && (!item.environment || item.environment === '*' || normalizeEnvironmentName(item.environment) === env))
     .slice(0, MAX_EXISTING_IN_PROMPT)
     .map(item => ({
       id: item.id,
@@ -205,7 +208,14 @@ export function buildExtractionDigest(run: Run, project: Pick<Project, 'name' | 
       ...(item.modes?.length ? { modes: item.modes } : {}),
     }));
 
-  const resources = project.resources.map(r => `${r.kind}/${r.name} (env=${r.environment ?? DEFAULT_ENVIRONMENT})`);
+  const sortedResources = [...project.resources].sort((a, b) => {
+    const aMatch = normalizeEnvironmentName(a.environment ?? DEFAULT_ENVIRONMENT) === env ? 0 : 1;
+    const bMatch = normalizeEnvironmentName(b.environment ?? DEFAULT_ENVIRONMENT) === env ? 0 : 1;
+    return aMatch - bMatch;
+  });
+  const resources = sortedResources
+    .slice(0, MAX_RESOURCES_IN_DIGEST)
+    .map(r => `${r.kind}/${r.name} (env=${r.environment ?? DEFAULT_ENVIRONMENT})`);
   const repos = project.repositories.map(r => r.name);
 
   return [
@@ -235,7 +245,7 @@ export function buildExtractionPrompt(run: Run, project: Pick<Project, 'name' | 
     '4. Use confidence="high" ONLY when directly proven by a tool error->recovery pair, explicit user correction, or strong corroborated evidence; otherwise use confidence="medium".',
     `5. Keep title <= ${MEMORY_TITLE_MAX} chars and content <= ${MEMORY_CONTENT_MAX} chars (1-3 concrete sentences, write in the same language as the user messages).`,
     '6. Set environment to "*" if project-wide, or the exact environment name if specific to one environment. Omit modes (or empty array) if applicable across all modes; otherwise pick from ["incident","general","data"]. Set resourceKinds to relevant kinds (e.g. ["mysql"], ["ssh","docker"], ["repo"]).',
-    'Reply with one JSON object only: {"operations":[{"action":"add|update|supersede|confirm","targetMemoryId":"optional-existing-id","confidence":"high|medium","category":"pitfall|shortcut|fact|preference","title":"...","content":"...","environment":"*|env","modes":["..."],"resourceKinds":["..."],"tags":["..."],"reason":"why this is reusable or why modifying/confirming existing memory"}]}.',
+    'Reply with one strictly valid raw JSON object only (no markdown code fences, no commentary outside JSON; properly escape all quotes and backslashes inside strings): {"operations":[{"action":"add|update|supersede|confirm","targetMemoryId":"optional-existing-id","confidence":"high|medium","category":"pitfall|shortcut|fact|preference","title":"...","content":"...","environment":"*|env","modes":["..."],"resourceKinds":["..."],"tags":["..."],"reason":"why this is reusable or why modifying/confirming existing memory"}]}.',
   ].join('\n');
   return { system, user: buildExtractionDigest(run, project) };
 }
@@ -255,7 +265,9 @@ export function parseAndSanitizeExtractedOps(
   existingMemories: readonly ProjectMemory[] = [],
   options: { maxOps?: number; allowedActions?: readonly MemoryProposalKind[] } = {},
 ): ExtractedMemoryOp[] {
-  const parsedJson = parseReportJson(raw);
+  let parsedJson: unknown;
+  try { parsedJson = parseReportJson(raw); }
+  catch { throw new Error('模型未返回合法的 JSON 结构'); }
   const parsed = extractionOutputSchema.safeParse(parsedJson);
   if (!parsed.success) {
     throw new Error(parsed.error.issues.map(issue => `${issue.path.join('.') || 'operations'}: ${issue.message}`).join('; '));
@@ -326,12 +338,65 @@ export function parseAndSanitizeExtractedOps(
   return results;
 }
 
+/** 调用模型补全并解析经验操作列表；仅在首次解析/结构校验失败时做 1 次轻量 JSON 修复重试（网络/超时错误不重试）。 */
+export async function completeAndParseMemoryOps(input: {
+  complete: MemoryComplete;
+  system: string;
+  user: string;
+  existingMemories: readonly ProjectMemory[];
+  maxOps?: number;
+  allowedActions?: readonly MemoryProposalKind[];
+  logContext?: Record<string, unknown>;
+}): Promise<ExtractedMemoryOp[]> {
+  const raw = await input.complete(input.system, input.user);
+  const parseOptions = {
+    ...(input.maxOps !== undefined ? { maxOps: input.maxOps } : {}),
+    ...(input.allowedActions ? { allowedActions: input.allowedActions } : {}),
+  };
+  try {
+    return parseAndSanitizeExtractedOps(raw, input.existingMemories, parseOptions);
+  } catch (firstError) {
+    const firstReason = firstError instanceof Error ? firstError.message : String(firstError);
+    log('warn', 'memory.llm.parse_failed', {
+      ...input.logContext,
+      reason: firstReason,
+      rawLength: raw.length,
+      rawPreview: excerpt(raw, 400),
+    });
+    const allowedList = (input.allowedActions ?? MEMORY_PROPOSAL_KINDS).join('|');
+    const repairSystem = [
+      'You are a strict JSON formatter. Convert or fix the provided draft into a SINGLE strictly valid JSON object matching:',
+      `{"operations":[{"action":"${allowedList}","targetMemoryId":"optional-existing-id","confidence":"high|medium","category":"pitfall|shortcut|fact|preference","title":"...","content":"...","environment":"*|env","modes":["..."],"resourceKinds":["..."],"tags":["..."],"reason":"..."}]}`,
+      'Rules: Output raw valid JSON ONLY (no markdown fences, no commentary). Properly escape all double quotes and backslashes inside string values. If the draft was truncated mid-item, keep only complete operations and close the JSON cleanly. If there are no valid operations, return {"operations":[]}.',
+    ].join('\n');
+    const repairUser = `Parse error: ${firstReason}\n\nRaw output to fix:\n${excerpt(raw, REPAIR_INPUT_MAX_CHARS)}`;
+    try {
+      const repaired = await input.complete(repairSystem, repairUser);
+      return parseAndSanitizeExtractedOps(repaired, input.existingMemories, parseOptions);
+    } catch (repairError) {
+      const repairReason = repairError instanceof Error ? repairError.message : String(repairError);
+      log('warn', 'memory.llm.repair_failed', {
+        ...input.logContext,
+        firstReason,
+        repairReason,
+        rawLength: raw.length,
+      });
+      throw new Error(`${firstReason}（自动修复重试后仍失败：${repairReason}）`);
+    }
+  }
+}
+
 export async function extractRunMemories(input: {
   complete: MemoryComplete;
   run: Run;
   project: Pick<Project, 'name' | 'resources' | 'repositories' | 'memories'>;
 }): Promise<ExtractedMemoryOp[]> {
   const { system, user } = buildExtractionPrompt(input.run, input.project);
-  const raw = await input.complete(system, user);
-  return parseAndSanitizeExtractedOps(raw, input.project.memories ?? []);
+  return completeAndParseMemoryOps({
+    complete: input.complete,
+    system,
+    user,
+    existingMemories: input.project.memories ?? [],
+    logContext: { kind: 'extract', runId: input.run.id },
+  });
 }
