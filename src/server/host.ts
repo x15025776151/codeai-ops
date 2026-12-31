@@ -27,7 +27,7 @@ export interface OpsModelConfigPort {
   activate(id: string): Promise<PublicModelSettings>;
   save(stored: { provider: string; name?: string; protocol?: ModelProtocol; baseUrl: string; model: string; contextWindow?: number }, apiKey?: string): Promise<PublicModelConfig>;
   resolveModel(profileId?: string): Promise<OpsResolvedModel>;
-  complete(system: string, user: string, maxTokens?: number): Promise<string>;
+  complete(system: string, user: string, maxTokens?: number, options?: { timeoutMs?: number }): Promise<string>;
   test(input?: ModelTestInput): Promise<{ connected: boolean; detail: string }>;
 }
 

@@ -4,7 +4,18 @@ import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, parseContextWindow } from '../shared/modelConfig.js';
 import type { ModelProfileInput, ModelProtocol, ModelTestInput, PublicModelConfig, PublicModelProfile, PublicModelSettings } from '../shared/modelConfig.js';
 import type { SecretStore } from './connectors.js';
+import { log } from './log.js';
 import { MODEL_SECRET_ID } from '../shared/envTransfer.js';
+
+export const DEFAULT_COMPLETE_TIMEOUT_MS = 120_000;
+
+/** 非流式单次补全默认超时（毫秒）：默认 120s，可由 CODEAI_OPS_COMPLETE_TIMEOUT_MS 覆盖。 */
+export function completeTimeoutMs(): number {
+  const raw = process.env.CODEAI_OPS_COMPLETE_TIMEOUT_MS;
+  if (!raw) return DEFAULT_COMPLETE_TIMEOUT_MS;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : DEFAULT_COMPLETE_TIMEOUT_MS;
+}
 
 const LEGACY_PROFILE_ID = 'default';
 const secretIdOf = (profileId: string) => profileId === LEGACY_PROFILE_ID ? MODEL_SECRET_ID : `${MODEL_SECRET_ID}:${profileId}`;
@@ -28,39 +39,147 @@ function chatCompletionsUrl(baseUrl: string) {
   return `${b}/v1/chat/completions`;
 }
 
+type ModelContentBlock = {
+  type?: string;
+  text?: unknown;
+  content?: unknown;
+};
+
 type ModelChatResult = {
-  content?: Array<{ type: string; text?: string }>;
+  content?: string | ModelContentBlock[];
+  stop_reason?: string;
   choices?: Array<{
-    message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown };
+    message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown; refusal?: unknown };
     text?: unknown;
     finish_reason?: string;
   }>;
   error?: unknown;
+  code?: unknown;
+  message?: unknown;
+  msg?: unknown;
+  detail?: unknown;
 };
 
-/** OpenAI Chat 响应取文本：content 字符串 / content 分段数组 / 思考字段 / 旧式 choices[0].text。 */
-function openaiChatText(result: ModelChatResult): string {
-  const choice = result.choices?.[0];
+const RETRY_MIN_MAX_TOKENS = 16_384;
+
+function extractPartText(part: unknown): string {
+  if (typeof part === 'string') return part;
+  if (!part || typeof part !== 'object') return '';
+  const record = part as { text?: unknown; content?: unknown };
+  if (typeof record.text === 'string') return record.text;
+  if (record.text && typeof record.text === 'object' && typeof (record.text as { value?: unknown }).value === 'string') {
+    return (record.text as { value: string }).value;
+  }
+  if (typeof record.content === 'string') return record.content;
+  return '';
+}
+
+function openaiContentText(choice: NonNullable<ModelChatResult['choices']>[number] | undefined): string {
   const content = choice?.message?.content;
   const text = typeof content === 'string'
     ? content
     : Array.isArray(content)
-      ? content.map(part => (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : '')).join('')
+      ? content.map(extractPartText).join('')
       : '';
   if (text.trim()) return text.trim();
-  for (const value of [choice?.message?.reasoning_content, choice?.message?.reasoning, choice?.text]) {
+  if (typeof choice?.text === 'string' && choice.text.trim()) return choice.text.trim();
+  return '';
+}
+
+/** OpenAI Chat 连通性探测取文本：content / choices[0].text / 思考字段（仅 test() 使用）。 */
+function openaiChatText(result: ModelChatResult): string {
+  const choice = result.choices?.[0];
+  const content = openaiContentText(choice);
+  if (content) return content;
+  for (const value of [choice?.message?.reasoning_content, choice?.message?.reasoning]) {
     if (typeof value === 'string' && value.trim()) return value.trim();
   }
   return '';
 }
 
-/** 部分网关以 HTTP 200 返回 { error: { message } }，把真实原因透出。 */
+type CompletionExtract = {
+  text: string;
+  truncated: boolean;
+  reasoningOnly: boolean;
+  refusal?: string;
+  finishReason?: string;
+  contentTypes?: string[];
+  hasPayload: boolean;
+};
+
+/** 非流式补全取正文：兼容多形态内容块，绝不回落到 reasoning_content/thinking，并识别截断与拒答。 */
+function extractCompletionResult(result: ModelChatResult, protocol: ModelProtocol): CompletionExtract {
+  if (protocol === 'openai-chat') {
+    const choice = result.choices?.[0];
+    const text = openaiContentText(choice);
+    const hasReasoning = [choice?.message?.reasoning_content, choice?.message?.reasoning]
+      .some(value => typeof value === 'string' && value.trim().length > 0);
+    const refusal = typeof choice?.message?.refusal === 'string' && choice.message.refusal.trim()
+      ? choice.message.refusal.trim()
+      : undefined;
+    const finishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason : undefined;
+    return {
+      text,
+      truncated: finishReason === 'length',
+      reasoningOnly: !text && hasReasoning,
+      ...(refusal ? { refusal } : {}),
+      ...(finishReason ? { finishReason } : {}),
+      hasPayload: Boolean(choice?.message || typeof choice?.text === 'string'),
+    };
+  }
+  if (typeof result.content === 'string') {
+    const finishReason = typeof result.stop_reason === 'string' ? result.stop_reason : undefined;
+    return {
+      text: result.content,
+      truncated: finishReason === 'max_tokens',
+      reasoningOnly: false,
+      ...(finishReason ? { finishReason } : {}),
+      hasPayload: true,
+    };
+  }
+  const blocks = Array.isArray(result.content) ? result.content : [];
+  const text = blocks
+    .filter(block => block && (block.type === 'text' || block.type === 'output_text' || block.type === undefined))
+    .map(extractPartText)
+    .join('');
+  const contentTypes = blocks.map(block => block?.type ?? 'unknown');
+  const hasThinking = blocks.some(block => block?.type === 'thinking' || block?.type === 'redacted_thinking');
+  const finishReason = typeof result.stop_reason === 'string' ? result.stop_reason : undefined;
+  return {
+    text,
+    truncated: finishReason === 'max_tokens',
+    reasoningOnly: !text.trim() && hasThinking,
+    ...(finishReason ? { finishReason } : {}),
+    ...(contentTypes.length ? { contentTypes } : {}),
+    hasPayload: Array.isArray(result.content),
+  };
+}
+
+function isTimeoutError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'TimeoutError';
+}
+
+/** 部分网关以 HTTP 200 返回错误包（{ error: ... } 或无 choices/content 时的 { code, msg/message }），把真实原因透出。 */
 function gatewayError(result: ModelChatResult): string {
   if (!result || typeof result !== 'object') return '';
   const error = result.error;
-  if (typeof error === 'string') return error;
-  const message = error && typeof error === 'object' ? (error as { message?: unknown }).message : undefined;
-  return typeof message === 'string' ? message : '';
+  if (typeof error === 'string' && error.trim()) return error.trim();
+  if (error && typeof error === 'object') {
+    const record = error as { message?: unknown; msg?: unknown; detail?: unknown };
+    for (const candidate of [record.message, record.msg, record.detail]) {
+      if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+    }
+  }
+  const hasModelShape = Array.isArray(result.choices) || Array.isArray(result.content) || typeof result.content === 'string';
+  if (!hasModelShape) {
+    for (const candidate of [result.message, result.msg, result.detail]) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        const code = typeof result.code === 'string' || typeof result.code === 'number' ? `（code=${result.code}）` : '';
+        return `${candidate.trim()}${code}`;
+      }
+    }
+  }
+  return '';
 }
 
 function parseProfile(raw: unknown): StoredModelProfile | undefined {
@@ -285,23 +404,100 @@ export class ModelConfigService {
     return { url, headers };
   }
 
-  /** 非流式一次文本补全（供评测 judge 使用），使用当前「模型设置」配置。 */
-  async complete(system: string, user: string, maxTokens = 1024): Promise<string> {
-    const current = await this.resolveModel();
+  private async fetchCompletion(
+    current: { protocol: ModelProtocol; baseUrl: string; model: string; apiKey: string },
+    system: string,
+    user: string,
+    maxTokens: number,
+    timeoutMs: number,
+    extra: { disableThinking?: boolean } = {},
+  ): Promise<ModelChatResult> {
     const { url, headers } = this.endpoint(current.protocol, current.baseUrl, current.apiKey);
     const body = current.protocol === 'openai-chat'
       ? { model: current.model, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }
-      : { model: current.model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] };
-    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
-    if (!response.ok) throw new Error(`模型请求失败（HTTP ${response.status}）`);
-    const result = await response.json() as ModelChatResult;
-    const failure = gatewayError(result);
-    if (failure) throw new Error(failure);
-    const text = current.protocol === 'openai-chat'
-      ? openaiChatText(result)
-      : (result.content ?? []).filter(block => block.type === 'text' && typeof block.text === 'string').map(block => block.text).join('');
-    if (!text.trim()) throw new Error('模型未返回文本内容');
-    return text;
+      : {
+          model: current.model,
+          max_tokens: maxTokens,
+          system,
+          messages: [{ role: 'user', content: user }],
+          ...(extra.disableThinking ? { thinking: { type: 'disabled' } } : {}),
+        };
+    try {
+      const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+      if (!response.ok) throw new Error(`模型请求失败（HTTP ${response.status}）`);
+      return await response.json() as ModelChatResult;
+    } catch (error) {
+      if (isTimeoutError(error)) {
+        throw new Error(`模型请求超时（超过 ${Math.round(timeoutMs / 1000)}s），请稍后重试或检查模型服务响应速度`);
+      }
+      throw error;
+    }
+  }
+
+  /** 非流式一次文本补全（供评测 judge、经验提炼、记忆体检、排查手册草稿等使用），使用当前「模型设置」配置。 */
+  async complete(system: string, user: string, maxTokens = 1024, options?: { timeoutMs?: number }): Promise<string> {
+    const current = await this.resolveModel();
+    const timeoutMs = options?.timeoutMs && options.timeoutMs > 0 ? options.timeoutMs : completeTimeoutMs();
+    let effectiveMaxTokens = maxTokens;
+    let disableThinking = false;
+    let lastExtracted: CompletionExtract | undefined;
+    let lastKeys: string[] = [];
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      let result: ModelChatResult;
+      try {
+        result = await this.fetchCompletion(current, system, user, effectiveMaxTokens, timeoutMs, { disableThinking });
+      } catch (error) {
+        // 若网关拒绝 thinking: disabled（HTTP 400），退回仅提额重试一次
+        if (attempt === 2 && disableThinking && error instanceof Error && /HTTP 400/.test(error.message)) {
+          result = await this.fetchCompletion(current, system, user, effectiveMaxTokens, timeoutMs);
+        } else {
+          throw error;
+        }
+      }
+      const failure = gatewayError(result);
+      if (failure) throw new Error(failure);
+      const extracted = extractCompletionResult(result, current.protocol);
+      lastExtracted = extracted;
+      lastKeys = result && typeof result === 'object' ? Object.keys(result).slice(0, 12) : [];
+
+      if (extracted.truncated) {
+        log('warn', 'model.complete.truncated', {
+          protocol: current.protocol, model: current.model, maxTokens: effectiveMaxTokens,
+          attempt, textLength: extracted.text.length, reasoningOnly: extracted.reasoningOnly,
+        });
+      }
+      if (extracted.text.trim()) return extracted.text;
+
+      log('warn', 'model.complete.empty', {
+        protocol: current.protocol, model: current.model, maxTokens: effectiveMaxTokens,
+        attempt, finishReason: extracted.finishReason, truncated: extracted.truncated,
+        reasoningOnly: extracted.reasoningOnly, contentTypes: extracted.contentTypes, keys: lastKeys,
+      });
+
+      if (extracted.refusal) throw new Error(`模型拒绝响应：${extracted.refusal}`);
+      if (extracted.finishReason === 'content_filter' || extracted.finishReason === 'refusal') {
+        throw new Error(`模型输出被安全策略拦截（${extracted.finishReason}）`);
+      }
+      if (attempt === 2 || !extracted.hasPayload) break;
+
+      // 首次空正文自愈：截断或纯思考时提升 max_tokens（Anthropic 纯思考时关闭 thinking）；偶发空响应直接重试一次。
+      if (extracted.truncated || extracted.reasoningOnly) {
+        effectiveMaxTokens = Math.max(effectiveMaxTokens * 2, RETRY_MIN_MAX_TOKENS);
+        if (current.protocol === 'anthropic-messages' && extracted.reasoningOnly) disableThinking = true;
+      }
+    }
+
+    if (lastExtracted?.truncated) {
+      throw new Error(`模型输出达到长度上限（max_tokens=${effectiveMaxTokens}），${lastExtracted.reasoningOnly ? '思考过程耗尽额度' : '未产出最终文本内容'}`);
+    }
+    if (lastExtracted?.reasoningOnly) throw new Error('模型仅返回了思考过程，未输出最终文本内容');
+    const detail = lastExtracted?.finishReason
+      ? `（finish_reason: ${lastExtracted.finishReason}）`
+      : lastKeys.length && !lastExtracted?.hasPayload
+        ? `（响应字段：${lastKeys.join(', ')}）`
+        : '';
+    throw new Error(`模型未返回文本内容${detail}`);
   }
 
   async test(input?: ModelTestInput) {

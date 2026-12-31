@@ -75,7 +75,7 @@ export function registerProjectMemoryRoutes(deps: RouteDeps) {
     try {
       const proposals = await runProjectMemoryAudit({
         ...serviceDeps,
-        complete: (system, user) => deps.modelConfig().complete(system, user, 4096),
+        complete: (system, user) => deps.modelConfig().complete(system, user, 8192),
         isTestProject: id => deps.environment().isTestProject(id),
       }, project);
       res.json({ data: { proposals } });
@@ -150,7 +150,7 @@ export function registerProjectMemoryRoutes(deps: RouteDeps) {
     try {
       const view = await runManualMemoryExtraction({
         ...serviceDeps,
-        complete: (system, user) => deps.modelConfig().complete(system, user, 4096),
+        complete: (system, user) => deps.modelConfig().complete(system, user, 8192),
         isTestProject: id => deps.environment().isTestProject(id),
       }, run, project);
       res.json({ data: view });

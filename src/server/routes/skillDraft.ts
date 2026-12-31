@@ -21,7 +21,7 @@ export function registerSkillDraftRoutes(deps: RouteDeps) {
     if (!run.events.some(event => event.type === 'report')) { res.status(409).json({ error: '该诊断没有完整报告，无法生成排查手册草稿' }); return; }
     try {
       const draft = await generateSkillDraft({
-        complete: (system, user) => deps.modelConfig().complete(system, user, 4096),
+        complete: (system, user) => deps.modelConfig().complete(system, user, 8192),
         run, project,
       });
       res.json({ data: draft });

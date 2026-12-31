@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { SecretStore } from './connectors.js';
-import { ModelConfigService } from './modelConfig.js';
+import { completeTimeoutMs, DEFAULT_COMPLETE_TIMEOUT_MS, ModelConfigService } from './modelConfig.js';
 import { MODEL_SECRET_ID } from '../shared/envTransfer.js';
 import { formatContextWindow, modelProfileInput, modelTestInput, parseContextWindow } from '../shared/modelConfig.js';
 
@@ -438,4 +438,131 @@ test('legacy profile without contextWindow falls back to 200k', async () => {
     assert.equal(settings.profiles[0].contextWindow, 200_000);
     assert.equal(settings.active.contextWindow, 200_000);
   }, { [`${MODEL_SECRET_ID}:p1`]: 'key' });
+});
+
+test('completeTimeoutMs defaults to 120s and respects CODEAI_OPS_COMPLETE_TIMEOUT_MS', () => {
+  const prev = process.env.CODEAI_OPS_COMPLETE_TIMEOUT_MS;
+  try {
+    delete process.env.CODEAI_OPS_COMPLETE_TIMEOUT_MS;
+    assert.equal(completeTimeoutMs(), DEFAULT_COMPLETE_TIMEOUT_MS);
+    assert.equal(completeTimeoutMs(), 120_000);
+    process.env.CODEAI_OPS_COMPLETE_TIMEOUT_MS = '90000';
+    assert.equal(completeTimeoutMs(), 90_000);
+    process.env.CODEAI_OPS_COMPLETE_TIMEOUT_MS = '-10';
+    assert.equal(completeTimeoutMs(), DEFAULT_COMPLETE_TIMEOUT_MS);
+    process.env.CODEAI_OPS_COMPLETE_TIMEOUT_MS = 'abc';
+    assert.equal(completeTimeoutMs(), DEFAULT_COMPLETE_TIMEOUT_MS);
+  } finally {
+    if (prev === undefined) delete process.env.CODEAI_OPS_COMPLETE_TIMEOUT_MS;
+    else process.env.CODEAI_OPS_COMPLETE_TIMEOUT_MS = prev;
+  }
+});
+
+test('complete() translates TimeoutError into a clear Chinese error', async () => {
+  await withService(async service => {
+    await service.create(profileInput());
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    }) as typeof fetch;
+    try {
+      await assert.rejects(
+        service.complete('sys', 'usr', 8192, { timeoutMs: 45_000 }),
+        /模型请求超时（超过 45s）/,
+      );
+    } finally { globalThis.fetch = original; }
+  });
+});
+
+test('complete() never falls back to reasoning_content, retries with higher max_tokens, and reports exhaustion clearly', async () => {
+  await withService(async service => {
+    await service.create(profileInput({ protocol: 'openai-chat' }));
+    const original = globalThis.fetch;
+    const sentMaxTokens: number[] = [];
+    globalThis.fetch = (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      sentMaxTokens.push((JSON.parse(String(init?.body)) as { max_tokens: number }).max_tokens);
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '', reasoning_content: '思考中 {"operations":[' }, finish_reason: 'length' }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      await assert.rejects(
+        service.complete('sys', 'usr', 4096),
+        /模型输出达到长度上限（max_tokens=16384），思考过程耗尽额度/,
+      );
+    } finally { globalThis.fetch = original; }
+    assert.deepEqual(sentMaxTokens, [4096, 16384]);
+  });
+});
+
+test('complete() recovers from Anthropic thinking-only truncation by retrying with thinking disabled', async () => {
+  await withService(async service => {
+    await service.create(profileInput({ protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com', model: 'claude-x' }));
+    const original = globalThis.fetch;
+    const bodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      if (bodies.length === 1) {
+        return new Response(JSON.stringify({
+          type: 'message',
+          content: [{ type: 'redacted_thinking', data: 'abc' }],
+          stop_reason: 'max_tokens',
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        type: 'message',
+        content: [{ type: 'text', text: '{"operations":[]}' }],
+        stop_reason: 'end_turn',
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      const text = await service.complete('sys', 'usr', 8192);
+      assert.equal(text, '{"operations":[]}');
+    } finally { globalThis.fetch = original; }
+    assert.equal(bodies.length, 2);
+    assert.equal(bodies[0].thinking, undefined);
+    assert.deepEqual(bodies[1].thinking, { type: 'disabled' });
+    assert.equal(bodies[1].max_tokens, 16384);
+  });
+});
+
+test('complete() retries once on transient empty response and surfaces non-standard gateway errors or refusals', async () => {
+  await withService(async service => {
+    await service.create(profileInput({ protocol: 'openai-chat' }));
+    const original = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      if (calls === 1) {
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: '' }, finish_reason: 'stop' }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: [{ type: 'output_text', text: { value: '{"operations":[]}' } }] }, finish_reason: 'stop' }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      assert.equal(await service.complete('sys', 'usr', 8192), '{"operations":[]}');
+      assert.equal(calls, 2);
+
+      // 非标准 200 错误体直接透出真实原因且不重试
+      calls = 0;
+      globalThis.fetch = (async () => {
+        calls++;
+        return new Response(JSON.stringify({ code: 429, msg: 'upstream rate limit' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }) as typeof fetch;
+      await assert.rejects(service.complete('sys', 'usr', 8192), /upstream rate limit（code=429）/);
+      assert.equal(calls, 1);
+
+      // 安全策略拦截直接透出且不重试
+      calls = 0;
+      globalThis.fetch = (async () => {
+        calls++;
+        return new Response(JSON.stringify({ choices: [{ message: { content: '' }, finish_reason: 'content_filter' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }) as typeof fetch;
+      await assert.rejects(service.complete('sys', 'usr', 8192), /模型输出被安全策略拦截（content_filter）/);
+      assert.equal(calls, 1);
+    } finally { globalThis.fetch = original; }
+  });
 });
